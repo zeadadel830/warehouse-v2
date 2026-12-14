@@ -505,3 +505,14 @@ table.ord .ord-nm { font-weight: 700; }
 .cfg-err { color: #a8322a; font-size: 13px; font-weight: 700; }
 .cfg-actions.col { flex-direction: column; }
 .cfg-actions.col .sync-btn { width: 100%; text-align: center; }
+
+/* ---------- أزرار «تمام» و«حذف» في أصناف الطلبية ---------- */
+.scan-actions { display: flex; gap: 8px; margin-top: 8px; }
+.scan-ok {
+  border: 1px solid #0f6b5a; background: #0f6b5a; color: #fff; border-radius: 12px;
+  padding: 7px 14px; font: inherit; font-size: 13px; font-weight: 800; cursor: pointer;
+}
+.scan-del {
+  border: 1px solid #e6c9c4; background: #fff; color: #a8322a; border-radius: 12px;
+  padding: 7px 14px; font: inherit; font-size: 13px; font-weight: 800; cursor: pointer;
+}
