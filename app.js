@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.10.1';
-  var APP_EDITS = 44;
+  var APP_VERSION = '2.10.2';
+  var APP_EDITS = 45;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -1463,12 +1463,17 @@
 
     var head = '<tr><th class="mx-label">الصنف</th>' + colIds.map(function (wid) {
       var nm = esc(whById[wid] ? whById[wid].name : 'مخزن');
-      return '<th class="mx-store"><span class="mx-wh-name">' + nm + '</span>' +
-        '<button class="mx-copy-h" data-copytop="' + esc(wid) + '">نسخ الأعلى خصم</button>' +
-        '<button class="mx-copy-h soft" data-copyall="' + esc(wid) + '">نسخ كل النواقص</button></th>';
+      return '<th class="mx-store"><span class="mx-wh-name">' + nm + '</span></th>';
     }).join('') + '</tr>';
 
-    body.innerHTML =
+    var bars = '<div class="copy-bars">' + colIds.map(function (wid) {
+      var nm2 = esc(whById[wid] ? whById[wid].name : 'مخزن');
+      return '<div class="copy-bar"><span class="copy-wh">' + nm2 + '</span>' +
+        '<button class="mx-copy-h" data-copytop="' + esc(wid) + '">نسخ الأعلى خصم</button>' +
+        '<button class="mx-copy-h soft" data-copyall="' + esc(wid) + '">نسخ كل النواقص</button></div>';
+    }).join('') + '</div>';
+
+    body.innerHTML = bars +
       '<div class="mx-wrap"><table class="mx"><thead>' + head + '</thead><tbody id="mx-body"></tbody></table></div>' +
       '<div class="sentinel" id="cmp-sentinel"></div>' +
       '<button class="btn soft small" id="cmp-more" hidden>زوّد أصناف</button>';
