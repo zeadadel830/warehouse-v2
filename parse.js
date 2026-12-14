@@ -426,18 +426,19 @@
 
   function langParts(name) {
     var s = String(name || '');
-    // بنقسّم على الفواصل القوية، وكل جزء بنحطه مع اللغة اللي فيه
+    // بنقسّم على الفواصل القوية، وكل جزء بيتحسب للغة اللي كلامها أكتر فيه
     var segs = s.split(/[-–—|/\\]+/);
     var ar = [];
     var en = [];
     segs.forEach(function (seg) {
-      if (AR_RANGE.test(seg)) ar.push(seg);
-      else if (LAT_RANGE.test(seg)) en.push(seg);
+      var arW = (seg.match(/[\u0600-\u06FF]{2,}/g) || []).length;
+      var enW = (seg.match(/[A-Za-z]{2,}/g) || []).length;
+      if (arW > enW) ar.push(seg.replace(/[A-Za-z]+/g, ' '));
+      else if (enW > arW) en.push(seg.replace(/[\u0600-\u06FF]+/g, ' '));
     });
     if (!ar.length && !en.length) {
-      // مفيش فواصل: لو فيه عربي بناخده هو، ولو فيه لاتيني بناخده
       if (AR_RANGE.test(s)) ar.push(s);
-      if (LAT_RANGE.test(s) && !AR_RANGE.test(s)) en.push(s);
+      else if (LAT_RANGE.test(s)) en.push(s);
     }
     return { ar: ar.join(' ').trim(), en: en.join(' ').trim() };
   }
