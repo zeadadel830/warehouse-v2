@@ -484,21 +484,37 @@
     return x;
   }
 
+  /* كل الأرقام مع وحداتها، كأرقام كاملة: "1 جم 10 أقراص" => 1g+10 */
+  function numbersSignature(norm) {
+    var out = [];
+    var re = /([0-9]+(?:[.][0-9]+)?)\s*(mg|mcg|ml|gm|g|جم|مجم|مل|iu)?/g;
+    var m;
+    while ((m = re.exec(norm)) !== null) {
+      var num = parseFloat(m[1]);
+      if (!isFinite(num)) continue;
+      out.push(String(num) + unitNorm(m[2] || ''));
+    }
+    var uniq = {};
+    out.forEach(function (x) { uniq[x] = 1; });
+    return Object.keys(uniq).sort().join('+');
+  }
+
+  /* بصمة الصنف: العلامة + الشكل + كل الأرقام.
+     الشكل لازم يكون واحد واضح، وإلا بيرجع فاضي (يعني ممنوع الدمج بالبصمة). */
   function signatureOf(name) {
     var norm = normalize(name);
-    if (!norm) return { brand: '', dose: '', form: '' };
+    if (!norm) return { brand: '', form: '', nums: '', forms: [] };
     var tokens = norm.split(' ').filter(function (t) { return t.length > 0; });
     var brand = '';
     for (var i = 0; i < tokens.length; i++) {
       var t = tokens[i];
       if (t.length >= 3 && !/^[0-9]+$/.test(t) && !FORM_MAP[t]) { brand = t; break; }
     }
-    var dose = '';
-    var m = norm.match(/([0-9]+(?:[.][0-9]+)?)\s*(mg|mcg|g|gm|ml|جم|مجم|مل|iu)?/);
-    if (m) dose = m[1] + unitNorm(m[2] || '');
-    var form = '';
-    tokens.forEach(function (t) { if (FORM_MAP[t]) form = FORM_MAP[t]; });
-    return { brand: brand, dose: dose, form: form };
+    var forms = {};
+    tokens.forEach(function (t) { if (FORM_MAP[t]) forms[FORM_MAP[t]] = 1; });
+    var formKeys = Object.keys(forms);
+    var form = formKeys.length === 1 ? formKeys[0] : '';
+    return { brand: brand, form: form, nums: numbersSignature(norm), forms: formKeys };
   }
 
   window.WHParse = {
