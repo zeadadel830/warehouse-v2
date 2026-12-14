@@ -503,18 +503,23 @@
      الشكل لازم يكون واحد واضح، وإلا بيرجع فاضي (يعني ممنوع الدمج بالبصمة). */
   function signatureOf(name) {
     var norm = normalize(name);
-    if (!norm) return { brand: '', form: '', nums: '', forms: [] };
+    if (!norm) return { core: '', brand: '', form: '', nums: '', forms: [] };
     var tokens = norm.split(' ').filter(function (t) { return t.length > 0; });
-    var brand = '';
+    // «قلب الاسم» = كل الكلمات اللي قبل أول رقم أو أول شكل
+    // (بروفين فورت 1g أقراص => «بروفين فورت»، مش «بروفين» بس)
+    var coreWords = [];
     for (var i = 0; i < tokens.length; i++) {
       var t = tokens[i];
-      if (t.length >= 3 && !/^[0-9]+$/.test(t) && !FORM_MAP[t]) { brand = t; break; }
+      if (/[0-9]/.test(t) || FORM_MAP[t]) break;
+      if (t.length >= 2) coreWords.push(t);
+      if (coreWords.length >= 4) break;
     }
+    var core = coreWords.join(' ');
     var forms = {};
     tokens.forEach(function (t) { if (FORM_MAP[t]) forms[FORM_MAP[t]] = 1; });
     var formKeys = Object.keys(forms);
     var form = formKeys.length === 1 ? formKeys[0] : '';
-    return { brand: brand, form: form, nums: numbersSignature(norm), forms: formKeys };
+    return { core: core, brand: coreWords[0] || '', form: form, nums: numbersSignature(norm), forms: formKeys };
   }
 
   window.WHParse = {
