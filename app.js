@@ -1540,6 +1540,14 @@
       if ((g.whCount || 0) > c.whCount) c.whCount = g.whCount || 0;
     });
     cards.forEach(function (c) {
+      /* اسم الكارت = اسم الدواء بس (العلامة)، مش التركيز */
+      var bestCore = '';
+      c.variants.forEach(function (v) {
+        var core = String(P.signatureOf(v.displayName || v.name).core || '').trim();
+        if (core.length > bestCore.length) bestCore = core;
+      });
+      if (bestCore) c.name = bestCore;
+      c.variants.forEach(function (v) { v.variantLabel = variantLabelOf(v, c.name); });
       c.variants.sort(function (a, b) {
         if ((b.whCount || 0) !== (a.whCount || 0)) return (b.whCount || 0) - (a.whCount || 0);
         if (a.bestFinal !== null && b.bestFinal !== null && a.bestFinal !== b.bestFinal) return a.bestFinal - b.bestFinal;
