@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.3.6';
-  var APP_EDITS = 27;
+  var APP_VERSION = '2.4.0';
+  var APP_EDITS = 28;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 110;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -80,12 +80,7 @@
   function raf() { return new Promise(function (r) { requestAnimationFrame(function () { setTimeout(r, 0); }); }); }
 
   /* أعداد السلة والقاموس في الرئيسية */
-  function paintHomeCounters() {
-    var c = document.getElementById('home-cart');
-    var d = document.getElementById('home-dict');
-    if (c) c.textContent = '(' + fmtInt(state.cart.length) + ')';
-    if (d) d.textContent = '(' + fmtInt(state.dict.entries.length) + ')';
-  }
+  function paintHomeCounters() { /* السلة والقاموس مش ظاهرين للمستخدم */ }
 
   /* ---------- تنبيهات وأخطاء ---------- */
   var toastTimer = null;
@@ -183,8 +178,6 @@
     else if (view === 'review') renderReview(opts.wid);
     else if (view === 'compare') renderCompare();
     else if (view === 'warehouses') renderWarehouses();
-    else if (view === 'cart') renderCart();
-    else if (view === 'dict') renderDict();
     else if (view === 'order') renderOrder();
     else if (view === 'order-upload') renderOrderUpload();
     else renderHome();
@@ -241,10 +234,7 @@
       '<h2>رفع شيتات المخازن</h2>' +
       '<p id="home-counts">ارفع شيت كل مخزن، والمخازن المحفوظة تحت.</p></button>' +
       '</div>' +
-      '<div class="btn-row home-extra">' +
-      '<button class="btn soft small" data-go="cart">السلة <span id="home-cart">(0)</span></button>' +
-      '<button class="btn soft small" data-go="dict">القاموس <span id="home-dict">(0)</span></button>' +
-      '</div>' +
+      '<p class="home-total" id="home-total"></p>' +
       '<p class="foot">كل حاجة بتتحصل جوه المتصفح على الجهاز ده. مفيش ملفات بتترفع على سيرفر، والمخازن اللي ترفعها بتفضل عندك انت بس.</p>';
 
     main.querySelectorAll('[data-go]').forEach(function (b) {
@@ -260,6 +250,12 @@
         el.textContent = saved.length
           ? (fmtInt(saved.length) + ' مخزن محفوظ · ' + fmtInt(items) + ' صنف')
           : 'لسه مفيش شيتات — ابدأ برفع شيت أول مخزن.';
+      }
+      var tot = document.getElementById('home-total');
+      if (tot) {
+        tot.textContent = saved.length
+          ? ('الإجمالي: ' + fmtInt(items) + ' صنف في ' + fmtInt(saved.length) + ' مخزن')
+          : '';
       }
     }).catch(function (e) { reportFailure('قراءة قائمة المخازن', e); });
     paintHomeCounters();
@@ -855,10 +851,31 @@
     var body = document.getElementById('cmp-body');
     body.innerHTML = '<div class="empty">اكتب حرفين على الأقل من اسم الصنف، أو باركود كامل.</div>';
     body.addEventListener('click', function (e) {
-      var btn = e.target.closest ? e.target.closest('[data-add]') : null;
+      var btn = e.target.closest ? e.target.closest('[data-copy]') : null;
       if (!btn) return;
-      var it = state.compare.itemsById[btn.getAttribute('data-add')];
-      if (it) addToCart(it);
+      var it = state.compare.itemsById[btn.getAttribute('data-copy')];
+      if (!it) return;
+      var f = finalPriceOf(it);
+      var txt = it.name + ' — ' + (f === null ? fmtPrice(it.price) : fmtPrice(f)) + ' (خصم ' + fmtPct(it.discount) + ')';
+      copyText(txt).then(function () { toast('اتنسخ: ' + it.name); })
+        .catch(function () { toast('مقدرتش أنسخ', true); });
+    });
+  }
+
+  function copyText(txt) {
+    if (navigator.clipboard && navigator.clipboard.writeText) return navigator.clipboard.writeText(txt);
+    return new Promise(function (resolve, reject) {
+      try {
+        var ta = document.createElement('textarea');
+        ta.value = txt;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        var ok = document.execCommand('copy');
+        document.body.removeChild(ta);
+        ok ? resolve() : reject(new Error('copy failed'));
+      } catch (e) { reject(e); }
     });
   }
 
@@ -1034,6 +1051,17 @@
       return String(an).localeCompare(String(bn), 'ar');
     });
 
+    /* أعلى نسبة خصم في كل عمود (على كل النتايج، مش الصفحة المعروضة بس) */
+    var topDiscount = {};
+    list.forEach(function (g) {
+      Object.keys(g.byWh).forEach(function (wid) {
+        var it = g.byWh[wid];
+        var d = typeof it.discount === 'number' ? it.discount : null;
+        if (d === null) return;
+        if (!(wid in topDiscount) || d > topDiscount[wid]) topDiscount[wid] = d;
+      });
+    });
+    state.compare.topDiscount = topDiscount;
     state.compare.groups = list;
     state.compare.cols = colIds;
     state.compare.shown = 0;
@@ -1081,6 +1109,7 @@
       '<div class="sentinel" id="cmp-sentinel"></div>' +
       '<button class="btn soft small" id="cmp-more" hidden>زوّد أصناف</button>';
 
+    state.compare.copiedCols = {};
     paintCompareRows(COMPARE_PAGE);
     document.getElementById('cmp-more').addEventListener('click', function () { paintCompareRows(COMPARE_PAGE); });
   }
@@ -1105,6 +1134,8 @@
     var colIds = state.compare.cols;
     var from = state.compare.shown;
     var to = Math.min(list.length, from + n);
+    var topD = state.compare.topDiscount || {};
+    var copied = state.compare.copiedCols || (state.compare.copiedCols = {});
     var html = '';
     for (var i = from; i < to; i++) {
       var g = list[i];
@@ -1114,14 +1145,17 @@
         var it = g.byWh[wid];
         if (!it) { html += '<td class="mx-cell"><span class="mx-none">—</span></td>'; return; }
         var f = finalPriceOf(it);
-        var isBest = f !== null && g.bestFinal !== null && Math.abs(f - g.bestFinal) < 0.005;
         var showName = P.normalize(it.name) !== P.normalize(g.name || '');
-        html += '<td class="mx-cell' + (isBest ? ' best' : '') + '"><div class="mx-btn">' +
+        /* أعلى خصم في العمود: خانة واحدة بس لكل عمود */
+        var d = typeof it.discount === 'number' ? it.discount : null;
+        var isTop = d !== null && topD[wid] !== undefined && Math.abs(d - topD[wid]) < 0.005 && !copied[wid];
+        if (isTop) copied[wid] = true;
+        var cellCls = isTop ? ' mx-top' : ' mx-low';
+        html += '<td class="mx-cell' + cellCls + '"><div class="mx-btn">' +
           '<span class="mx-final">' + esc(f === null ? fmtPrice(it.price) : fmtPrice(f)) + '</span>' +
           '<span class="mx-sub">خصم ' + esc(fmtPct(it.discount)) + ' · ' + esc(fmtPrice(it.price)) + '</span>' +
           (showName ? '<span class="mx-old">' + esc(String(it.name).slice(0, 26)) + '</span>' : '') +
-          (isBest ? '<span class="mx-badge">أرخص سعر</span>' : '') +
-          '<button class="mx-add" data-add="' + it.id + '">+ للسلة</button>' +
+          (isTop ? '<button class="mx-copy" data-copy="' + it.id + '" data-wid="' + wid + '">نسخ</button>' : '') +
           '</div></td>';
       });
       html += '</tr>';
