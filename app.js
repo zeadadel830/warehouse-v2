@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.3.1';
-  var APP_EDITS = 22;
+  var APP_VERSION = '2.3.2';
+  var APP_EDITS = 23;
   var PAGE_SIZE = 40;        // عدد الصفوف اللي بتترسم في المرة
   var COMPARE_PAGE = 30;     // عدد أصناف المقارنة اللي بتترسم في المرة
   var COMPARE_CAP = 1500;    // أقصى عدد صفوف بتتقري للمقارنة الواحدة
@@ -217,7 +217,7 @@
 
   function renderHome() {
     setTopChip('');
-    main.innerHTML =
+    main.innerHTML = dbBanner() +
       '<div class="home-actions">' +
       '<button class="card big" data-go="compare">' +
       '<span class="icon">' + ICON_SEARCH + '</span>' +
@@ -256,183 +256,6 @@
     paintHomeCounters();
   }
 
-  function paintHomeCounters() {
-    var c = document.getElementById('home-cart');
-    var d = document.getElementById('home-dict');
-    if (c) c.textContent = '(' + fmtInt(state.cart.length) + ')';
-    if (d) d.textContent = '(' + fmtInt(state.dict.entries.length) + ')';
-  }
-
-  /* ---------- تنبيهات وأخطاء ---------- */
-  var toastTimer = null;
-  function toast(msg, bad) {
-    toastEl.textContent = msg;
-    toastEl.className = 'toast' + (bad ? ' bad' : '');
-    toastEl.hidden = false;
-    clearTimeout(toastTimer);
-    toastTimer = setTimeout(function () { toastEl.hidden = true; }, 3200);
-  }
-
-  function showError(title, message, detail) {
-    state.lastErrorAt = Date.now();
-    var wrap = document.createElement('div');
-    wrap.className = 'sheet';
-    wrap.innerHTML =
-      '<div class="sheet-card" role="dialog" aria-modal="true">' +
-      '<div class="sheet-head"><div class="sheet-title">' + esc(title) + '</div>' +
-      '<button class="sheet-close" data-close>تمام</button></div>' +
-      '<p>' + esc(message) + '</p>' +
-      (detail ? '<div class="sheet-detail">' + esc(detail) + '</div>' : '') +
-      '<button class="btn soft small" data-close>اقفل</button>' +
-      '</div>';
-    modalRoot.appendChild(wrap);
-    function close() { if (wrap.parentNode) wrap.parentNode.removeChild(wrap); }
-    wrap.addEventListener('click', function (e) {
-      if (e.target === wrap || e.target.hasAttribute('data-close')) close();
-    });
-    return close;
-  }
-
-  /* رسالة فشل موحدة: عنوان + شرح عربي + التفاصيل التقنية */
-  function reportFailure(where, err) {
-    var msg = (err && err.message) ? err.message : 'حصل خطأ مش معروف.';
-    var detail = (err && err.detail) ? err.detail : (err && err.stack ? String(err.stack).split('\n').slice(0, 4).join('\n') : String(err));
-    showError('فشل: ' + where, msg, detail);
-  }
-
-  function confirmDialog(title, text, yesLabel, noLabel) {
-    return new Promise(function (resolve) {
-      var wrap = document.createElement('div');
-      wrap.className = 'sheet';
-      wrap.innerHTML =
-        '<div class="sheet-card" role="dialog" aria-modal="true">' +
-        '<div class="sheet-title">' + esc(title) + '</div>' +
-        (text ? '<p>' + esc(text) + '</p>' : '') +
-        '<div class="btn-row">' +
-        '<button class="btn" data-yes>' + esc(yesLabel || 'أيوه') + '</button>' +
-        '<button class="btn soft" data-no>' + esc(noLabel || 'لا') + '</button>' +
-        '</div></div>';
-      modalRoot.appendChild(wrap);
-      function done(v) {
-        if (wrap.parentNode) wrap.parentNode.removeChild(wrap);
-        resolve(v);
-      }
-      wrap.addEventListener('click', function (e) {
-        if (e.target.hasAttribute('data-yes')) done(true);
-        else if (e.target.hasAttribute('data-no') || e.target === wrap) done(false);
-      });
-    });
-  }
-
-  /* ---------- شاشة انتظار ---------- */
-  function showBusy(text) {
-    var wrap = document.createElement('div');
-    wrap.className = 'sheet';
-    wrap.id = 'busy';
-    wrap.innerHTML =
-      '<div class="sheet-card">' +
-      '<div class="sheet-title">لحظة…</div>' +
-      '<p id="busy-text">' + esc(text || '') + '</p>' +
-      '<div class="progress"><i id="busy-bar" style="width:6%"></i></div>' +
-      '</div>';
-    modalRoot.appendChild(wrap);
-  }
-  function setBusyStage(text, pct) {
-    var t = document.getElementById('busy-text');
-    var b = document.getElementById('busy-bar');
-    if (t && text) t.textContent = text;
-    if (b && typeof pct === 'number') b.style.width = Math.max(6, Math.min(100, pct)) + '%';
-  }
-  function hideBusy() {
-    var b = document.getElementById('busy');
-    if (b && b.parentNode) b.parentNode.removeChild(b);
-  }
-
-  /* ---------- التنقل ---------- */
-  function go(view, opts) {
-    opts = opts || {};
-    state.view = view;
-    homeBtn.hidden = (view === 'home');
-    main.innerHTML = '';
-    if (view !== 'home') {
-      var bar = document.createElement('div');
-      bar.className = 'screen-top';
-      bar.innerHTML = '<button class="back-btn" id="back-btn" type="button">‹ رجوع</button>';
-      main.appendChild(bar);
-      bar.querySelector('#back-btn').addEventListener('click', function () { go('home'); });
-    }
-    if (view === 'home') return renderHome();
-    if (view === 'upload') return renderUpload();
-    if (view === 'review') return renderReview(opts.wid);
-    if (view === 'compare') return renderCompare();
-    if (view === 'warehouses') return renderWarehouses();
-    if (view === 'cart') return renderCart();
-    if (view === 'dict') return renderDict();
-    if (view === 'order') return renderOrder();
-    if (view === 'order-upload') return renderOrderUpload();
-    return renderHome();
-  }
-  homeBtn.addEventListener('click', function () { go('home'); });
-
-  function setTopChip(name, sub, off) {
-    if (!name) { topSlot.innerHTML = ''; return; }
-    topSlot.innerHTML = '<span class="chip' + (off ? ' off' : '') + '">' +
-      '<span class="chip-nm">' + esc(name) + '</span>' +
-      (sub ? '<span class="chip-sub">' + esc(sub) + '</span>' : '') +
-      '</span>';
-  }
-
-  /* تحذير ثابت لو التخزين في وضع القراءة فقط (شكل بيانات مش مفهوم / إصدار أحدث / ترحيل ناقص) */
-  function dbBanner() {
-    if (!state.db.readOnly) return '';
-    return '<div class="warn-banner"><b>الحفظ مقفول دلوقتي — بياناتك متلمستش</b>' +
-      '<p>' + esc(state.db.reason || 'التخزين في وضع القراءة فقط.') + '</p></div>';
-  }
-
-  /* ---------- الرئيسية ---------- */
-  var ICON_UPLOAD = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4"/><path d="M7 9l5-5 5 5"/><path d="M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>';
-  var ICON_SEARCH = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>';
-  var ICON_BOX = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8l9-5 9 5v8l-9 5-9-5z"/><path d="M3 8l9 5 9-5"/><path d="M12 13v8"/></svg>';
-
-  function renderHome() {
-    setTopChip('');
-    main.innerHTML = dbBanner() +
-      '<h1>خصومات المخازن</h1>' +
-      '<p class="sub">ارفع شيت المخزن، راجع القراءة قبل الحفظ، واسأل عن أي صنف يطلعلك خصمه في كل المخازن.</p>' +
-      '<button class="card big" data-go="upload">' +
-      '<span class="icon">' + ICON_UPLOAD + '</span>' +
-      '<h2>ارفع شيت مخزن</h2>' +
-      '<p>Excel · CSV · JSON — كل شيت بيتسجل بمخزنه.</p></button>' +
-      '<button class="card big" data-go="compare">' +
-      '<span class="icon">' + ICON_SEARCH + '</span>' +
-      '<h2>خصم صنف</h2>' +
-      '<p>اكتب اسم الصنف، تشوف خصمه في كل المخازن.</p></button>' +
-      '<button class="card big" data-go="warehouses">' +
-      '<span class="icon">' + ICON_BOX + '</span>' +
-      '<h2>المخازن المحفوظة</h2>' +
-      '<p id="home-counts">…</p></button>' +
-      '<div class="btn-row">' +
-      '<button class="btn soft small" data-go="cart">السلة <span id="home-cart">(0)</span></button>' +
-      '<button class="btn soft small" data-go="dict">القاموس <span id="home-dict">(0)</span></button>' +
-      '</div>' +
-      '<p class="foot">كل حاجة بتتحصل جوه المتصفح على الجهاز ده. مفيش ملفات بتترفع على سيرفر، والمخازن اللي ترفعها بتفضل عندك انت بس.</p>';
-
-    main.querySelectorAll('[data-go]').forEach(function (b) {
-      b.addEventListener('click', function () { go(b.getAttribute('data-go')); });
-    });
-
-    DB.listWarehouses().then(function (list) {
-      state.warehouses = list;
-      var saved = list.filter(function (w) { return w.status !== 'draft' && !w.__broken; });
-      var items = saved.reduce(function (s, w) { return s + (typeof w.rowCount === 'number' ? w.rowCount : 0); }, 0);
-      var el = document.getElementById('home-counts');
-      if (el) {
-        el.textContent = saved.length
-          ? (fmtInt(saved.length) + ' مخزن · ' + fmtInt(items) + ' صنف')
-          : 'لسه مفيش شيتات — ابدأ برفع أول شيت.';
-      }
-    }).catch(function (e) { reportFailure('قراءة قائمة المخازن', e); });
-  }
 
   /* ---------- رفع شيت ---------- */
   function renderUpload() {
