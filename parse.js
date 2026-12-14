@@ -358,16 +358,190 @@
     if (/\.csv$/.test(n)) return 'csv';
     if (/\.json$/.test(n)) return 'json';
     if (/\.txt$/.test(n) || /\.tsv$/.test(n)) return 'txt';
+    if (/\.pdf$/.test(n)) return 'pdf';
     return '';
+  }
+
+  /* ---------- قارئ PDF ----------
+     بياخد النص بإحداثياته من pdf.js، ويجمع السطور، ويحدد الأعمدة من سطر العناوين
+     (سعر / خصم / اسم الصنف). بيدعم أكتر من بلوك في الصفحة (شيتات مطبوعة ٣ أعمدة).
+     أي صف مش واضح بيتساب لـ buildItems يحطه «محتاج مراجعة» — مفيش تخمين صامت. */
+  var pdfjsPromise = null;
+  var PDFJS_URL = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js';
+
+  function loadPdfJs() {
+    if (window.pdfjsLib) return Promise.resolve(window.pdfjsLib);
+    if (pdfjsPromise) return pdfjsPromise;
+    pdfjsPromise = new Promise(function (resolve, reject) {
+      var s = document.createElement('script');
+      s.src = PDFJS_URL;
+      s.onload = function () {
+        if (!window.pdfjsLib) return reject(new Error('مكتبة PDF محمّلتش'));
+        try {
+          window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js';
+        } catch (e) { void e; }
+        resolve(window.pdfjsLib);
+      };
+      s.onerror = function () { reject(new Error('مش قادر أحمّل مكتبة PDF — اتأكد من النت')); };
+      document.head.appendChild(s);
+    });
+    return pdfjsPromise;
+  }
+
+  function pdfClean(str) {
+    return String(str == null ? '' : str)
+      .replace(/[\u202a-\u202e\u200e\u200f\u2066-\u2069]/g, '')
+      .normalize('NFKC')
+      .replace(/\u00a0/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  function pdfHeaderKind(t) {
+    var x = t.replace(/\s/g, '');
+    if (/^(السعر|سعر)$/.test(x)) return 'price';
+    if (/^(الخصم|خصم)$/.test(x)) return 'discount';
+    if (/^(الصنف|اسمالصنف)$/.test(x)) return 'name';
+    return null;
+  }
+
+  function pdfBuildBlocks(cells) {
+    var sorted = cells.slice().sort(function (a, b) { return a.x - b.x; });
+    var blocks = [];
+    var cur = null;
+    sorted.forEach(function (c) {
+      var k = pdfHeaderKind(c.s);
+      if (!k) return;
+      if (!cur || (k === 'price' && cur.name !== undefined)) { cur = {}; blocks.push(cur); }
+      cur[k] = c.x;
+    });
+    blocks = blocks.filter(function (b) {
+      return b.price !== undefined && b.discount !== undefined && b.name !== undefined;
+    });
+    blocks.forEach(function (b, i) {
+      b.x0 = i === 0 ? -1e9 : (blocks[i - 1].name + b.price) / 2;
+      b.x1 = i === blocks.length - 1 ? 1e9 : (b.name + blocks[i + 1].price) / 2;
+      b.seq = 0;
+    });
+    return blocks;
+  }
+
+  function pdfNum(t) {
+    var x = String(t).replace(/[^\d.,-]/g, '').replace(/,/g, '');
+    if (!x) return null;
+    var n = parseFloat(x);
+    return isFinite(n) ? n : null;
+  }
+
+  function pdfRowsFromItems(items, carryBlocks) {
+    var raw = items.map(function (it) { return { x: it.x, y: it.y, s: pdfClean(it.str) }; })
+      .filter(function (o) { return o.s; })
+      .sort(function (a, b) { return b.y - a.y; });
+    var lines = {};
+    var ys = [];
+    raw.forEach(function (o) {
+      var key = ys.length ? ys[ys.length - 1] : null;
+      if (key === null || Math.abs(key - o.y) > 6) { key = o.y; ys.push(key); lines[key] = []; }
+      lines[key].push({ x: o.x, s: o.s });
+    });
+
+    var blocks = carryBlocks || [];
+    var out = [];
+    ys.forEach(function (y) {
+      var line = lines[y];
+      var headerCells = line.filter(function (c) { return pdfHeaderKind(c.s); });
+      if (headerCells.length >= 2) {
+        var nb = pdfBuildBlocks(headerCells);
+        if (nb.length) blocks = nb;
+        return;
+      }
+      if (!blocks.length) return;
+      var numeric = line.filter(function (c) { return /^[\d.,]+$/.test(c.s); });
+      var textual = line.filter(function (c) { return !/^[\d.,]+$/.test(c.s); });
+      blocks.forEach(function (b) {
+        var pz = [], dz = [], nz = [];
+        numeric.forEach(function (c) {
+          if (c.x < b.x0 || c.x >= b.x1) return;
+          if (c.x > b.name + 30) return; /* عمود رقم الصف «م» */
+          if (Math.abs(c.x - b.price) <= Math.abs(c.x - b.discount)) pz.push(c);
+          else dz.push(c);
+        });
+        textual.forEach(function (c) {
+          if (c.x < b.x0 || c.x >= b.x1 + 80) return;
+          var mine = Math.abs(c.x - b.name);
+          var closer = false;
+          blocks.forEach(function (o) {
+            if (o !== b && Math.abs(c.x - o.name) < mine) closer = true;
+          });
+          if (closer) return;
+          nz.push(c);
+        });
+        if (!nz.length) return;
+        /* الاسم عربي: بيتجمع من اليمين للشمال */
+        var name = nz.sort(function (a, b2) { return b2.x - a.x; }).map(function (c) { return c.s; }).join(' ').trim();
+        if (!name) return;
+        b.seq++;
+        var head = b.seq + ' ';
+        var tail = ' ' + b.seq;
+        if (name.slice(-tail.length) === tail) name = name.slice(0, -tail.length).trim();
+        else if (name.slice(0, head.length) === head) name = name.slice(head.length).trim();
+        out.push([
+          name,
+          pdfNum(dz.map(function (c) { return c.s; }).join(' ')),
+          pdfNum(pz.map(function (c) { return c.s; }).join(' '))
+        ]);
+      });
+    });
+    return { rows: out, blocks: blocks };
+  }
+
+  /* بيرجع جدول [اسم, خصم, سعر] بعناوين، جاهز لـ buildItems */
+  function parsePdf(file, onStage) {
+    return loadPdfJs().then(function (pdfjs) {
+      return new Promise(function (resolve, reject) {
+        var fr = new FileReader();
+        fr.onload = function () {
+          var task = pdfjs.getDocument({ data: new Uint8Array(fr.result) });
+          task.promise.then(function (doc) {
+            var rows = [['الصنف', 'الخصم', 'السعر']];
+            var blocks = null;
+            var pageNo = 0;
+            function next() {
+              if (pageNo >= doc.numPages) return Promise.resolve();
+              pageNo++;
+              if (onStage) onStage('بيقرا صفحة ' + pageNo + ' من ' + doc.numPages + '…');
+              return doc.getPage(pageNo).then(function (page) {
+                return page.getTextContent();
+              }).then(function (tc) {
+                var items = tc.items.map(function (i) {
+                  return { str: i.str, x: i.transform[4], y: i.transform[5] };
+                });
+                var res = pdfRowsFromItems(items, blocks);
+                blocks = res.blocks;
+                res.rows.forEach(function (r) { rows.push(r); });
+                return next();
+              });
+            }
+            return next().then(function () {
+              resolve({ rows: rows, sheetName: 'PDF', sheetCount: doc.numPages });
+            });
+          }, reject).catch(reject);
+        };
+        fr.onerror = function () { reject(new Error('مش قادر أقرا الملف من الجهاز')); };
+        fr.readAsArrayBuffer(file);
+      });
+    });
   }
 
   /* بيقرا الملف ويرجع { rows, meta } — rows جاهزة لـ buildItems */
   function readFile(file, onStage) {
     var fmt = detectFormat(file.name);
     if (!fmt) {
-      return Promise.reject(new Error('صيغة الملف مش مدعومة. المسموح: xlsx · xls · csv · txt · json'));
+      return Promise.reject(new Error('صيغة الملف مش مدعومة. المسموح: xlsx · xls · csv · txt · json · pdf'));
     }
     onStage && onStage('بيقرا الملف…');
+
+    if (fmt === 'pdf') return parsePdf(file, onStage);
 
     if (fmt === 'xlsx' || fmt === 'xls') {
       return new Promise(function (resolve, reject) {
@@ -566,6 +740,7 @@
     detectFormat: detectFormat,
     readFile: readFile,
     contentHash: contentHash,
-    loadXLSX: loadXLSX
+    loadXLSX: loadXLSX,
+    parsePdf: parsePdf
   };
 })();
