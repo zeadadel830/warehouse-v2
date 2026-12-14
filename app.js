@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.10.0';
-  var APP_EDITS = 43;
+  var APP_VERSION = '2.10.1';
+  var APP_EDITS = 44;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -944,6 +944,13 @@
     });
   }
 
+  /* سطر جاهز للواتساب: الاسم — الخصم — السعر بعد الخصم */
+  function lineFor(it, f) {
+    var nm = P.canonName(it.name);
+    var pr = (f === null || f === undefined) ? fmtPrice(it.price) : fmtPrice(f);
+    return nm + ' — خصم ' + fmtPct(it.discount) + ' — ' + pr;
+  }
+
   function copyText(txt) {
     if (navigator.clipboard && navigator.clipboard.writeText) return navigator.clipboard.writeText(txt);
     return new Promise(function (resolve, reject) {
@@ -1439,7 +1446,13 @@
       if (rawQuery) { qLine.hidden = false; qLine.textContent = 'نتايج البحث عن: ' + rawQuery; }
       else { qLine.hidden = true; }
     }
-    if (list.length && rawQuery) { recentAdd(rawQuery); paintRecent(); }
+    if (list.length && rawQuery) {
+      clearTimeout(state.recentTimer);
+      state.recentTimer = setTimeout(function () {
+        var cur = (document.getElementById('q') || {}).value;
+        if (cur && P.normalize(cur) === P.normalize(rawQuery)) { recentAdd(rawQuery); paintRecent(); }
+      }, 900);
+    }
     summary.textContent = 'لقيت ' + fmtInt(list.length) + ' صنف' + (colIds.length ? ' في ' + fmtInt(colIds.length) + ' مخزن' : '') +
       (totalIds > COMPARE_CAP ? ' · النتايج كتير، قرّب الاسم أكتر.' : '');
 
@@ -1449,7 +1462,10 @@
     }
 
     var head = '<tr><th class="mx-label">الصنف</th>' + colIds.map(function (wid) {
-      return '<th class="mx-store">' + esc(whById[wid] ? whById[wid].name : 'مخزن') + '</th>';
+      var nm = esc(whById[wid] ? whById[wid].name : 'مخزن');
+      return '<th class="mx-store"><span class="mx-wh-name">' + nm + '</span>' +
+        '<button class="mx-copy-h" data-copytop="' + esc(wid) + '">نسخ الأعلى خصم</button>' +
+        '<button class="mx-copy-h soft" data-copyall="' + esc(wid) + '">نسخ كل النواقص</button></th>';
     }).join('') + '</tr>';
 
     body.innerHTML =
@@ -1460,6 +1476,36 @@
     state.compare.whNames = {};
     colIds.forEach(function (wid) { state.compare.whNames[wid] = whById[wid] ? whById[wid].name : 'مخزن'; });
     state.compare.copiedCols = {};
+    /* نسخ من راس العمود: الأعلى خصم، أو كل أصناف المخزن */
+    body.querySelectorAll('[data-copytop]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var wid = b.getAttribute('data-copytop');
+        var best = null;
+        state.compare.groups.forEach(function (g) {
+          var it = g.byWh[wid];
+          if (!it || typeof it.discount !== 'number') return;
+          if (!best || it.discount > best.discount) best = it;
+        });
+        if (!best) { toast('مفيش أصناف للمخزن ده في النتايج', true); return; }
+        var f = finalPriceOf(best);
+        copyText(lineFor(best, f)).then(function () { toast('اتنسخ أعلى خصم'); })
+          .catch(function () { toast('مقدرتش أنسخ', true); });
+      });
+    });
+    body.querySelectorAll('[data-copyall]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var wid = b.getAttribute('data-copyall');
+        var lines = [];
+        state.compare.groups.forEach(function (g) {
+          var it = g.byWh[wid];
+          if (!it) return;
+          lines.push(lineFor(it, finalPriceOf(it)));
+        });
+        if (!lines.length) { toast('مفيش أصناف للمخزن ده في النتايج', true); return; }
+        copyText(lines.join('\n')).then(function () { toast('اتنسخ ' + lines.length + ' صنف'); })
+          .catch(function () { toast('مقدرتش أنسخ', true); });
+      });
+    });
     paintCompareRows(COMPARE_PAGE);
     document.getElementById('cmp-more').addEventListener('click', function () { paintCompareRows(COMPARE_PAGE); });
   }
@@ -1518,7 +1564,7 @@
           '<span class="mx-final">' + esc(f === null ? fmtPrice(it.price) : fmtPrice(f)) + '</span>' +
           '<span class="mx-before">بدل ' + esc(fmtPrice(it.price)) + '</span>' +
           (showName ? '<span class="mx-old">' + esc(String(it.name).slice(0, 26)) + '</span>' : '') +
-          (isTop ? '<button class="mx-copy" data-copy="' + it.id + '" data-wid="' + wid + '">نسخ</button>' : '') +
+
           '</div></td>';
       });
       html += '</tr>';
