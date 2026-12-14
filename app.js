@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.9.0';
-  var APP_EDITS = 39;
+  var APP_VERSION = '2.9.1';
+  var APP_EDITS = 40;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -1507,8 +1507,9 @@
         var whNm = (state.compare.whNames && state.compare.whNames[wid]) || 'مخزن';
         html += '<td class="mx-cell' + cellCls + '"><div class="mx-btn">' +
           '<span class="mx-wh">' + esc(whNm) + '</span>' +
+          '<span class="mx-disc">خصم ' + esc(fmtPct(it.discount)) + '</span>' +
           '<span class="mx-final">' + esc(f === null ? fmtPrice(it.price) : fmtPrice(f)) + '</span>' +
-          '<span class="mx-sub">خصم ' + esc(fmtPct(it.discount)) + ' · ' + esc(fmtPrice(it.price)) + '</span>' +
+          '<span class="mx-before">بدل ' + esc(fmtPrice(it.price)) + '</span>' +
           (showName ? '<span class="mx-old">' + esc(String(it.name).slice(0, 26)) + '</span>' : '') +
           (isTop ? '<button class="mx-copy" data-copy="' + it.id + '" data-wid="' + wid + '">نسخ</button>' : '') +
           '</div></td>';
