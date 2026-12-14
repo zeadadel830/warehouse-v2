@@ -418,6 +418,7 @@
     main.querySelectorAll('[data-tab]').forEach(function (b) {
       b.classList.toggle('on', b.getAttribute('data-tab') === tab);
     });
+    if (r.io) { r.io.disconnect(); r.io = null; }
     loadMore(true);
   }
 
@@ -464,6 +465,7 @@
         } else {
           if (line) line.textContent = 'بيترسم ' + PAGE_SIZE + ' صف كل مرة — كمّل نزول.';
           if (moreBtn) moreBtn.hidden = false;
+          observeSentinel();
         }
       })
       .catch(function (e) {
@@ -865,7 +867,14 @@
 
   vrefresh.addEventListener('click', function () {
     if (vrefresh.classList.contains('red')) {
-      location.href = location.pathname + '?v=' + Date.now();
+      // بنجبر المتصفح يجيب ملفات النسخة الجديدة من السيرفر بدل الكاش
+      var files = ['index.html', 'styles.css', 'app.js', 'db.js', 'parse.js', 'version.json'];
+      toast('بيجيب النسخة الجديدة…');
+      Promise.all(files.map(function (u) {
+        return fetch(u, { cache: 'reload' }).catch(function () { return null; });
+      })).then(function () {
+        location.replace(location.pathname + '?v=' + Date.now());
+      });
     } else {
       toast('انت على آخر نسخة (v' + APP_VERSION + ')');
       checkVersion();
