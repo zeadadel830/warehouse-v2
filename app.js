@@ -462,6 +462,7 @@
           if (line) line.textContent = 'خلصت الصفوف (' + fmtInt(r.fromSeq) + ' صف).';
           if (moreBtn) moreBtn.hidden = true;
           if (r.io) { r.io.disconnect(); r.io = null; }
+          if (scrollHandler) { window.removeEventListener('scroll', scrollHandler); scrollHandler = null; }
         } else {
           if (line) line.textContent = 'بيترسم ' + PAGE_SIZE + ' صف كل مرة — كمّل نزول.';
           if (moreBtn) moreBtn.hidden = false;
@@ -475,18 +476,20 @@
       });
   }
 
-  /* بيلاحظ لما المستخدم يوصل لآخر الصفوف المحمّلة ويجيب الدفعة اللي بعدها */
+  /* بيلاحظ لما المستخدم يوصل لآخر الصفوف المحمّلة ويجيب الدفعة اللي بعدها.
+     بنستنى سكرول الشاشة (أبسط وأضمن من IntersectionObserver) + فيه زرار «زوّد صفوف» كخطة تانية. */
+  var scrollHandler = null;
   function observeSentinel() {
     var r = state.review;
-    var s = document.getElementById('sentinel');
-    if (!s || r.done || typeof IntersectionObserver === 'undefined') return;
-    if (r.io) r.io.disconnect();
-    r.io = new IntersectionObserver(function (entries) {
-      for (var i = 0; i < entries.length; i++) {
-        if (entries[i].isIntersecting) { loadMore(false); return; }
-      }
-    }, { rootMargin: '400px 0px' });
-    r.io.observe(s);
+    if (r.done || typeof window === 'undefined') return;
+    if (scrollHandler) window.removeEventListener('scroll', scrollHandler);
+    scrollHandler = function () {
+      if (state.view !== 'review') return;
+      var doc = document.documentElement;
+      var nearBottom = (window.innerHeight + window.pageYOffset) >= (doc.scrollHeight - 700);
+      if (nearBottom) loadMore(false);
+    };
+    window.addEventListener('scroll', scrollHandler, { passive: true });
   }
 
   function buildRow(it) {
