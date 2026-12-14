@@ -390,3 +390,15 @@ table.ord .ord-nm { font-weight: 700; }
   table.mx .mx-copy { width: 100%; padding: 5px 6px; font-size: 11.5px; margin-top: 5px; }
   table.mx .mx-badge { font-size: 10px; }
 }
+
+/* آخر ما بحثت عنه */
+.recent { margin: 10px 0 2px; }
+.recent-head { display: flex; align-items: center; justify-content: space-between; font-size: 12px; font-weight: 800; color: #66716a; margin-bottom: 6px; }
+.recent-clear { font-size: 12px; font-weight: 800; color: #b23a2f; background: none; border: 0; font-family: inherit; cursor: pointer; padding: 0; }
+.recent-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip-r {
+  background: #fff; border: 1px solid #dfe5df; border-radius: 999px; padding: 6px 12px;
+  font-size: 12.5px; font-weight: 700; color: #22302a; font-family: inherit; cursor: pointer;
+  max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.chip-r:active { background: #eef2ee; }
