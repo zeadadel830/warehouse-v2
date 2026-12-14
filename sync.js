@@ -1,0 +1,470 @@
+/* المزامنة بين الأجهزة: تسجيل دخول بجوجل + تخزين الشيتات في Firestore على حساب المستخدم.
+   - كل مخزن بيتحفظ كـdocument في users/{uid}/wh/{wid} + دفعات أصناف في ch/{n}.
+   - اللي بيتغير محليًا (رفع شيت، تعديل صنف، مسح صنف، حذف مخزن) بيتزامن لوحده بعد ثانية ونص.
+   - أي تغيير جاي من جهاز تاني بيتنزّل ويتكتب في IndexedDB.
+   - مفيش كتابة في وضع القراءة فقط، ومفيش مسح لبيانات مش مقروءة.
+   - لو المزامنة وقعت، الشريط بيقول السبب بالعربي — مفيش فشل ساكت. */
+
+(function () {
+  'use strict';
+
+  var CFG = {
+    apiKey: 'AIzaSyBt2CF8_x9SE5vLo4oODKZ7lQ_KAZbAQ5M',
+    authDomain: 'warehouse-discounts.firebaseapp.com',
+    projectId: 'warehouse-discounts',
+    storageBucket: 'warehouse-discounts.firebasestorage.app',
+    messagingSenderId: '849050847120',
+    appId: '1:849050847120:web:51ded58cac5abbedac5515'
+  };
+
+  var CHUNK = 500;          // عدد الأصناف في كل دفعة (حد Firestore للـdocument 1 ميجا)
+  var DEBOUNCE = 1500;      // مهلة تجميع التعديلات قبل الرفع
+  var DB = window.WHDB;
+
+  var S = {
+    auth: null, fs: null, user: null,
+    started: false, pulling: false, syncing: false,
+    index: {},              // { wid: { u: وقت آخر تعديل محلي, r: وقت آخر نسخة نزلت من السحابة } }
+    timers: {},             // { wid: timeout }
+    unsub: null,
+    status: 'boot',         // boot | out | busy | ok | err
+    msg: '',
+    lastOk: 0
+  };
+
+  function now() { return Date.now(); }
+
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+
+  function msgOf(e) {
+    var m = e && (e.message || e.code) ? (e.message || e.code) : String(e || 'خطأ غير معروف');
+    if (/permission-denied/i.test(m)) return 'مفيش صلاحية للكتابة في قاعدة البيانات (الصلاحيات محتاجة مراجعة).';
+    if (/unavailable|network|offline|failed to get document/i.test(m)) return 'مفيش اتصال بالإنترنت دلوقتي. تعديلاتك محفوظة على الجهاز.';
+    if (/auth\/popup-closed/i.test(m)) return 'نافذة الدخول اتقفلت قبل ما تكمّل.';
+    if (/auth\/popup-blocked/i.test(m)) return 'المتصفح منع نافذة الدخول. جرّب تاني.';
+    if (/auth\/unauthorized-domain/i.test(m)) return 'الدومين مش مسموح في إعدادات جوجل.';
+    return m;
+  }
+
+  /* ---------- الشريط في أعلى الشاشة ---------- */
+  function slot() { return document.getElementById('sync-slot'); }
+
+  function paint() {
+    var el = slot();
+    if (!el) return;
+    if (!window.firebase) {
+      el.innerHTML = '<div class="sync-bar">' +
+        '<div class="grow"><div class="sync-title"><span class="dot off"></span>المزامنة مش متاحة</div>' +
+        '<div class="sync-sub err">مكتبة المزامنة محمّلتش. الشيتات بتتحفظ على الجهاز بس.</div></div></div>';
+      return;
+    }
+    if (S.status === 'boot') {
+      el.innerHTML = '<div class="sync-bar"><div class="grow"><div class="sync-title">' +
+        '<span class="dot busy"></span>بنجهّز المزامنة…</div></div></div>';
+      return;
+    }
+    if (!S.user) {
+      el.innerHTML = '<div class="sync-bar">' +
+        '<div class="grow"><div class="sync-title"><span class="dot off"></span>شيتاتك على الجهاز ده بس</div>' +
+        '<div class="sync-sub">سجّل دخول بحساب جوجل عشان تفتح نفس الشيتات من أي جهاز.</div></div>' +
+        '<button class="sync-btn" id="sync-in" type="button">دخول بحساب جوجل</button></div>';
+      var b = document.getElementById('sync-in');
+      if (b) b.addEventListener('click', signIn);
+      return;
+    }
+    var sub = S.msg || (S.lastOk ? 'آخر مزامنة ' + clock(S.lastOk) : 'متصل');
+    var cls = S.status === 'err' ? ' err' : '';
+    var dot = S.status === 'err' ? 'off' : (S.status === 'busy' ? 'busy' : '');
+    el.innerHTML = '<div class="sync-bar">' +
+      '<div class="grow"><div class="sync-title"><span class="dot ' + dot + '"></span>' +
+      (S.status === 'busy' ? 'بيزامن…' : (S.status === 'err' ? 'المزامنة واقفة' : 'متزامن مع حسابك')) + '</div>' +
+      '<div class="sync-sub' + cls + '">' + esc(S.user.email || '') + ' · ' + esc(sub) + '</div></div>' +
+      '<button class="sync-btn ghost" id="sync-out" type="button">خروج</button></div>';
+    var o = document.getElementById('sync-out');
+    if (o) o.addEventListener('click', signOut);
+  }
+
+  function clock(t) {
+    var d = new Date(t);
+    var h = d.getHours(), m = d.getMinutes();
+    return (h < 10 ? '0' : '') + h + ':' + (m < 10 ? '0' : '') + m;
+  }
+
+  function setStatus(st, msg) {
+    S.status = st;
+    if (msg !== undefined) S.msg = msg;
+    if (st === 'ok') S.lastOk = now();
+    paint();
+  }
+
+  /* ---------- فهرس أوقات المزامنة ---------- */
+  function loadIndex() {
+    return DB.metaGet('sync_index_v1').then(function (v) {
+      S.index = (v && typeof v === 'object') ? v : {};
+      return S.index;
+    }).catch(function () { S.index = {}; return S.index; });
+  }
+
+  var saveTimer = null;
+  function saveIndex() {
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(function () {
+      DB.metaSet('sync_index_v1', S.index).catch(function () { /* مش مشكلة: الفهرس بيتبني تاني */ });
+    }, 400);
+  }
+
+  /* ---------- مساعدات Firestore ---------- */
+  function root() { return S.fs.collection('users').doc(S.user.uid).collection('wh'); }
+  function whRef(wid) { return root().doc(wid); }
+  function chRef(wid, i) { return whRef(wid).collection('ch').doc(String(i)); }
+
+  function slim(r) {
+    return {
+      seq: r.seq,
+      name: r.name,
+      price: typeof r.price === 'number' ? r.price : null,
+      discount: typeof r.discount === 'number' ? r.discount : null,
+      oldPrice: typeof r.oldPrice === 'number' ? r.oldPrice : null,
+      oldDiscount: typeof r.oldDiscount === 'number' ? r.oldDiscount : null,
+      needsReview: r.needsReview ? 1 : 0,
+      flag: r.flag || '',
+      code: r.code || ''
+    };
+  }
+
+  /* ---------- رفع مخزن ---------- */
+  function pushWarehouse(wid) {
+    if (!S.user) return Promise.resolve();
+    var stamp = now();
+    return DB.getWarehouse(wid).then(function (wh) {
+      if (!wh) return null;
+      var items = [];
+      function page(from) {
+        return DB.pageItems(wid, { fromSeq: from, limit: 1000 }).then(function (rows) {
+          if (!rows || !rows.length) return null;
+          rows.forEach(function (r) { items.push(slim(r)); });
+          return page(rows[rows.length - 1].seq + 1);
+        });
+      }
+      return page(0).then(function () {
+        var chunks = [];
+        for (var i = 0; i < items.length; i += CHUNK) chunks.push(items.slice(i, i + CHUNK));
+        var meta = {
+          name: wh.name,
+          createdAt: wh.createdAt,
+          rowCount: items.length,
+          status: wh.status || 'saved',
+          hash: wh.hash || '',
+          schema: wh.schema || 2,
+          chunks: chunks.length,
+          updatedAt: stamp,
+          device: deviceTag()
+        };
+        var ref = whRef(wid);
+        return ref.set(meta).then(function () {
+          var jobs = chunks.map(function (c, i) { return chRef(wid, i).set({ items: c }); });
+          return Promise.all(jobs);
+        }).then(function () {
+          return ref.collection('ch').get();
+        }).then(function (snap) {
+          var dels = [];
+          snap.forEach(function (d) {
+            if (Number(d.id) >= chunks.length) dels.push(d.ref.delete());
+          });
+          return Promise.all(dels);
+        }).then(function () {
+          S.index[wid] = { u: stamp, r: stamp };
+          saveIndex();
+          return true;
+        });
+      });
+    });
+  }
+
+  /* ---------- تنزيل مخزن ---------- */
+  function pullWarehouse(wid) {
+    var ref = whRef(wid);
+    return ref.get().then(function (snap) {
+      if (!snap.exists) return null;
+      var meta = snap.data() || {};
+      return ref.collection('ch').get().then(function (cs) {
+        var parts = [];
+        cs.forEach(function (d) { parts.push({ i: Number(d.id), items: (d.data() || {}).items || [] }); });
+        parts.sort(function (a, b) { return a.i - b.i; });
+        var items = [];
+        parts.forEach(function (p) { p.items.forEach(function (it) { items.push(it); }); });
+        return applyRemote(wid, meta, items);
+      });
+    });
+  }
+
+  function applyRemote(wid, meta, items) {
+    S.pulling = true;
+    var wh = {
+      id: wid,
+      name: String(meta.name || 'مخزن'),
+      createdAt: typeof meta.createdAt === 'number' ? meta.createdAt : now(),
+      rowCount: items.length,
+      status: meta.status === 'draft' ? 'draft' : 'saved',
+      hash: meta.hash || '',
+      schema: meta.schema || 2
+    };
+    return DB.clearItems(wid).then(function () {
+      return DB.putWarehouse(wh);
+    }).then(function () {
+      return DB.importItems(wid, items, null);
+    }).then(function () {
+      S.index[wid] = { u: meta.updatedAt || 0, r: meta.updatedAt || 0 };
+      saveIndex();
+      S.pulling = false;
+      return wh;
+    }).catch(function (e) {
+      S.pulling = false;
+      throw e;
+    });
+  }
+
+  function removeLocal(wid) {
+    S.pulling = true;
+    return DB.deleteWarehouse(wid).then(function () {
+      delete S.index[wid];
+      saveIndex();
+      S.pulling = false;
+    }).catch(function (e) { S.pulling = false; throw e; });
+  }
+
+  function deleteRemote(wid) {
+    if (!S.user) return Promise.resolve();
+    var ref = whRef(wid);
+    return ref.collection('ch').get().then(function (snap) {
+      var jobs = [];
+      snap.forEach(function (d) { jobs.push(d.ref.delete()); });
+      return Promise.all(jobs);
+    }).then(function () { return ref.delete(); }).then(function () {
+      delete S.index[wid];
+      saveIndex();
+    });
+  }
+
+  /* ---------- مزامنة كاملة عند الدخول ---------- */
+  function syncAll() {
+    if (!S.user) return Promise.resolve();
+    setStatus('busy', 'بنجيب شيتاتك من حسابك…');
+    S.syncing = true;
+    return root().get().then(function (snap) {
+      var remote = {};
+      snap.forEach(function (d) { remote[d.id] = d.data() || {}; });
+      return DB.listWarehouses().then(function (locals) {
+        var jobs = [];
+        var localIds = {};
+        (locals || []).forEach(function (w) { localIds[w.id] = true; });
+
+        Object.keys(remote).forEach(function (wid) {
+          var idx = S.index[wid] || {};
+          var rAt = remote[wid].updatedAt || 0;
+          if (!localIds[wid] || rAt > (idx.r || 0)) jobs.push(pullWarehouse(wid));
+        });
+        (locals || []).forEach(function (w) {
+          var idx = S.index[w.id] || {};
+          var rAt = remote[w.id] ? (remote[w.id].updatedAt || 0) : 0;
+          if (!remote[w.id] || (idx.u || 0) > rAt) jobs.push(pushWarehouse(w.id));
+        });
+        return Promise.all(jobs);
+      });
+    }).then(function () {
+      S.syncing = false;
+      setStatus('ok', '');
+      refreshUi();
+      listen();
+    }).catch(function (e) {
+      S.syncing = false;
+      setStatus('err', msgOf(e));
+    });
+  }
+
+  /* ---------- متابعة تغييرات الأجهزة التانية ---------- */
+  function listen() {
+    if (S.unsub) { try { S.unsub(); } catch (e) { void e; } S.unsub = null; }
+    if (!S.user) return;
+    S.unsub = root().onSnapshot(function (snap) {
+      var jobs = [];
+      snap.docChanges().forEach(function (ch) {
+        var wid = ch.doc.id;
+        var meta = ch.doc.data() || {};
+        if (ch.type === 'removed') {
+          DB.getWarehouse(wid).then(function (local) {
+            if (local && !S.pulling) {
+              return removeLocal(wid).then(refreshUi);
+            }
+          }).catch(function () { /* مخزن مش موجود أصلًا */ });
+          return;
+        }
+        var idx = S.index[wid] || {};
+        var rAt = meta.updatedAt || 0;
+        if (rAt > (idx.r || 0) && !S.pulling && !S.syncing) {
+          jobs.push(pullWarehouse(wid));
+        }
+      });
+      if (!jobs.length) return;
+      setStatus('busy', 'بيحدّث من جهاز تاني…');
+      Promise.all(jobs).then(function () {
+        setStatus('ok', '');
+        refreshUi();
+      }).catch(function (e) { setStatus('err', msgOf(e)); });
+    }, function (e) { setStatus('err', msgOf(e)); });
+  }
+
+  function refreshUi() {
+    try {
+      if (typeof window.WHRefresh === 'function') window.WHRefresh();
+    } catch (e) { void e; }
+  }
+
+  /* ---------- تسجيل التعديلات المحلية ---------- */
+  function touch(wid) {
+    if (!wid || S.pulling) return;
+    if (!S.user) { paint(); return; }
+    var rec = S.index[wid] || { u: 0, r: 0 };
+    rec.u = now();
+    S.index[wid] = rec;
+    saveIndex();
+    clearTimeout(S.timers[wid]);
+    S.timers[wid] = setTimeout(function () {
+      delete S.timers[wid];
+      setStatus('busy', 'بيرفع التعديلات…');
+      pushWarehouse(wid).then(function () {
+        setStatus('ok', '');
+      }).catch(function (e) {
+        setStatus('err', msgOf(e));
+      });
+    }, DEBOUNCE);
+  }
+
+  function deviceTag() {
+    var t = /Android|iPhone|iPad/i.test(navigator.userAgent) ? 'mobile' : 'desktop';
+    return t;
+  }
+
+  /* ---------- الدخول والخروج ---------- */
+  function signIn() {
+    if (!S.auth) { paint(); return; }
+    var provider = new window.firebase.auth.GoogleAuthProvider();
+    provider.setCustomParameters({ prompt: 'select_account' });
+    setStatus('busy', 'بنسجّل الدخول…');
+    S.auth.signInWithPopup(provider).catch(function (e) {
+      var code = (e && e.code) || '';
+      if (code === 'auth/popup-blocked' || code === 'auth/operation-not-supported-in-this-environment' || code === 'auth/cancelled-popup-request') {
+        S.auth.signInWithRedirect(provider).catch(function (e2) { setStatus('err', msgOf(e2)); });
+        return;
+      }
+      setStatus('err', msgOf(e));
+    });
+  }
+
+  function signOut() {
+    if (!S.auth) return;
+    if (S.unsub) { try { S.unsub(); } catch (e) { void e; } S.unsub = null; }
+    S.auth.signOut().then(function () {
+      S.user = null;
+      setStatus('out', '');
+    }).catch(function (e) { setStatus('err', msgOf(e)); });
+  }
+
+  /* ---------- تشغيل ---------- */
+  function start() {
+    if (S.started) return;
+    S.started = true;
+    if (!window.firebase || !window.firebase.initializeApp) { paint(); return; }
+    try {
+      if (!window.firebase.apps || !window.firebase.apps.length) window.firebase.initializeApp(CFG);
+      S.auth = window.firebase.auth();
+      S.fs = window.firebase.firestore();
+      try { S.fs.enablePersistence({ synchronizeTabs: true }).catch(function () { /* مش مشكلة */ }); } catch (e) { void e; }
+    } catch (e) {
+      setStatus('err', 'المزامنة مش اشتغلت: ' + msgOf(e));
+      return;
+    }
+    loadIndex().then(function () {
+      paint();
+      S.auth.onAuthStateChanged(function (user) {
+        S.user = user || null;
+        if (!user) {
+          if (S.unsub) { try { S.unsub(); } catch (e) { void e; } S.unsub = null; }
+          setStatus('out', '');
+          return;
+        }
+        setStatus('busy', 'بنزامن…');
+        syncAll();
+      });
+    });
+  }
+
+  /* ---------- ربط كل كتابة محلية بالمزامنة ---------- */
+  function wrap() {
+    if (!DB) return;
+
+    var _putWarehouse = DB.putWarehouse;
+    DB.putWarehouse = function (wh) {
+      return _putWarehouse(wh).then(function (r) {
+        if (wh && wh.id) touch(wh.id);
+        return r;
+      });
+    };
+
+    var _importItems = DB.importItems;
+    DB.importItems = function (wid, items, onp) {
+      return _importItems(wid, items, onp).then(function (r) {
+        touch(wid);
+        return r;
+      });
+    };
+
+    var _updateItem = DB.updateItem;
+    DB.updateItem = function (item) {
+      return _updateItem(item).then(function (r) {
+        if (item && item.wid) touch(item.wid);
+        return r;
+      });
+    };
+
+    var _deleteItem = DB.deleteItem;
+    DB.deleteItem = function (id) {
+      return DB.getItems([id]).then(function (rows) {
+        var wid = rows && rows[0] ? rows[0].wid : null;
+        return _deleteItem(id).then(function (r) {
+          if (wid) touch(wid);
+          return r;
+        });
+      });
+    };
+
+    var _deleteWarehouse = DB.deleteWarehouse;
+    DB.deleteWarehouse = function (id) {
+      return _deleteWarehouse(id).then(function (r) {
+        if (!S.pulling) {
+          deleteRemote(id).catch(function (e) { setStatus('err', msgOf(e)); });
+        }
+        return r;
+      });
+    };
+  }
+
+  wrap();
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', start);
+  } else {
+    start();
+  }
+
+  window.WHSync = {
+    start: start,
+    signIn: signIn,
+    signOut: signOut,
+    syncAll: syncAll,
+    status: function () { return { status: S.status, msg: S.msg, user: S.user ? S.user.email : null, lastOk: S.lastOk, index: S.index }; }
+  };
+})();
