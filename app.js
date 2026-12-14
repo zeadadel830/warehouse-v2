@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.14.0';
-  var APP_EDITS = 55;
+  var APP_VERSION = '2.15.0';
+  var APP_EDITS = 57;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -360,6 +360,35 @@
       });
   }
 
+  /* شيل أي صنف مكرر جوه نفس الشيت (نفس الاسم + السعر + الخصم) */
+  function dedupeItems(items) {
+    var seen = {};
+    var out = [];
+    (items || []).forEach(function (it) {
+      var k = P.normalize(it.name) + '|' + (it.price === null ? '' : it.price) + '|' + (it.discount === null ? '' : it.discount);
+      if (seen[k]) return;
+      seen[k] = 1;
+      out.push(it);
+    });
+    return out;
+  }
+
+  /* نفس الاسم موجود؟ بنسأل: استبدال ولا نسخة جديدة. ولو استبدال بنستخدم نفس المعرّف */
+  function pickTargetWarehouse(whName) {
+    var same = (state.warehouses || []).filter(function (w) {
+      return w && w.status !== 'draft' && !w.__broken && String(w.name || '').trim() === String(whName || '').trim();
+    });
+    if (!same.length) return Promise.resolve(null);
+    var cur = same[0];
+    return confirmDialog(
+      'فيه مخزن بنفس الاسم',
+      'عندك «' + cur.name + '» فيه ' + fmtInt(cur.rowCount) + ' صنف. تحب تستبدله بالشيت الجديد، ولا تعمل مخزن جديد بنفس الاسم؟',
+      'استبدل الموجود', 'مخزن جديد'
+    ).then(function (replace) {
+      return replace ? cur : null;
+    });
+  }
+
   function saveDraft(whName, file, built, hash, readMs) {
     var wh = {
       id: uid(),
@@ -375,8 +404,17 @@
       headerFound: built.headerFound
     };
     var t0 = performance.now();
-    return DB.importItems(wh.id, built.items, function (done, total) {
-      setBusyStage('بيحفظ ' + fmtInt(done) + ' من ' + fmtInt(total) + ' صنف…', 45 + (done / total) * 50);
+    built.items = dedupeItems(built.items);
+    wh.rowCount = built.items.length;
+    return pickTargetWarehouse(whName).then(function (existing) {
+      if (!existing) return null;
+      wh.id = existing.id;
+      wh.createdAt = existing.createdAt;
+      return DB.clearItems(wh.id).then(function () { return existing; });
+    }).then(function () {
+      return DB.importItems(wh.id, built.items, function (done, total) {
+        setBusyStage('بيحفظ ' + fmtInt(done) + ' من ' + fmtInt(total) + ' صنف…', 45 + (done / total) * 50);
+      });
     }).then(function () {
       wh.writeMs = Math.round(performance.now() - t0);
       // بنتعلم أسماء عربي و انجليزي من الشيت ده قبل الحفظ
