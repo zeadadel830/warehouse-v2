@@ -617,6 +617,32 @@
     return { ar: ar.join(' ').trim(), en: en.join(' ').trim() };
   }
 
+  /* ---------- مفتاح صوتي موحّد عربي/لاتيني ----------
+     بيحوّل الاسم لسلسلة حروف ساكنة عشان «بروفين» و«Brufen» يطلعوا نفس المفتاح.
+     ده اللي بيخلّي البحث بالعربي يلاقي أصناف مكتوبة بالإنجليزي والعكس. */
+  var AR2LAT = {
+    'ا': 'a', 'ب': 'b', 'ت': 't', 'ث': 't', 'ج': 'g', 'ح': 'h', 'خ': 'k',
+    'د': 'd', 'ذ': 'z', 'ر': 'r', 'ز': 'z', 'س': 's', 'ش': 's', 'ص': 's',
+    'ض': 'd', 'ط': 't', 'ظ': 'z', 'ع': '', 'غ': 'g', 'ف': 'f', 'ق': 'k',
+    'ك': 'k', 'ل': 'l', 'م': 'm', 'ن': 'n', 'ه': 'h', 'و': 'w', 'ي': 'y',
+    'ة': 'h', 'ى': 'a', 'ء': '', 'ئ': 'y', 'ؤ': 'w', 'أ': 'a', 'إ': 'a', 'آ': 'a',
+    'پ': 'b', 'ڤ': 'f', 'چ': 'g', 'ژ': 'z', 'گ': 'k'
+  };
+  var LAT_FIX = { p: 'b', v: 'f', c: 'k', q: 'k', j: 'g', x: 'ks', z: 's', y: 'i', w: 'u' };
+
+  function translitSkeleton(s) {
+    if (!s) return '';
+    var t = String(s).toLowerCase();
+    t = t.replace(/[\u0600-\u06FF]/g, function (ch) {
+      return AR2LAT[ch] === undefined ? '' : AR2LAT[ch];
+    });
+    t = t.replace(/[^a-z]/g, '');
+    t = t.replace(/[a-z]/g, function (ch) { return LAT_FIX[ch] || ch; });
+    t = t.replace(/(.)\1+/g, '$1');
+    t = t.replace(/[aeiou]/g, '');
+    return t;
+  }
+
   /* مفتاح عربي: «بروفين 1 جم أقراص» → «بروفين1جماقراص» */
   function arKeyOf(name) {
     var p = langParts(name);
@@ -731,6 +757,7 @@
     arKeyOf: arKeyOf,
     enKeyOf: enKeyOf,
     normalize: normalize,
+    translitSkeleton: translitSkeleton,
     searchKeys: searchKeys,
     toNumber: toNumber,
     toDiscount: toDiscount,
