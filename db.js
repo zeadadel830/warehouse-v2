@@ -318,6 +318,26 @@
     });
   }
 
+  /* مسح أصناف مخزن واحد من غير ما نلمس سجله (بيستخدمه التنزيل من السحابة) */
+  function clearItems(wid) {
+    if (dbState.readOnly) return Promise.reject(readOnlyError());
+    return run('items', 'readwrite', function (t) {
+      var items = t.objectStore('items');
+      var idx = items.index('widSeq');
+      var range = IDBKeyRange.bound([wid, -1], [wid, Number.MAX_SAFE_INTEGER]);
+      var cur = idx.openKeyCursor(range);
+      var deleted = 0;
+      cur.onsuccess = function () {
+        var c = cur.result;
+        if (!c) return;
+        items.delete(c.primaryKey);
+        deleted++;
+        c.continue();
+      };
+      return deleted;
+    });
+  }
+
   /* ---------- أصناف ---------- */
   function importItems(wid, items, onProgress) {
     if (dbState.readOnly) return Promise.reject(readOnlyError());
@@ -535,6 +555,7 @@
     listWarehouses: listWarehouses,
     findByHash: findByHash,
     deleteWarehouse: deleteWarehouse,
+    clearItems: clearItems,
     importItems: importItems,
     countItems: countItems,
     pageItems: pageItems,
