@@ -69,7 +69,8 @@
     auth: null, fs: null, user: null,
     started: false, pulling: false, syncing: false,
     index: {},              // { wid: { u: وقت آخر تعديل محلي, r: وقت آخر نسخة نزلت من السحابة } }
-    timers: {},             // { wid: timeout }
+    pending: { push: {}, del: {} },  // تغييرات مستنية دوسة المستخدم
+    busy: false,
     unsub: null,
     status: 'boot',         // boot | out | busy | ok | err
     msg: '',
@@ -129,16 +130,21 @@
       if (b) b.addEventListener('click', signIn);
       return;
     }
-    var sub = S.msg || (S.lastOk ? 'آخر مزامنة ' + clock(S.lastOk) : 'متصل');
+    var pendCount = Object.keys(S.pending.push || {}).length + Object.keys(S.pending.del || {}).length;
+    var sub = S.msg || ((S.lastOk ? 'آخر مزامنة ' + clock(S.lastOk) : 'لسه مزامنتش') +
+      ' · ' + (pendCount ? pendCount + ' تغيير مستني' : 'مفيش تغييرات مستنية'));
     var cls = S.status === 'err' ? ' err' : '';
-    var dot = S.status === 'err' ? 'off' : (S.status === 'busy' ? 'busy' : '');
+    var dot = S.status === 'err' ? 'off' : (S.status === 'busy' ? 'busy' : (pendCount ? 'busy' : ''));
+    var title = S.status === 'busy' ? 'بيزامن…' : (S.status === 'err' ? 'المزامنة واقفة' : (S.status === 'conflict' ? 'فيه تعارض مستني قرارك' : 'متزامن مع حسابك'));
     el.innerHTML = '<div class="sync-bar">' +
-      '<div class="grow"><div class="sync-title"><span class="dot ' + dot + '"></span>' +
-      (S.status === 'busy' ? 'بيزامن…' : (S.status === 'err' ? 'المزامنة واقفة' : 'متزامن مع حسابك')) + '</div>' +
+      '<div class="grow"><div class="sync-title"><span class="dot ' + dot + '"></span>' + title + '</div>' +
       '<div class="sync-sub' + cls + '">' + esc(S.user.email || '') + ' · ' + esc(sub) + '</div></div>' +
+      '<button class="sync-btn" id="sync-now" type="button">اضغط للمزامنة</button>' +
       '<button class="sync-btn ghost" id="sync-out" type="button">خروج</button></div>';
     var o = document.getElementById('sync-out');
     if (o) o.addEventListener('click', signOut);
+    var nb = document.getElementById('sync-now');
+    if (nb) nb.addEventListener('click', function () { syncNow(); });
   }
 
   function clock(t) {
@@ -160,6 +166,17 @@
       S.index = (v && typeof v === 'object') ? v : {};
       return S.index;
     }).catch(function () { S.index = {}; return S.index; });
+  }
+
+  function loadPending() {
+    return DB.metaGet('sync_pending_v1').then(function (v) {
+      S.pending = (v && v.push && v.del) ? v : { push: {}, del: {} };
+      return S.pending;
+    }).catch(function () { S.pending = { push: {}, del: {} }; return S.pending; });
+  }
+
+  function savePending() {
+    DB.metaSet('sync_pending_v1', S.pending).catch(function () {});
   }
 
   var saveTimer = null;
@@ -345,62 +362,133 @@
     });
   }
 
-  /* ---------- مزامنة كاملة عند الدخول ---------- */
-  function syncAll() {
-    if (!S.user) return Promise.resolve();
-    setStatus('busy', 'بنجيب شيتاتك من حسابك…');
-    S.syncing = true;
+  /* ---------- المزامنة اليدوية ----------
+     مفيش أي مزامنة تلقائية: مفيش رفع ولا تنزيل غير لما المستخدم يدوس الزرار. */
+  function syncNow() {
+    if (!S.user || S.busy) return Promise.resolve();
+    S.busy = true;
+    setStatus('busy', 'بيزامن…');
+    var remote = {};
     return root().get().then(function (snap) {
-      var remote = {};
       snap.forEach(function (d) { remote[d.id] = d.data() || {}; });
-      return DB.listWarehouses().then(function (locals) {
-        var arr = locals || [];
-        var pending = arr.filter(function (w) { return !remote[w.id]; });
-        var firstLink = Object.keys(S.index || {}).length === 0;
+      return DB.listWarehouses();
+    }).then(function (locals) {
+      var arr = locals || [];
+      var localIds = {};
+      arr.forEach(function (w) { localIds[w.id] = true; });
 
-        /* أول ربط بحساب: مفيش رفع تلقائي — بنسأل الأول */
-        var decide = (firstLink && pending.length) ? askUploadChoice(pending.length) : Promise.resolve('upload');
+      /* أول ربط: بنسأل قبل أي رفع */
+      var pendingPush = Object.keys(S.pending.push || {});
+      var firstLink = Object.keys(S.index || {}).length === 0;
+      var decide = (firstLink && arr.length) ? askUploadChoice(arr.length) : Promise.resolve('upload');
 
-        return decide.then(function (choice) {
-          var jobs = [];
-          var localIds = {};
-          arr.forEach(function (w) { localIds[w.id] = true; });
-
-          Object.keys(remote).forEach(function (wid) {
-            var idx = S.index[wid] || {};
-            var rAt = remote[wid].updatedAt || 0;
-            if (remote[wid].deleted) {
-              if (localIds[wid]) jobs.push(pullWarehouse(wid));
-              return;
-            }
-            if (!localIds[wid] || rAt > (idx.r || 0)) jobs.push(pullWarehouse(wid));
-          });
-
+      return decide.then(function (choice) {
+        if (choice === 'skip') {
           arr.forEach(function (w) {
             var idx = S.index[w.id] || {};
-            var r = remote[w.id];
-            var rAt = r ? (r.updatedAt || 0) : 0;
-            if (r && r.deleted) return; /* عليه علامة مسح: ممنوع يترفع تاني */
-            if (idx.noSync) return;
-            if (choice === 'skip' && !r) {
-              /* المستخدم قال ابدأ نضيف: المخازن دي تفضل على الجهاز ومش تترفع */
-              S.index[w.id] = { u: idx.u || 0, r: 0, noSync: 1 };
-              return;
-            }
-            if (!r || (idx.u || 0) > rAt) jobs.push(pushWarehouse(w.id));
+            S.index[w.id] = { u: idx.u || 0, r: 0, noSync: 1 };
+            delete S.pending.push[w.id];
           });
           saveIndex();
-          return Promise.all(jobs);
+          savePending();
+        }
+        return runSync(remote, arr, localIds, choice);
+      });
+    }).catch(function (e) {
+      S.busy = false;
+      setStatus('err', msgOf(e));
+    });
+  }
+
+  function runSync(remote, arr, localIds, choice) {
+    var jobs = [];
+    var conflicts = [];
+
+    /* 1) المسوحات المستنية */
+    Object.keys(S.pending.del || {}).forEach(function (wid) {
+      jobs.push(deleteRemote(wid).then(function () {
+        delete S.pending.del[wid];
+        savePending();
+      }));
+    });
+
+    /* 2) التنزيل: كل اللي في السحابة ومش عندنا، أو أحدث من آخر نسخة نزلناها */
+    Object.keys(remote).forEach(function (wid) {
+      var r = remote[wid] || {};
+      var idx = S.index[wid] || {};
+      if (r.deleted) {
+        if (localIds[wid]) jobs.push(pullWarehouse(wid));
+        return;
+      }
+      var remoteNewer = (r.updatedAt || 0) > (idx.r || 0);
+      var localChanged = !!S.pending.push[wid];
+      if (localChanged && remoteNewer && localIds[wid]) { conflicts.push(wid); return; }
+      if (!localIds[wid] || remoteNewer) jobs.push(pullWarehouse(wid));
+    });
+
+    /* 3) الرفع: بس اللي المستخدم عدّله أو رفعه */
+    arr.forEach(function (w) {
+      if (!S.pending.push[w.id]) return;
+      var r = remote[w.id];
+      if (r && r.deleted) return;
+      if (conflicts.indexOf(w.id) !== -1) return;
+      if (S.index[w.id] && S.index[w.id].noSync) return;
+      if (choice === 'skip' && !r) return;
+      jobs.push(pushWarehouse(w.id).then(function () {
+        delete S.pending.push[w.id];
+        savePending();
+      }));
+    });
+
+    return Promise.all(jobs).then(function () {
+      if (!conflicts.length) {
+        S.busy = false;
+        setStatus('ok', '');
+        refreshUi();
+        return null;
+      }
+      /* تعارض: نسأل قبل أي كتابة */
+      return askConflict(conflicts.length).then(function (answer) {
+        var sub = [];
+        conflicts.forEach(function (wid) {
+          if (answer === 'pull') {
+            sub.push(pullWarehouse(wid));
+          } else {
+            S.forcePush = true;
+            sub.push(pushWarehouse(wid).then(function () {
+              delete S.pending.push[wid];
+              savePending();
+            }));
+          }
+        });
+        return Promise.all(sub).then(function () {
+          S.busy = false;
+          setStatus('ok', '');
+          refreshUi();
         });
       });
-    }).then(function () {
-      S.syncing = false;
-      setStatus('ok', '');
-      refreshUi();
-      listen();
     }).catch(function (e) {
-      S.syncing = false;
+      S.busy = false;
       setStatus('err', msgOf(e));
+    });
+  }
+
+  function askConflict(count) {
+    return new Promise(function (resolve) {
+      var rootEl = document.getElementById('modal-root') || document.body;
+      var box = document.createElement('div');
+      box.className = 'cfg-modal';
+      box.innerHTML = '<div class="cfg-card">' +
+        '<h3>فيه ' + count + ' مخزن اتغيروا في الجهاز وفي السحابة</h3>' +
+        '<p class="small">مش هكتب فوق حاجة من غير قرارك. تحب تنزّل نسخة السحابة (هتستبدل تعديلاتك على الجهاز)، ولا ترفع نسخة الجهاز (هتستبدل نسخة السحابة)؟</p>' +
+        '<div class="cfg-actions col">' +
+        '<button class="sync-btn" id="cf-pull" type="button">نزّل نسخة السحابة</button>' +
+        '<button class="sync-btn ghost" id="cf-push" type="button">ارفع نسخة الجهاز</button>' +
+        '</div></div>';
+      rootEl.appendChild(box);
+      function done(v) { box.remove(); resolve(v); }
+      document.getElementById('cf-pull').addEventListener('click', function () { done('pull'); });
+      document.getElementById('cf-push').addEventListener('click', function () { done('push'); });
     });
   }
 
@@ -469,22 +557,16 @@
   /* ---------- تسجيل التعديلات المحلية ---------- */
   function touch(wid) {
     if (!wid || S.pulling) return;
-    if (!S.user) { paint(); return; }
     var rec = S.index[wid] || { u: 0, r: 0 };
     if (rec.noSync) return; /* المستخدم اختار إن المخزن ده يفضل على الجهاز بس */
     rec.u = now();
     S.index[wid] = rec;
     saveIndex();
-    clearTimeout(S.timers[wid]);
-    S.timers[wid] = setTimeout(function () {
-      delete S.timers[wid];
-      setStatus('busy', 'بيرفع التعديلات…');
-      pushWarehouse(wid).then(function () {
-        setStatus('ok', '');
-      }).catch(function (e) {
-        setStatus('err', msgOf(e));
-      });
-    }, DEBOUNCE);
+    if (!S.user) { paint(); return; }
+    /* مش بنرفع حاجة لوحدنا — بنسجل إن فيه تغيير مستني دوسة الزرار */
+    S.pending.push[wid] = 1;
+    savePending();
+    paint();
   }
 
   function deviceTag() {
@@ -567,12 +649,12 @@
     }
     /* رجوع من التحويل: بنقرا النتيجة عشان لو حصل خطأ يبان بالعربي */
     S.auth.getRedirectResult().then(function (res) {
-      if (res && res.user) { S.user = res.user; setStatus('busy', 'بنزامن…'); syncAll(); }
+      if (res && res.user) { S.user = res.user; setStatus('ok', 'دوس «اضغط للمزامنة»'); }
     }).catch(function (e) {
       setStatus('err', msgOf(e));
     });
 
-    loadIndex().then(function () {
+    Promise.all([loadIndex(), loadPending()]).then(function () {
       paint();
       S.auth.onAuthStateChanged(function (user) {
         S.user = user || null;
@@ -581,8 +663,7 @@
           setStatus('out', '');
           return;
         }
-        setStatus('busy', 'بنزامن…');
-        syncAll();
+        loadPending().then(function () { setStatus('ok', 'دوس «اضغط للمزامنة» لما تحب تزامن'); });
       });
     });
   }
@@ -630,7 +711,8 @@
     DB.deleteWarehouse = function (id) {
       return _deleteWarehouse(id).then(function (r) {
         if (!S.pulling) {
-          deleteRemote(id).catch(function (e) { setStatus('err', msgOf(e)); });
+          delete S.pending.push[id];
+          if (S.user) { S.pending.del[id] = 1; savePending(); paint(); }
         }
         return r;
       });
@@ -648,7 +730,7 @@
     start: start,
     signIn: signIn,
     signOut: signOut,
-    syncAll: syncAll,
+    syncNow: syncNow,
     status: function () { return { status: S.status, msg: S.msg, user: S.user ? S.user.email : null, lastOk: S.lastOk, index: S.index }; }
   };
 })();
