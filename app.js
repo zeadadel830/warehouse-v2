@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.1.6';
-  var APP_EDITS = 15;
+  var APP_VERSION = '2.2.0';
+  var APP_EDITS = 16;
   var PAGE_SIZE = 40;        // عدد الصفوف اللي بتترسم في المرة
   var COMPARE_PAGE = 30;     // عدد أصناف المقارنة اللي بتترسم في المرة
   var COMPARE_CAP = 1500;    // أقصى عدد صفوف بتتقري للمقارنة الواحدة
@@ -640,13 +640,28 @@
         r.wh.rowCount = all;
         r.wh.reviewCount = rev;
         r.wh.savedAt = Date.now();
-        return DB.putWarehouse(r.wh).then(function () {
+        // مقارنة بالشيت السابق لنفس المخزن (تنبيه تغيّر الخصم)
+        return previousSheetFor(r.wh.name, r.wh.id).then(function (prev) {
+          if (!prev) return null;
+          return Promise.all([allItemsOf(prev.id), allItemsOf(r.wh.id)]).then(function (both) {
+            var d = diffSheets(both[0], both[1]);
+            d.prevId = prev.id;
+            d.prevName = prev.name;
+            d.prevDate = prev.savedAt || prev.createdAt;
+            r.wh.diff = d;
+            return d;
+          }).catch(function () { return null; });
+        }).then(function () {
+          return DB.putWarehouse(r.wh).then(function () {
           if (navigator.storage && navigator.storage.persist) {
             navigator.storage.persist().catch(function () { return false; });
           }
           hideBusy();
           toast('اتحفظ الشيت: ' + fmtInt(all) + ' صنف');
+          var whSaved = r.wh;
           go('warehouses');
+          if (whSaved.diff) setTimeout(function () { showDiff(whSaved); }, 350);
+        });
         });
       });
     }).catch(function (e) {
@@ -695,11 +710,23 @@
               '<button class="link" data-del="' + esc(w.id) + '">امسح</button></div></div>';
             return;
           }
+          var diffTxt = '';
+          if (w.diff) {
+            var dd = w.diff;
+            var parts = [];
+            if (dd.down.length) parts.push(fmtInt(dd.down.length) + ' نزل');
+            if (dd.up.length) parts.push(fmtInt(dd.up.length) + ' زاد');
+            if (dd.removed.length) parts.push(fmtInt(dd.removed.length) + ' اتشال');
+            if (dd.added.length) parts.push(fmtInt(dd.added.length) + ' جديد');
+            diffTxt = parts.length ? '<span class="diff-chip">تغيّر الخصم: ' + esc(parts.join(' · ')) + '</span>' : '';
+          }
           html += '<div class="row"><div class="row-main">' +
             '<span class="row-store">' + esc(w.name) + '</span>' +
             '<span class="row-file">' + fmtInt(w.rowCount) + ' صنف · ' + fmtDate(w.savedAt || w.createdAt) +
             (w.reviewCount ? ' · ' + fmtInt(w.reviewCount) + ' محتاج مراجعة' : '') + '</span>' +
+            diffTxt +
             '</div><div class="row-side">' +
+            (w.diff ? '<button class="btn soft small" data-diff="' + esc(w.id) + '">التغييرات</button>' : '') +
             '<button class="btn soft small" data-open="' + esc(w.id) + '">افتح</button>' +
             '<button class="link" data-del="' + esc(w.id) + '">امسح</button></div></div>';
         });
@@ -709,6 +736,13 @@
       html += '<div class="note" id="storage-note"></div>';
       main.innerHTML = html;
 
+      main.querySelectorAll('[data-diff]').forEach(function (b) {
+        b.addEventListener('click', function () {
+          var id = b.getAttribute('data-diff');
+          var w = list.filter(function (x) { return x.id === id; })[0];
+          if (w) showDiff(w);
+        });
+      });
       main.querySelectorAll('[data-open]').forEach(function (b) {
         b.addEventListener('click', function () { go('review', { wid: b.getAttribute('data-open') }); });
       });
@@ -809,7 +843,13 @@
     }
     summary.textContent = 'بيدور…';
     DB.searchIds(tokens, 4000).then(function (ids) {
-      if (!ids.length) {
+      if (ids.length) return ids;
+      // لو البحث الصارم مالوش نتيجة: بنجرب الكلمات بس (من غير الأرقام والوحدات)
+      var loose = tokens.filter(function (t) { return !/^[0-9]+$/.test(t) && t.length > 2; });
+      if (!loose.length || loose.length === tokens.length) return ids;
+      return DB.searchIds(loose, 4000);
+    }).then(function (ids) {
+      if (!ids || !ids.length) {
         summary.textContent = '';
         body.innerHTML = '<div class="empty">مفيش صنف بالاسم ده في الشيتات المحفوظة.<br/>جرب كلمة أقصر، أو اسم تاني للصنف.</div>';
         return;
@@ -1385,6 +1425,113 @@
     } else {
       toast('صفحة الطلب اتفتحت — اطبعها أو احفظها PDF');
     }
+  }
+
+  /* ================= تنبيه تغيّر الخصم بين شيتين لنفس المخزن ================= */
+  function allItemsOf(wid) {
+    var out = [];
+    var from = 0;
+    var PAGE = 500;
+    function step() {
+      return DB.pageItems(wid, { fromSeq: from, limit: PAGE }).then(function (rows) {
+        if (!rows.length) return out;
+        rows.forEach(function (r) { out.push(r); });
+        from = rows[rows.length - 1].seq + 1;
+        if (rows.length < PAGE) return out;
+        return step();
+      });
+    }
+    return step();
+  }
+
+  function diffSheets(prevItems, newItems) {
+    var prev = {};
+    prevItems.forEach(function (it) {
+      var k = resolveKey(it);
+      if (!k) return;
+      if (!prev[k] || (it.discount || 0) > (prev[k].discount || 0)) prev[k] = it;
+    });
+    var now = {};
+    newItems.forEach(function (it) {
+      var k = resolveKey(it);
+      if (!k) return;
+      if (!now[k] || (it.discount || 0) > (now[k].discount || 0)) now[k] = it;
+    });
+    var down = [];
+    var up = [];
+    var removed = [];
+    var added = [];
+    Object.keys(now).forEach(function (k) {
+      var n = now[k];
+      var p = prev[k];
+      if (!p) { added.push({ name: n.name, discount: n.discount }); return; }
+      var pd = p.discount === null || p.discount === undefined ? null : p.discount;
+      var nd = n.discount === null || n.discount === undefined ? null : n.discount;
+      if (pd !== null && nd !== null && nd < pd) down.push({ name: n.name, from: pd, to: nd });
+      else if (pd !== null && nd !== null && nd > pd) up.push({ name: n.name, from: pd, to: nd });
+    });
+    Object.keys(prev).forEach(function (k) {
+      if (!now[k]) removed.push({ name: prev[k].name, discount: prev[k].discount });
+    });
+    down.sort(function (a, b) { return (a.to - a.from) - (b.to - b.from); });
+    up.sort(function (a, b) { return (b.to - b.from) - (a.to - a.from); });
+    return { down: down, up: up, removed: removed, added: added };
+  }
+
+  function showDiff(wh) {
+    var d = wh && wh.diff;
+    if (!d) { toast('مفيش تغييرات محفوظة للشيت ده', true); return; }
+    var html = '<div class="sheet-card" role="dialog" aria-modal="true">' +
+      '<div class="sheet-head"><div class="sheet-title">تغيّر الخصم عن الشيت اللي قبله</div>' +
+      '<button class="sheet-close" data-close>تمام</button></div>' +
+      '<p class="muted small">مقارنة مع ' + esc(d.prevName || 'الشيت السابق') + ' · ' + esc(fmtDate(d.prevDate)) + '</p>';
+
+    function list(title, arr, cls, line) {
+      if (!arr || !arr.length) return '';
+      var h = '<div class="diff-block ' + cls + '"><b>' + esc(title) + ' (' + fmtInt(arr.length) + ')</b>';
+      arr.slice(0, 15).forEach(function (x) { h += '<div class="diff-line">' + line(x) + '</div>'; });
+      if (arr.length > 15) h += '<div class="diff-line muted">و' + fmtInt(arr.length - 15) + ' غيرهم…</div>';
+      return h + '</div>';
+    }
+
+    html += list('خصم نزل', d.down, 'dn', function (x) {
+      return esc(x.name) + ' — من <b>' + esc(fmtPct(x.from)) + '</b> لـ <b>' + esc(fmtPct(x.to)) + '</b>';
+    });
+    html += list('خصم زاد', d.up, 'up', function (x) {
+      return esc(x.name) + ' — من ' + esc(fmtPct(x.from)) + ' لـ <b>' + esc(fmtPct(x.to)) + '</b>';
+    });
+    html += list('اتشال من الشيت', d.removed, 'rm', function (x) {
+      return esc(x.name) + ' — كان ' + esc(fmtPct(x.discount));
+    });
+    html += list('جديد في الشيت', d.added, 'ad', function (x) {
+      return esc(x.name) + ' — ' + esc(fmtPct(x.discount));
+    });
+    if (!d.down.length && !d.up.length && !d.removed.length && !d.added.length) {
+      html += '<p>مفيش أي تغيير في الخصومات بين الشيتين.</p>';
+    }
+    html += '<button class="btn soft small" data-close>اقفل</button></div>';
+
+    var wrap = document.createElement('div');
+    wrap.className = 'sheet';
+    wrap.innerHTML = html;
+    modalRoot.appendChild(wrap);
+    wrap.addEventListener('click', function (e) {
+      if (e.target === wrap || e.target.hasAttribute('data-close')) {
+        if (wrap.parentNode) wrap.parentNode.removeChild(wrap);
+      }
+    });
+  }
+
+  /* بيدور على الشيت المحفوظ اللي قبله بنفس اسم المخزن */
+  function previousSheetFor(name, exceptId) {
+    var norm = P.normalize(name);
+    return DB.listWarehouses().then(function (list) {
+      var cands = list.filter(function (w) {
+        return w.status !== 'draft' && !w.__broken && w.id !== exceptId && P.normalize(w.name) === norm;
+      });
+      cands.sort(function (a, b) { return (b.savedAt || b.createdAt) - (a.savedAt || a.createdAt); });
+      return cands[0] || null;
+    });
   }
 
   /* ---------- شارة النسخة + زرار التحديث ---------- */
