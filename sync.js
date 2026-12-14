@@ -355,12 +355,9 @@
     var provider = new window.firebase.auth.GoogleAuthProvider();
     provider.setCustomParameters({ prompt: 'select_account' });
     setStatus('busy', 'بنسجّل الدخول…');
-    S.auth.signInWithPopup(provider).catch(function (e) {
-      var code = (e && e.code) || '';
-      if (code === 'auth/popup-blocked' || code === 'auth/operation-not-supported-in-this-environment' || code === 'auth/cancelled-popup-request') {
-        S.auth.signInWithRedirect(provider).catch(function (e2) { setStatus('err', msgOf(e2)); });
-        return;
-      }
+    /* التحويل الكامل أضمن من النافذة المنبثقة — النافذة بتتقفل قبل ما النتيجة توصل
+       على سفاري وعلى المتصفحات اللي بتمنع popups. */
+    S.auth.signInWithRedirect(provider).catch(function (e) {
       setStatus('err', msgOf(e));
     });
   }
@@ -388,6 +385,13 @@
       setStatus('err', 'المزامنة مش اشتغلت: ' + msgOf(e));
       return;
     }
+    /* رجوع من التحويل: بنقرا النتيجة عشان لو حصل خطأ يبان بالعربي */
+    S.auth.getRedirectResult().then(function (res) {
+      if (res && res.user) { S.user = res.user; setStatus('busy', 'بنزامن…'); syncAll(); }
+    }).catch(function (e) {
+      setStatus('err', msgOf(e));
+    });
+
     loadIndex().then(function () {
       paint();
       S.auth.onAuthStateChanged(function (user) {
