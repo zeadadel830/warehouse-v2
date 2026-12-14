@@ -402,3 +402,14 @@ table.ord .ord-nm { font-weight: 700; }
   max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .chip-r:active { background: #eef2ee; }
+
+/* الخصم هو الأبرز، وبعده السعر بعد الخصم، وقبل الخصم بخط أصغر */
+.mx-disc { display: block; font-size: 15px; font-weight: 900; color: #0f6b5a; line-height: 1.2; }
+.mx-final { display: block; font-size: 13px; font-weight: 800; color: #16211c; }
+.mx-before { display: block; font-size: 10.5px; color: #8a938d; text-decoration: line-through; }
+.mx-cell.mx-top .mx-disc { color: #0b5446; }
+@media (max-width: 480px) {
+  table.mx .mx-disc { font-size: 14.5px; }
+  table.mx .mx-final { font-size: 12.5px; }
+  table.mx .mx-before { font-size: 10px; }
+}
