@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.2.0';
-  var APP_EDITS = 16;
+  var APP_VERSION = '2.2.1';
+  var APP_EDITS = 17;
   var PAGE_SIZE = 40;        // عدد الصفوف اللي بتترسم في المرة
   var COMPARE_PAGE = 30;     // عدد أصناف المقارنة اللي بتترسم في المرة
   var COMPARE_CAP = 1500;    // أقصى عدد صفوف بتتقري للمقارنة الواحدة
@@ -887,8 +887,8 @@
      بنرجع لمطابقة الاسم بالحرف (مفيش دمج إلا لو الاسم نفسه). */
   function resolveKey(it) {
     var sig = P.signatureOf(it.name);
-    if (sig.brand && sig.form) {
-      return 's:' + canonBrand(sig.brand) + '|' + sig.form + '|' + sig.nums;
+    if (sig.core && sig.form) {
+      return 's:' + canonBrand(sig.core) + '|' + sig.form + '|' + sig.nums;
     }
     return 'n:' + P.normalize(it.name).replace(/ /g, '');
   }
@@ -1071,15 +1071,30 @@
       var arWords = String(parts.ar || '').match(/[\u0600-\u06FF]{3,}/g) || [];
       var enWords = String(parts.en || '').match(/[A-Za-z]{3,}/g) || [];
       if (arWords.length && enWords.length) {
-        var arW = arWords[0];
-        var enW = enWords[0].toLowerCase();
-        var bkey = 'b:' + arW;
-        if (!state.dict.byAr[bkey] && !pairs[bkey]) {
-          pairs[bkey] = {
-            key: bkey, arKey: bkey, enKey: 'b:' + enW,
-            arName: arW, enName: enWords[0],
-            kind: 'brand', source: 'auto', updatedAt: Date.now()
-          };
+        // قلب الاسم العربي: الكلمات قبل أول رقم
+        var arCore = [];
+        for (var wi = 0; wi < arWords.length; wi++) {
+          if (/[0-9]/.test(arWords[wi])) break;
+          arCore.push(arWords[wi]);
+          if (arCore.length >= 4) break;
+        }
+        var enCore = [];
+        for (var ei = 0; ei < enWords.length; ei++) {
+          if (/[0-9]/.test(enWords[ei])) break;
+          enCore.push(enWords[ei]);
+          if (enCore.length >= 4) break;
+        }
+        if (arCore.length && enCore.length) {
+          var arKey2 = P.normalize(arCore.join(' '));
+          var enKey2 = P.normalize(enCore.join(' ')).replace(/ /g, '');
+          var bkey = 'b:' + arKey2;
+          if (arKey2 && enKey2 && !state.dict.byAr[bkey] && !pairs[bkey]) {
+            pairs[bkey] = {
+              key: bkey, arKey: bkey, enKey: 'b:' + enKey2,
+              arName: arCore.join(' '), enName: enCore.join(' '),
+              kind: 'brand', source: 'auto', updatedAt: Date.now()
+            };
+          }
         }
       }
       var ar = P.arKeyOf(it.name);
@@ -1243,7 +1258,8 @@
   /* بدائل الصنف في كل المخازن (نفس مفتاح القاموس) */
   function alternativesFor(it) {
     var sig = P.signatureOf(it.name);
-    var tokens = sig.brand ? [sig.brand] : queryTokens(it.name).slice(0, 1);
+    var firstWord = sig.core ? String(sig.core).split(' ')[0] : '';
+    var tokens = firstWord ? [firstWord] : queryTokens(it.name).slice(0, 1);
     if (!tokens.length) return Promise.resolve([it]);
     return DB.searchIds(tokens, 4000).then(function (ids) {
       if (!ids.length) return [it];
@@ -1318,7 +1334,7 @@
       html += '<div class="cart-row">' +
         '<div class="cart-main">' +
         '<div class="rv-name">' + esc(name) + '</div>' +
-        '<div class="rv-meta">أرخص: <b>' + esc(best ? fmtPrice(best.f) : '—') + '</b>' +
+        '<div class="rv-meta">' + (best ? 'أرخص: <b>' + esc(fmtPrice(best.f)) + '</b>' : '<b class="cart-warn">الخصم ناقص في الشيت</b>') +
         (cheapestWh ? ' من ' + esc(cheapestWh) : '') +
         (cheaper ? ' <span class="cart-hint">(أرخص من اللي انت واقف عليه)</span>' : '') +
         '</div></div>' +
