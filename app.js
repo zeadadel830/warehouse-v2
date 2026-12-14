@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.10.4';
-  var APP_EDITS = 47;
+  var APP_VERSION = '2.10.5';
+  var APP_EDITS = 48;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -1540,7 +1540,7 @@
         state.compare.groups.forEach(function (g) {
           var it = g.byWh[wid];
           if (!it) return;
-          lines.push(lineFor(it, finalPriceOf(it)));
+          lines.push((lines.length + 1) + '. ' + lineFor(it));
         });
         if (!lines.length) { toast('مفيش أصناف للمخزن ده في النتايج', true); return; }
         try {
