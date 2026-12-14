@@ -458,6 +458,34 @@
   }
 
   /* ---------- بصمة الصنف: العلامة + القوة + الشكل ---------- */
+  /* تنضيف اسم الصنف للعرض والتجميع: رموز شاردة، غلطات حروف شايعة، ووحدات الجرعة */
+  var WORD_FIX = {
+    'قراص': 'قرص', 'اقراصه': 'اقراص', 'اقراص': 'اقراص',
+    'كبسوله': 'كبسول', 'كبسولات': 'كبسول',
+    'ملجم': 'مجم', 'ملليجرام': 'مجم', 'مليجرام': 'مجم', 'ميلليجرام': 'مجم',
+    'مجم': 'مجم', 'mg': 'مجم',
+    'جرام': 'جم', 'جم': 'جم', 'gm': 'جم',
+    'مللي': 'مل', 'مل': 'مل', 'ml': 'مل',
+    'امبول': 'امبول', 'فيال': 'فيال',
+    'قطرة': 'قطرة', 'قطره': 'قطرة'
+  };
+  function canonName(s) {
+    if (s === null || s === undefined) return '';
+    var t = String(s);
+    t = t.replace(/[\u064B-\u0652\u0670\u0640]/g, '');       // تشكيل وتطويل
+    t = t.replace(/[\*\u066D\u2022\u00B7\u25C6\u25CF\u25A0#]+/g, ' '); // نجوم ورموز شاردة
+    t = t.replace(/[\u060C\u061B;,]+/g, ' ');
+    t = t.replace(/[\u0660-\u0669]/g, function (d) { return String(AR_DIGITS.indexOf(d)); });
+    t = t.replace(/[\u06F0-\u06F9]/g, function (d) { return String(FA_DIGITS.indexOf(d)); });
+    t = t.replace(/\s+/g, ' ').trim();
+    t = t.replace(/^[\-\u2013\u2014\s]+|[\-\u2013\u2014\s]+$/g, '');
+    var words = t.split(' ').map(function (w) {
+      var low = w.toLowerCase();
+      return WORD_FIX[low] || WORD_FIX[w] || w;
+    });
+    return words.join(' ').replace(/\s+/g, ' ').trim();
+  }
+
   var FORM_MAP = {
     'اقراص': 'tab', 'قرص': 'tab', 'tab': 'tab', 'tabs': 'tab', 'tablet': 'tab',
     'كبسول': 'cap', 'cap': 'cap', 'caps': 'cap', 'capsule': 'cap',
@@ -502,7 +530,7 @@
   /* بصمة الصنف: العلامة + الشكل + كل الأرقام.
      الشكل لازم يكون واحد واضح، وإلا بيرجع فاضي (يعني ممنوع الدمج بالبصمة). */
   function signatureOf(name) {
-    var norm = normalize(name);
+    var norm = normalize(canonName(name));
     if (!norm) return { core: '', brand: '', form: '', nums: '', forms: [] };
     var tokens = norm.split(' ').filter(function (t) { return t.length > 0; });
     // «قلب الاسم» = كل الكلمات اللي قبل أول رقم أو أول شكل
@@ -523,6 +551,7 @@
   }
 
   window.WHParse = {
+    canonName: canonName,
     signatureOf: signatureOf,
     langParts: langParts,
     arKeyOf: arKeyOf,
