@@ -193,7 +193,19 @@
   function pushWarehouse(wid) {
     if (!S.user) return Promise.resolve();
     var stamp = now();
-    return DB.getWarehouse(wid).then(function (wh) {
+    var ref0 = whRef(wid);
+    var idx0 = S.index[wid] || {};
+    /* حماية من الكتابة فوق الأحدث: لو السحابة اتغيرت بعد آخر تنزيل عندنا، منزلش فوقها */
+    return ref0.get().then(function (cur) {
+      if (cur.exists) {
+        var cm = cur.data() || {};
+        if ((cm.updatedAt || 0) > (idx0.r || 0) && !S.forcePush) {
+          S.forcePush = false;
+          return pullWarehouse(wid).then(function () { return null; });
+        }
+      }
+      return DB.getWarehouse(wid);
+    }).then(function (wh) {
       if (!wh) return null;
       var items = [];
       function page(from) {
