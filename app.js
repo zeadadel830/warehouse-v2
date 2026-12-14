@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.1.1';
-  var APP_EDITS = 10;
+  var APP_VERSION = '2.1.2';
+  var APP_EDITS = 11;
   var PAGE_SIZE = 40;        // عدد الصفوف اللي بتترسم في المرة
   var COMPARE_PAGE = 30;     // عدد أصناف المقارنة اللي بتترسم في المرة
   var COMPARE_CAP = 1500;    // أقصى عدد صفوف بتتقري للمقارنة الواحدة
@@ -823,8 +823,24 @@
     return Math.round(it.price * (1 - it.discount / 100) * 100) / 100;
   }
 
-  /* مفتاح التجميع: القاموس الأول، وبعده الاسم نفسه */
+  /* العلامة التجارية بالشكل الموحّد (إنجليزي لو القاموس عارفها) */
+  function canonBrand(brand) {
+    if (!brand) return '';
+    var d = state.dict;
+    var e = d.byAr['b:' + brand];
+    if (e && e.enKey) return String(e.enKey).replace('b:', '');
+    var e2 = d.byEn['b:' + brand];
+    if (e2 && e2.enKey) return String(e2.enKey).replace('b:', '');
+    return brand;
+  }
+
+  /* مفتاح التجميع: علامة + قوة + شكل (عبر القاموس)، وبعده الاسم الكامل */
   function resolveKey(it) {
+    var sig = P.signatureOf(it.name);
+    if (sig.brand) {
+      var canon = canonBrand(sig.brand);
+      return 'b:' + canon + '|' + sig.dose + '|' + sig.form;
+    }
     var ar = it.arKey || P.arKeyOf(it.name);
     var en = it.enKey || P.enKeyOf(it.name);
     var d = state.dict;
@@ -971,21 +987,38 @@
     });
   }
 
-  /* بيتعلم من الشيت نفسه: أي صنف اسمه فيه عربي وإنجليزي = ربط جديد */
+  /* بيتعلم من الشيت نفسه:
+     - ربط العلامة التجارية: «بروفين» ↔ «Brufen» (ده اللي بيخلي العربي والإنجليزي يتجمعوا)
+     - ربط الاسم الكامل لو الاسم فيه اللغتين مع بعض */
   function learnFromItems(items) {
     var pairs = {};
     items.forEach(function (it) {
+      var parts = P.langParts(it.name);
+      var arWords = String(parts.ar || '').match(/[\u0600-\u06FF]{3,}/g) || [];
+      var enWords = String(parts.en || '').match(/[A-Za-z]{3,}/g) || [];
+      if (arWords.length && enWords.length) {
+        var arW = arWords[0];
+        var enW = enWords[0].toLowerCase();
+        var bkey = 'b:' + arW;
+        if (!state.dict.byAr[bkey] && !pairs[bkey]) {
+          pairs[bkey] = {
+            key: bkey, arKey: bkey, enKey: 'b:' + enW,
+            arName: arW, enName: enWords[0],
+            kind: 'brand', source: 'auto', updatedAt: Date.now()
+          };
+        }
+      }
       var ar = P.arKeyOf(it.name);
       var en = P.enKeyOf(it.name);
       if (!ar || !en) return;
-      if (state.dict.byAr[ar]) return; // متسجل قبل كده
-      var parts = P.langParts(it.name);
+      if (state.dict.byAr[ar] || pairs[ar]) return; // متسجل قبل كده
       pairs[ar] = {
         key: ar,
         arKey: ar,
         enKey: en,
         arName: (parts.ar || it.name).trim(),
         enName: (parts.en || '').trim(),
+        kind: 'name',
         source: 'auto',
         updatedAt: Date.now()
       };
@@ -1037,7 +1070,8 @@
         '<span class="row-store">' + esc(e.arName || e.arKey) + '</span>' +
         '<span class="row-file">' + esc(e.enName || e.enKey || '') + '</span>' +
         '</div><div class="row-side">' +
-        '<span class="chip-src' + (e.source === 'manual' ? ' man' : '') + '">' + (e.source === 'manual' ? 'يدوي' : 'تلقائي') + '</span>' +
+        '<span class="chip-src' + (e.source === 'manual' ? ' man' : '') + '">' +
+        (e.kind === 'brand' ? 'علامة' : 'اسم كامل') + ' · ' + (e.source === 'manual' ? 'يدوي' : 'تلقائي') + '</span>' +
         '<button class="link" data-edit="' + esc(e.key) + '">تعديل</button>' +
         '<button class="link" data-del="' + esc(e.key) + '">امسح</button>' +
         '</div></div>';
