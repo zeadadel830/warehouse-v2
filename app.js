@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.12.0';
-  var APP_EDITS = 52;
+  var APP_VERSION = '2.12.1';
+  var APP_EDITS = 53;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -22,7 +22,7 @@
     cart: [],
     order: null,
     review: { wid: null, wh: null, tab: 'review', counts: { all: 0, review: 0 }, fromSeq: 0, busy: false, done: false, loading: false },
-    compare: { q: '', groups: [], shown: 0, cols: [], ids: 0 },
+    compare: { q: '', groups: [], cards: [], pins: null, shown: 0, cols: [], ids: 0 },
     file: null,
     lastErrorAt: 0
   };
@@ -741,6 +741,15 @@
   }
 
   /* ---------- المخازن المحفوظة ---------- */
+  /* تحذير إن الشيت قديم: التاريخ من وقت الرفع الفعلي المسجّل، ولو مش معروف مفيش رقم */
+  function staleChip(w) {
+    var t = typeof w.savedAt === 'number' ? w.savedAt : (typeof w.createdAt === 'number' ? w.createdAt : null);
+    if (!t || t <= 0) return '';
+    var days = Math.floor((Date.now() - t) / 86400000);
+    if (days < 7) return '';
+    return '<span class="stale-chip">الشيت قديم: بقاله ' + fmtInt(days) + ' يوم</span>';
+  }
+
   function renderWarehouses() {
     setTopChip('');
     main.innerHTML = '<h1>المخازن المحفوظة</h1><p class="muted">بيقرا من التخزين…</p>';
@@ -800,9 +809,9 @@
           }
           html += '<div class="row"><div class="row-main">' +
             '<span class="row-store">' + esc(w.name) + '</span>' +
-            '<span class="row-file">' + fmtInt(w.rowCount) + ' صنف · ' + fmtDate(w.savedAt || w.createdAt) +
+            '<span class="row-file">' + fmtInt(w.rowCount) + ' صنف · آخر رفع ' + fmtDate(w.savedAt || w.createdAt) +
             (w.reviewCount ? ' · ' + fmtInt(w.reviewCount) + ' محتاج مراجعة' : '') + '</span>' +
-            diffTxt +
+            diffTxt + staleChip(w) +
             '</div><div class="row-side">' +
             (w.diff ? '<button class="btn soft small" data-diff="' + esc(w.id) + '">التغييرات</button>' : '') +
             '<button class="btn soft small" data-open="' + esc(w.id) + '">افتح</button>' +
@@ -912,6 +921,24 @@
   }
 
   /* ---------- المقارنة ---------- */
+  /* مفتاح كارت الدواء: العلامة بس، من غير التركيز ولا الشكل */
+  function cardKeyOf(g) {
+    if (g.key && g.key.indexOf('s:') === 0) {
+      return 'c:' + g.key.slice(2).split('|')[0];
+    }
+    return 'c:n:' + P.normalize(g.displayName || g.name).replace(/ /g, '');
+  }
+
+  /* اسم التركيز/الشكل جوه الكارت: اسم الصنف من غير كلمة العلامة */
+  function variantLabelOf(g, cardName) {
+    var nm = String(g.displayName || g.name || '').trim();
+    var brandWords = P.normalize(cardName).split(' ').filter(function (w) { return !!w; });
+    var rest = nm.split(/\s+/).filter(function (w) {
+      return brandWords.indexOf(P.normalize(w)) === -1;
+    }).join(' ').trim();
+    return rest || nm || 'نسخة';
+  }
+
   function renderCompare() {
     setTopChip('');
     main.innerHTML =
@@ -1499,6 +1526,37 @@
     state.compare.shown = 0;
     state.compare.itemsById = itemsById;
 
+    /* كارت واحد لكل دواء: كل التركيزات والأشكال بتتجمع تحت اسم واحد.
+       جوه الكارت تشوف التركيزات، والافتراضي هو اللي زياد ثبّته، ولو مفيش تثبيت
+       بنختار التركيز اللي متسجل في أكتر مخازن (وبعده الأرخص). */
+    var cards = [];
+    var byCard = {};
+    list.forEach(function (g) {
+      var ck = cardKeyOf(g);
+      var c = byCard[ck];
+      if (!c) { c = byCard[ck] = { key: ck, name: g.displayName || g.name, variants: [], whCount: 0 }; cards.push(c); }
+      g.variantLabel = variantLabelOf(g, c.name);
+      c.variants.push(g);
+      if ((g.whCount || 0) > c.whCount) c.whCount = g.whCount || 0;
+    });
+    cards.forEach(function (c) {
+      c.variants.sort(function (a, b) {
+        if ((b.whCount || 0) !== (a.whCount || 0)) return (b.whCount || 0) - (a.whCount || 0);
+        if (a.bestFinal !== null && b.bestFinal !== null && a.bestFinal !== b.bestFinal) return a.bestFinal - b.bestFinal;
+        return String(a.variantLabel || '').localeCompare(String(b.variantLabel || ''), 'ar');
+      });
+      var pin = state.compare.pins ? state.compare.pins[c.key] : null;
+      var act = null;
+      if (pin) {
+        c.variants.forEach(function (v) { if (v.key === pin) act = v; });
+      }
+      if (!act) act = c.variants[0];
+      c.active = act;
+      c.activeKey = act.key;
+      c.pinned = !!pin && pin === act.key;
+    });
+    state.compare.cards = cards;
+
     var qWrap = document.getElementById('cmp-queue');
     if (qWrap) {
       var queue = state.compare.queue || [];
@@ -1531,7 +1589,10 @@
         if (cur && P.normalize(cur) === P.normalize(rawQuery)) { recentAdd(rawQuery); paintRecent(); }
       }, 900);
     }
-    summary.textContent = 'لقيت ' + fmtInt(list.length) + ' صنف' + (colIds.length ? ' في ' + fmtInt(colIds.length) + ' مخزن' : '') +
+    var cardsCount = (state.compare.cards || []).length || list.length;
+    summary.textContent = 'لقيت ' + fmtInt(cardsCount) + ' دواء' +
+      (list.length > cardsCount ? ' (' + fmtInt(list.length) + ' تركيز/شكل)' : '') +
+      (colIds.length ? ' في ' + fmtInt(colIds.length) + ' مخزن' : '') +
       (totalIds > COMPARE_CAP ? ' · النتايج كتير، قرّب الاسم أكتر.' : '');
 
     if (!colIds.length) {
@@ -1595,6 +1656,35 @@
         } catch (e) { toast('مقدرتش أنسخ — جرّب تاني', true); }
       });
     });
+    /* تغيير التركيز جوه الكارت + تثبيت التركيز الافتراضي */
+    body.addEventListener('click', function (ev) {
+      var t = ev.target;
+      if (!t || !t.closest) return;
+      var vb = t.closest('[data-variant]');
+      if (vb) {
+        var ck = vb.getAttribute('data-card');
+        var vk = vb.getAttribute('data-variant');
+        var card = (state.compare.cards || []).filter(function (c) { return c.key === ck; })[0];
+        if (!card) return;
+        card.variants.forEach(function (v) {
+          if (v.key === vk) { card.active = v; card.activeKey = vk; }
+        });
+        repaintCompareRows();
+        return;
+      }
+      var pb = t.closest('[data-pin]');
+      if (pb) {
+        var ck2 = pb.getAttribute('data-pin');
+        var card2 = (state.compare.cards || []).filter(function (c) { return c.key === ck2; })[0];
+        if (!card2) return;
+        var pins = state.compare.pins || (state.compare.pins = {});
+        if (pins[ck2] === card2.activeKey) delete pins[ck2];
+        else pins[ck2] = card2.activeKey;
+        DB.metaSet('pins_v1', pins).catch(function () { /* مش مشكلة، التثبيت محفوظ في الذاكرة */ });
+        repaintCompareRows();
+      }
+    });
+
     paintCompareRows(COMPARE_PAGE);
     document.getElementById('cmp-more').addEventListener('click', function () { paintCompareRows(COMPARE_PAGE); });
   }
@@ -1611,11 +1701,21 @@
     return ' · أسماء في الشيتات: ' + names.join(' / ');
   }
 
+  /* إعادة رسم نفس عدد الصفوف المعروضة بعد تغيير التركيز أو التثبيت */
+  function repaintCompareRows() {
+    var tbody = document.getElementById('mx-body');
+    if (!tbody) return;
+    var shown = Math.max(state.compare.shown || 0, COMPARE_PAGE);
+    state.compare.shown = 0;
+    tbody.innerHTML = '';
+    paintCompareRows(shown);
+  }
+
   function paintCompareRows(n) {
     var tbody = document.getElementById('mx-body');
     if (!tbody) return;
     var rawQuery = state.compare.rawQuery || '';
-    var list = state.compare.groups;
+    var list = state.compare.cards || [];
     var colIds = state.compare.cols;
     var from = state.compare.shown;
     var to = Math.min(list.length, from + n);
@@ -1623,16 +1723,31 @@
     var copied = state.compare.copiedCols || (state.compare.copiedCols = {});
     var html = '';
     for (var i = from; i < to; i++) {
-      var g = list[i];
-      // أعلى خصم في الصف: بين المخازن اللي عندها الصنف ده (التعادل = الاتنين أخضر)
+      var card = list[i];
+      var g = card.active || (card.variants && card.variants[0]);
+      if (!g) continue;
+      // أعلى خصم في الصف: بين المخازن اللي عندها التركيز ده (التعادل = الاتنين أخضر)
       var rowMax = null;
       colIds.forEach(function (wid) {
         var it0 = g.byWh[wid];
         if (!it0 || typeof it0.discount !== 'number') return;
         if (rowMax === null || it0.discount > rowMax) rowMax = it0.discount;
       });
-      // عنوان الصف = اسم الصنف الحقيقي من الشيت
-      html += '<tr><td class="mx-label">' + esc(g.displayName || g.name) + '</td>';
+      // عنوان الصف = اسم الدواء مرة واحدة، وجواه التركيزات/الأشكال
+      var pinOn = state.compare.pins ? state.compare.pins[card.key] : null;
+      var varsHtml = '';
+      if (card.variants.length > 1) {
+        varsHtml = '<div class="mx-vars">' + card.variants.map(function (v) {
+          var on = v.key === card.activeKey ? ' on' : '';
+          var isPin = pinOn === v.key ? ' pinned' : '';
+          return '<button type="button" class="mx-var' + on + isPin + '" data-card="' + esc(card.key) +
+            '" data-variant="' + esc(v.key) + '">' + esc(v.variantLabel) + '</button>';
+        }).join('') + '</div>';
+      }
+      var pinLabel = pinOn && pinOn === card.activeKey ? 'الافتراضي ✓' : 'تثبيت الافتراضي';
+      html += '<tr><td class="mx-label"><div class="mx-drug">' + esc(card.name) + '</div>' + varsHtml +
+        (card.variants.length > 1 || pinOn ? '<button type="button" class="mx-pin" data-pin="' + esc(card.key) + '">' + pinLabel + '</button>' : '') +
+        '</td>';
       colIds.forEach(function (wid) {
         var it = g.byWh[wid];
         if (!it) {
@@ -2609,9 +2724,10 @@
       return DB.listWarehouses();
     }).then(function (list) {
       state.warehouses = list;
-      return Promise.all([loadDict(), DB.metaGet('cart_v1')]);
+      return Promise.all([loadDict(), DB.metaGet('cart_v1'), DB.metaGet('pins_v1')]);
     }).then(function (res) {
       state.cart = Array.isArray(res[1]) ? res[1] : [];
+      state.compare.pins = (res[2] && typeof res[2] === 'object') ? res[2] : {};
       go('home');
     }).catch(function (e) {
       reportFailure('فتح التخزين', e);
