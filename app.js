@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.0.0';
-  var APP_EDITS = 3;
+  var APP_VERSION = '2.0.1';
+  var APP_EDITS = 4;
   var PAGE_SIZE = 40;        // عدد الصفوف اللي بتترسم في المرة
   var COMPARE_PAGE = 30;     // عدد أصناف المقارنة اللي بتترسم في المرة
   var COMPARE_CAP = 1500;    // أقصى عدد صفوف بتتقري للمقارنة الواحدة
@@ -14,6 +14,7 @@
   var state = {
     view: 'home',
     warehouses: [],
+    db: { readOnly: false, reason: '', schema: null },
     review: { wid: null, wh: null, tab: 'review', counts: { all: 0, review: 0 }, fromSeq: 0, busy: false, done: false, loading: false },
     compare: { q: '', groups: [], shown: 0, cols: [], ids: 0 },
     file: null,
@@ -176,6 +177,13 @@
     topSlot.innerHTML = text ? '<span class="chip' + (off ? ' off' : '') + '">' + esc(text) + '</span>' : '';
   }
 
+  /* تحذير ثابت لو التخزين في وضع القراءة فقط (شكل بيانات مش مفهوم / إصدار أحدث / ترحيل ناقص) */
+  function dbBanner() {
+    if (!state.db.readOnly) return '';
+    return '<div class="warn-banner"><b>الحفظ مقفول دلوقتي — بياناتك متلمستش</b>' +
+      '<p>' + esc(state.db.reason || 'التخزين في وضع القراءة فقط.') + '</p></div>';
+  }
+
   /* ---------- الرئيسية ---------- */
   var ICON_UPLOAD = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4"/><path d="M7 9l5-5 5 5"/><path d="M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>';
   var ICON_SEARCH = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>';
@@ -183,7 +191,7 @@
 
   function renderHome() {
     setTopChip('');
-    main.innerHTML =
+    main.innerHTML = dbBanner() +
       '<h1>خصومات المخازن</h1>' +
       '<p class="sub">ارفع شيت المخزن، راجع القراءة قبل الحفظ، واسأل عن أي صنف يطلعلك خصمه في كل المخازن.</p>' +
       '<button class="card big" data-go="upload">' +
@@ -221,6 +229,14 @@
   function renderUpload() {
     setTopChip('');
     state.file = null;
+    if (state.db.readOnly) {
+      main.innerHTML = dbBanner() +
+        '<h1>ارفع شيت مخزن</h1>' +
+        '<p class="sub">الرفع مقفول لحد ما التخزين يرجع طبيعي، عشان ما نكتبش فوق بيانات مش مقروءة.</p>' +
+        '<button class="btn soft" id="back-home">ارجع للرئيسية</button>';
+      document.getElementById('back-home').addEventListener('click', function () { go('home'); });
+      return;
+    }
     main.innerHTML =
       '<h1>ارفع شيت مخزن</h1>' +
       '<p class="sub">اختار الشيت من الموبايل. القراءة بتتم على الجهاز، وبعدها بتشوف كل صف قبل الحفظ.</p>' +
@@ -626,9 +642,9 @@
       var saved = list.filter(function (w) { return w.status !== 'draft'; });
       var drafts = list.filter(function (w) { return w.status === 'draft'; });
       var items = saved.reduce(function (s, w) { return s + (w.rowCount || 0); }, 0);
-      var html = '<h1>المخازن المحفوظة</h1>' +
-        '<div class="facts"><div class="fact hi"><span class="k">مخازن</span><span class="v">' + fmtInt(saved.length) + '</span></div>' +
-        '<div class="fact"><span class="k">أصناف</span><span class="v">' + fmtInt(items) + '</span></div></div>';
+    var html = dbBanner() + '<h1>المخازن المحفوظة</h1>' +
+      '<div class="facts"><div class="fact hi"><span class="k">مخازن</span><span class="v">' + fmtInt(saved.length) + '</span></div>' +
+      '<div class="fact"><span class="k">أصناف</span><span class="v">' + fmtInt(items) + '</span></div></div>';
 
       if (!list.length) {
         html += '<div class="empty">لسه مفيش شيتات محفوظة.<br/>ارفع أول شيت وابدأ.</div>';
@@ -646,6 +662,14 @@
           });
         }
         saved.forEach(function (w) {
+          if (w.__broken) {
+            html += '<div class="row"><div class="row-main">' +
+              '<span class="row-store">' + esc(w.name || 'سجل من غير اسم') + '</span>' +
+              '<span class="row-file" style="color:#a4483c">مش مقروء: ' + esc(w.__broken) + ' — مش هنكتب فوقه</span>' +
+              '</div><div class="row-side">' +
+              '<button class="link" data-del="' + esc(w.id) + '">امسح</button></div></div>';
+            return;
+          }
           html += '<div class="row"><div class="row-main">' +
             '<span class="row-store">' + esc(w.name) + '</span>' +
             '<span class="row-file">' + fmtInt(w.rowCount) + ' صنف · ' + fmtDate(w.savedAt || w.createdAt) +
@@ -929,6 +953,12 @@
     });
 
     DB.open().then(function () {
+      var s = DB.state();
+      state.db = { readOnly: s.readOnly, reason: s.reason, schema: s.schemaVersion };
+      if (s.readOnly) {
+        showError('الحفظ مقفول على البيانات دي', s.reason || 'التخزين في وضع القراءة فقط.',
+          'schema=' + s.schemaVersion + ' expected=' + s.expectedSchema + ' shapeOk=' + s.shapeOk);
+      }
       return DB.listWarehouses();
     }).then(function (list) {
       state.warehouses = list;
