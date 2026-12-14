@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.10.3';
-  var APP_EDITS = 46;
+  var APP_VERSION = '2.10.4';
+  var APP_EDITS = 47;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -944,11 +944,9 @@
     });
   }
 
-  /* سطر جاهز للواتساب: الاسم — الخصم — السعر بعد الخصم */
-  function lineFor(it, f) {
-    var nm = P.canonName(it.name);
-    var pr = (f === null || f === undefined) ? fmtPrice(it.price) : fmtPrice(f);
-    return nm + ' — خصم ' + fmtPct(it.discount) + ' — ' + pr;
+  /* اللي بيتنسخ للمخزن: اسم الصنف بس — من غير خصم ولا سعر */
+  function lineFor(it) {
+    return P.canonName(it.name);
   }
 
   function fallbackCopy(txt) {
@@ -2326,9 +2324,10 @@
         var id = parseInt(b.getAttribute('data-copy-scan'), 10);
         var r = rows.filter(function (x) { return x.item && x.item.id === id; })[0];
         if (!r) return;
-        var best = r.cells[0];
-        var txt = P.canonName(r.item.name) + (best ? (' — ' + (best.final === null ? fmtPrice(best.price) : fmtPrice(best.final)) + ' (خصم ' + fmtPct(best.disc) + ')') : '');
-        copyText(txt).then(function () { toast('اتنسخ'); }).catch(function () { toast('مقدرتش أنسخ', true); });
+        try {
+          copyText(P.canonName(r.item.name)).then(function () { toast('اتنسخ'); })
+            .catch(function () { toast('مقدرتش أنسخ — جرّب تاني', true); });
+        } catch (e) { toast('مقدرتش أنسخ — جرّب تاني', true); }
       });
     });
   }
