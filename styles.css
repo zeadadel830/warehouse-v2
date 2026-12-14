@@ -30,8 +30,8 @@ body {
 .top-slot { display: flex; align-items: center; gap: 8px; }
 
 .chip {
-  background: #e8f3f0; color: #0f6b5a; font-size: 13px; font-weight: 700; padding: 7px 12px;
-  border-radius: 999px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 60%;
+  background: #e8f3f0; color: #0f6b5a; font-size: 12.5px; font-weight: 700; padding: 7px 11px;
+  border-radius: 999px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 70%;
 }
 .chip.off { background: #fdf3dc; color: #8a5a00; }
 
@@ -136,6 +136,11 @@ p { margin: 0; line-height: 1.6; }
 .rv-nums .rv-in { width: 50%; }
 
 .sentinel { height: 1px; }
+/* زرار الحفظ بيفضل ظاهر في آخر الشاشة وانت بتنزل في الصفوف */
+.save-bar {
+  position: sticky; bottom: 14px; z-index: 30;
+  box-shadow: 0 8px 20px rgba(15, 107, 90, .25);
+}
 .loading-line { text-align: center; font-size: 14px; color: #79837d; padding: 10px 0; }
 
 /* ---------- جدول المقارنة ---------- */
