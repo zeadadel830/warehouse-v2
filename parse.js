@@ -67,6 +67,7 @@
   }
 
   /* ---------- أسماء الأعمدة ---------- */
+  var CODE_WORDS = ['باركود', 'كود', 'رقم الصنف', 'كود الصنف', 'كود المنتج', 'barcode', 'bar code', 'code', 'item code', 'sku', 'ean'];
   var NAME_WORDS = ['صنف', 'اسم', 'الاسم', 'البيان', 'بيان', 'دواء', 'منتج', 'item', 'name', 'product', 'description', 'desc', 'brand'];
   var DISC_WORDS = ['خصم', 'الخصم', 'نسبه', 'نسبة', 'discount', 'disc', 'off', 'نسبه الخصم', 'خصم%', 'percent', 'pct'];
   var PRICE_WORDS = ['سعر', 'السعر', 'price', 'cost', 'سعر الجمهور', 'سعر البيع', 'public', 'retail'];
@@ -89,12 +90,13 @@
     var limit = Math.min(rows.length, 12);
     for (var i = 0; i < limit; i++) {
       var row = rows[i] || [];
-      var cols = { name: -1, discount: -1, price: -1, oldDiscount: -1, oldPrice: -1 };
+      var cols = { name: -1, discount: -1, price: -1, oldDiscount: -1, oldPrice: -1, code: -1 };
       var score = 0;
       for (var c = 0; c < row.length; c++) {
         var cell = row[c];
         if (cell === null || cell === undefined || cell === '') continue;
         if (typeof cell === 'number') continue;
+        if (cols.code < 0 && hit(cell, CODE_WORDS)) { cols.code = c; score++; continue; }
         if (cols.oldDiscount < 0 && hit(cell, OLDDISC_WORDS)) { cols.oldDiscount = c; score++; continue; }
         if (cols.oldPrice < 0 && hit(cell, OLDPRICE_WORDS)) { cols.oldPrice = c; score++; continue; }
         if (cols.discount < 0 && hit(cell, DISC_WORDS)) { cols.discount = c; score += 2; continue; }
@@ -139,7 +141,7 @@
       if (k === nameCol || k === discCol) continue;
       if (numHit[k] > 0 && (priceCol < 0 || numHit[k] > numHit[priceCol])) priceCol = k;
     }
-    return { index: -1, score: 0, cols: { name: nameCol, discount: discCol, price: priceCol, oldDiscount: -1, oldPrice: -1 } };
+    return { index: -1, score: 0, cols: { name: nameCol, discount: discCol, price: priceCol, oldDiscount: -1, oldPrice: -1, code: -1 } };
   }
 
   /* ---------- الصفوف ---------- */
@@ -192,6 +194,7 @@
 
       var discount = cols.discount >= 0 ? toDiscount(row[cols.discount]) : null;
       var price = cols.price >= 0 ? toNumber(row[cols.price]) : null;
+      var code = cols.code >= 0 && row[cols.code] !== null && row[cols.code] !== undefined ? String(row[cols.code]).trim() : '';
       var oldDiscount = cols.oldDiscount >= 0 ? toDiscount(row[cols.oldDiscount]) : null;
       var oldPrice = cols.oldPrice >= 0 ? toNumber(row[cols.oldPrice]) : null;
 
@@ -216,6 +219,7 @@
         discount: discount,
         oldPrice: oldPrice,
         oldDiscount: oldDiscount,
+        code: code,
         needsReview: needsReview ? 1 : 0,
         flag: flags.join(' · ')
       });
@@ -416,7 +420,46 @@
     return Promise.resolve('djb2-' + h.toString(16) + '-' + text.length);
   }
 
+  /* ---------- فصل العربي عن اللاتيني (للقاموس اللي بيتعلم لوحده) ---------- */
+  var AR_RANGE = /[\u0600-\u06FF]/;
+  var LAT_RANGE = /[A-Za-z]/;
+
+  function langParts(name) {
+    var s = String(name || '');
+    // بنقسّم على الفواصل القوية، وكل جزء بنحطه مع اللغة اللي فيه
+    var segs = s.split(/[-–—|/\\]+/);
+    var ar = [];
+    var en = [];
+    segs.forEach(function (seg) {
+      if (AR_RANGE.test(seg)) ar.push(seg);
+      else if (LAT_RANGE.test(seg)) en.push(seg);
+    });
+    if (!ar.length && !en.length) {
+      // مفيش فواصل: لو فيه عربي بناخده هو، ولو فيه لاتيني بناخده
+      if (AR_RANGE.test(s)) ar.push(s);
+      if (LAT_RANGE.test(s) && !AR_RANGE.test(s)) en.push(s);
+    }
+    return { ar: ar.join(' ').trim(), en: en.join(' ').trim() };
+  }
+
+  /* مفتاح عربي: «بروفين 1 جم أقراص» → «بروفين1جماقراص» */
+  function arKeyOf(name) {
+    var p = langParts(name);
+    if (!AR_RANGE.test(p.ar)) return '';
+    return normalize(p.ar).replace(/ /g, '');
+  }
+
+  /* مفتاح لاتيني: «Brufen 1g Tab» → «brufen1gtab» */
+  function enKeyOf(name) {
+    var p = langParts(name);
+    if (!LAT_RANGE.test(p.en)) return '';
+    return normalize(p.en).replace(/ /g, '');
+  }
+
   window.WHParse = {
+    langParts: langParts,
+    arKeyOf: arKeyOf,
+    enKeyOf: enKeyOf,
     normalize: normalize,
     searchKeys: searchKeys,
     toNumber: toNumber,
