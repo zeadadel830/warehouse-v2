@@ -456,7 +456,52 @@
     return normalize(p.en).replace(/ /g, '');
   }
 
+  /* ---------- بصمة الصنف: العلامة + القوة + الشكل ---------- */
+  var FORM_MAP = {
+    'اقراص': 'tab', 'قرص': 'tab', 'tab': 'tab', 'tabs': 'tab', 'tablet': 'tab',
+    'كبسول': 'cap', 'cap': 'cap', 'caps': 'cap', 'capsule': 'cap',
+    'شراب': 'syr', 'syr': 'syr', 'syrup': 'syr',
+    'لبوس': 'supp', 'supp': 'supp', 'suppository': 'supp',
+    'امبول': 'amp', 'amp': 'amp', 'ampoule': 'amp',
+    'فيال': 'vial', 'vial': 'vial',
+    'قطره': 'drop', 'drop': 'drop', 'drops': 'drop',
+    'مرهم': 'oint', 'oint': 'oint', 'ointment': 'oint',
+    'كريم': 'cream', 'cream': 'cream',
+    'جل': 'gel', 'gel': 'gel',
+    'فوار': 'eff', 'eff': 'eff',
+    'بخاخ': 'spray', 'spray': 'spray',
+    'لبوسه': 'supp'
+  };
+
+  function unitNorm(u) {
+    if (!u) return '';
+    var x = String(u).toLowerCase();
+    if (x === 'جم' || x === 'g' || x === 'gm' || x === 'جرام') return 'g';
+    if (x === 'مجم' || x === 'mg') return 'mg';
+    if (x === 'مل' || x === 'ml') return 'ml';
+    if (x === 'mcg' || x === 'ميكروجرام') return 'mcg';
+    return x;
+  }
+
+  function signatureOf(name) {
+    var norm = normalize(name);
+    if (!norm) return { brand: '', dose: '', form: '' };
+    var tokens = norm.split(' ').filter(function (t) { return t.length > 0; });
+    var brand = '';
+    for (var i = 0; i < tokens.length; i++) {
+      var t = tokens[i];
+      if (t.length >= 3 && !/^[0-9]+$/.test(t) && !FORM_MAP[t]) { brand = t; break; }
+    }
+    var dose = '';
+    var m = norm.match(/([0-9]+(?:[.][0-9]+)?)\s*(mg|mcg|g|gm|ml|جم|مجم|مل|iu)?/);
+    if (m) dose = m[1] + unitNorm(m[2] || '');
+    var form = '';
+    tokens.forEach(function (t) { if (FORM_MAP[t]) form = FORM_MAP[t]; });
+    return { brand: brand, dose: dose, form: form };
+  }
+
   window.WHParse = {
+    signatureOf: signatureOf,
     langParts: langParts,
     arKeyOf: arKeyOf,
     enKeyOf: enKeyOf,
