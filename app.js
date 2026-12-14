@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.0.5';
-  var APP_EDITS = 8;
+  var APP_VERSION = '2.1.0';
+  var APP_EDITS = 9;
   var PAGE_SIZE = 40;        // عدد الصفوف اللي بتترسم في المرة
   var COMPARE_PAGE = 30;     // عدد أصناف المقارنة اللي بتترسم في المرة
   var COMPARE_CAP = 1500;    // أقصى عدد صفوف بتتقري للمقارنة الواحدة
@@ -15,6 +15,8 @@
     view: 'home',
     warehouses: [],
     db: { readOnly: false, reason: '', schema: null },
+    dict: { byAr: {}, byEn: {}, entries: [] },
+    cart: [],
     review: { wid: null, wh: null, tab: 'review', counts: { all: 0, review: 0 }, fromSeq: 0, busy: false, done: false, loading: false },
     compare: { q: '', groups: [], shown: 0, cols: [], ids: 0 },
     file: null,
@@ -169,6 +171,8 @@
     if (view === 'review') return renderReview(opts.wid);
     if (view === 'compare') return renderCompare();
     if (view === 'warehouses') return renderWarehouses();
+    if (view === 'cart') return renderCart();
+    if (view === 'dict') return renderDict();
     return renderHome();
   }
   homeBtn.addEventListener('click', function () { go('home'); });
@@ -210,6 +214,10 @@
       '<span class="icon">' + ICON_BOX + '</span>' +
       '<h2>المخازن المحفوظة</h2>' +
       '<p id="home-counts">…</p></button>' +
+      '<div class="btn-row">' +
+      '<button class="btn soft small" data-go="cart">السلة <span id="home-cart">(0)</span></button>' +
+      '<button class="btn soft small" data-go="dict">القاموس <span id="home-dict">(0)</span></button>' +
+      '</div>' +
       '<p class="foot">كل حاجة بتتحصل جوه المتصفح على الجهاز ده. مفيش ملفات بتترفع على سيرفر، والمخازن اللي ترفعها بتفضل عندك انت بس.</p>';
 
     main.querySelectorAll('[data-go]').forEach(function (b) {
@@ -345,7 +353,10 @@
       setBusyStage('بيحفظ ' + fmtInt(done) + ' من ' + fmtInt(total) + ' صنف…', 45 + (done / total) * 50);
     }).then(function () {
       wh.writeMs = Math.round(performance.now() - t0);
-      return DB.putWarehouse(wh);
+      // بنتعلم أسماء عربي و انجليزي من الشيت ده قبل الحفظ
+      return learnFromItems(built.items).catch(function () { return 0; }).then(function () {
+        return DB.putWarehouse(wh);
+      });
     }).then(function () {
       hideBusy();
       state.lastImport = { readMs: readMs, writeMs: wh.writeMs, rows: built.items.length, flagged: built.flagged };
@@ -726,9 +737,9 @@
     setTopChip('');
     main.innerHTML =
       '<h1>خصم صنف</h1>' +
-      '<p class="sub">اكتب اسم الصنف — بيظهر خصمه في كل مخزن، وأعلى خصم بيتعلّم لوحده.</p>' +
+      '<p class="sub">اكتب اسم الصنف أو الباركود — الجدول بيوريك السعر النهائي بعد الخصم في كل مخزن، والأرخص بيتعلّم لوحده.</p>' +
       '<div class="searchbox">' + ICON_SEARCH +
-      '<input id="q" type="search" placeholder="مثال: بروفين شراب" autocomplete="off" /></div>' +
+      '<input id="q" type="search" placeholder="اسم الصنف أو الباركود" autocomplete="off" /></div>' +
       '<div id="cmp-body"></div>' +
       '<div id="cmp-summary" class="muted small"></div>';
 
@@ -736,7 +747,14 @@
     var run = debounce(function () { doCompare(input.value); }, 200);
     input.addEventListener('input', run);
     input.focus();
-    document.getElementById('cmp-body').innerHTML = '<div class="empty">اكتب حرفين على الأقل من اسم الصنف.</div>';
+    var body = document.getElementById('cmp-body');
+    body.innerHTML = '<div class="empty">اكتب حرفين على الأقل من اسم الصنف، أو باركود كامل.</div>';
+    body.addEventListener('click', function (e) {
+      var btn = e.target.closest ? e.target.closest('[data-add]') : null;
+      if (!btn) return;
+      var it = state.compare.itemsById[btn.getAttribute('data-add')];
+      if (it) addToCart(it);
+    });
   }
 
   function queryTokens(q) {
@@ -751,17 +769,37 @@
   }
 
   function doCompare(q) {
-    var tokens = queryTokens(q);
+    var raw = String(q || '').trim();
     var summary = document.getElementById('cmp-summary');
     var body = document.getElementById('cmp-body');
     if (!body) return;
+    state.compare.rawQuery = raw;
+
+    // باركود: أرقام بس ٦ خانات أو أكتر
+    var digits = raw.replace(/\s/g, '');
+    if (/^[0-9]{6,}$/.test(digits)) {
+      summary.textContent = 'بيدور على الباركود…';
+      DB.findByCode(digits).then(function (items) {
+        if (!items.length) {
+          summary.textContent = '';
+          body.innerHTML = '<div class="empty">مفيش صنف بالباركود ده في الشيتات المحفوظة.<br/>الباركود بيتقرا من عمود الباركود/الكود وقت رفع الشيت.</div>';
+          return;
+        }
+        return DB.listWarehouses().then(function (l) {
+          state.warehouses = l;
+          paintCompare(items, [raw], items.length);
+        });
+      }).catch(function (e) { reportFailure('البحث بالباركود', e); });
+      return;
+    }
+
+    var tokens = queryTokens(raw);
     if (!tokens.length) {
       body.innerHTML = '<div class="empty">اكتب حرفين على الأقل من اسم الصنف.</div>';
       summary.textContent = '';
       return;
     }
     summary.textContent = 'بيدور…';
-    state.compare.rawQuery = q;
     DB.searchIds(tokens, 4000).then(function (ids) {
       if (!ids.length) {
         summary.textContent = '';
@@ -778,6 +816,23 @@
     });
   }
 
+  /* السعر النهائي بعد الخصم */
+  function finalPriceOf(it) {
+    if (!it || it.price === null || it.price === undefined) return null;
+    if (it.discount === null || it.discount === undefined) return null;
+    return Math.round(it.price * (1 - it.discount / 100) * 100) / 100;
+  }
+
+  /* مفتاح التجميع: القاموس الأول، وبعده الاسم نفسه */
+  function resolveKey(it) {
+    var ar = it.arKey || P.arKeyOf(it.name);
+    var en = it.enKey || P.enKeyOf(it.name);
+    var d = state.dict;
+    if (ar && d.byAr[ar]) return 'k:' + d.byAr[ar].key;
+    if (en && d.byEn[en]) return 'k:' + d.byEn[en].key;
+    return 'n:' + (ar || en || P.normalize(it.name).replace(/ /g, ''));
+  }
+
   function paintCompare(items, tokens, totalIds) {
     var summary = document.getElementById('cmp-summary');
     var body = document.getElementById('cmp-body');
@@ -787,31 +842,33 @@
     state.warehouses.forEach(function (w) { whById[w.id] = w; });
 
     var groups = {};
+    var itemsById = {};
     items.forEach(function (it) {
-      // المفتاح من غير مسافات: «بروفين 1 جم» و«بروفين 1جم» يبقوا نفس الصنف
-      var key = groupKeyOf(it.name);
-      if (!key) return;
+      itemsById[it.id] = it;
+      var key = resolveKey(it);
+      if (!key || key === 'n:') return;
       if (!groups[key]) groups[key] = { key: key, name: it.name, byWh: {} };
       var g = groups[key];
       var cur = g.byWh[it.wid];
-      // لو نفس الصنف مكرر في نفس المخزن، بناخد أعلى خصم
-      var d = it.discount === null || it.discount === undefined ? -1 : it.discount;
-      if (!cur || d > (cur.discount === null || cur.discount === undefined ? -1 : cur.discount)) {
-        g.byWh[it.wid] = it;
-      }
+      var f = finalPriceOf(it);
+      var cf = cur ? finalPriceOf(cur) : null;
+      if (!cur || (f !== null && (cf === null || f < cf))) g.byWh[it.wid] = it;
     });
 
     var list = Object.keys(groups).map(function (k) { return groups[k]; });
     list.forEach(function (g) {
       g.whCount = Object.keys(g.byWh).length;
-      g.best = -1;
+      g.bestFinal = null;
+      g.bestWh = null;
       Object.keys(g.byWh).forEach(function (wid) {
-        var d = g.byWh[wid].discount;
-        if (d !== null && d !== undefined && d > g.best) g.best = d;
+        var f = finalPriceOf(g.byWh[wid]);
+        if (f !== null && (g.bestFinal === null || f < g.bestFinal)) { g.bestFinal = f; g.bestWh = wid; }
       });
     });
+    // الأرخص الأول، وبعده اللي موجود في مخازن أكتر
     list.sort(function (a, b) {
       if (b.whCount !== a.whCount) return b.whCount - a.whCount;
+      if (a.bestFinal !== null && b.bestFinal !== null && a.bestFinal !== b.bestFinal) return a.bestFinal - b.bestFinal;
       return String(a.name).localeCompare(String(b.name), 'ar');
     });
 
@@ -826,6 +883,7 @@
     state.compare.groups = list;
     state.compare.cols = colIds;
     state.compare.shown = 0;
+    state.compare.itemsById = itemsById;
 
     summary.textContent = 'لقيت ' + fmtInt(list.length) + ' صنف' + (colIds.length ? ' في ' + fmtInt(colIds.length) + ' مخزن' : '') +
       (totalIds > COMPARE_CAP ? ' · النتايج كتير، قرّب الاسم أكتر.' : '') + namesLine(list);
@@ -845,8 +903,7 @@
       '<button class="btn soft small" id="cmp-more" hidden>زوّد أصناف</button>';
 
     paintCompareRows(COMPARE_PAGE);
-    var moreBtn = document.getElementById('cmp-more');
-    moreBtn.addEventListener('click', function () { paintCompareRows(COMPARE_PAGE); });
+    document.getElementById('cmp-more').addEventListener('click', function () { paintCompareRows(COMPARE_PAGE); });
   }
 
   /* أسماء الأصناف اللي في الشيتات — تتعرض تحت الجدول كمعلومة، مش كعنوان صف */
@@ -859,13 +916,6 @@
     });
     if (!names.length) return '';
     return ' · أسماء في الشيتات: ' + names.join(' / ');
-  }
-
-  /* مفتاح التجميع: الجزء العربي قبل الاسم العلمي، من غير مسافات.
-     «بروفين 1 جم أقراص» و«بروفين 1جم أقراص - Brufen 1g Tab» يبقوا نفس الصنف. */
-  function groupKeyOf(name) {
-    var base = String(name || '').split(/\s+[-–—|/]\s+/)[0];
-    return P.normalize(base).replace(/ /g, '');
   }
 
   function paintCompareRows(n) {
@@ -884,14 +934,15 @@
       colIds.forEach(function (wid) {
         var it = g.byWh[wid];
         if (!it) { html += '<td class="mx-cell"><span class="mx-none">—</span></td>'; return; }
-        var isBest = it.discount !== null && it.discount !== undefined && it.discount === g.best;
+        var f = finalPriceOf(it);
+        var isBest = f !== null && g.bestFinal !== null && Math.abs(f - g.bestFinal) < 0.005;
         var showName = P.normalize(it.name) !== P.normalize(rawQuery || '');
         html += '<td class="mx-cell' + (isBest ? ' best' : '') + '"><div class="mx-btn">' +
-          '<span class="mx-disc">' + esc(fmtPct(it.discount)) + '</span>' +
-          '<span class="mx-price">' + esc(fmtPrice(it.price)) + '</span>' +
+          '<span class="mx-final">' + esc(f === null ? fmtPrice(it.price) : fmtPrice(f)) + '</span>' +
+          '<span class="mx-sub">خصم ' + esc(fmtPct(it.discount)) + ' · ' + esc(fmtPrice(it.price)) + '</span>' +
           (showName ? '<span class="mx-old">' + esc(String(it.name).slice(0, 26)) + '</span>' : '') +
-          (it.oldDiscount !== null && it.oldDiscount !== undefined ? '<span class="mx-old">قبل: ' + esc(fmtPct(it.oldDiscount)) + '</span>' : '') +
-          (isBest ? '<span class="mx-badge">أعلى خصم</span>' : '') +
+          (isBest ? '<span class="mx-badge">أرخص سعر</span>' : '') +
+          '<button class="mx-add" data-add="' + it.id + '">+ للسلة</button>' +
           '</div></td>';
       });
       html += '</tr>';
@@ -902,6 +953,368 @@
     if (moreBtn) {
       moreBtn.hidden = to >= list.length;
       moreBtn.textContent = 'زوّد أصناف (' + fmtInt(list.length - to) + ' فاضل)';
+    }
+  }
+
+  /* ================= القاموس عربي ↔ إنجليزي ================= */
+  function loadDict() {
+    return DB.dictAll().then(function (entries) {
+      state.dict.entries = entries || [];
+      var byAr = {};
+      var byEn = {};
+      state.dict.entries.forEach(function (e) {
+        if (e.arKey) byAr[e.arKey] = e;
+        if (e.enKey) byEn[e.enKey] = e;
+      });
+      state.dict.byAr = byAr;
+      state.dict.byEn = byEn;
+    });
+  }
+
+  /* بيتعلم من الشيت نفسه: أي صنف اسمه فيه عربي وإنجليزي = ربط جديد */
+  function learnFromItems(items) {
+    var pairs = {};
+    items.forEach(function (it) {
+      var ar = P.arKeyOf(it.name);
+      var en = P.enKeyOf(it.name);
+      if (!ar || !en) return;
+      if (state.dict.byAr[ar]) return; // متسجل قبل كده
+      var parts = P.langParts(it.name);
+      pairs[ar] = {
+        key: ar,
+        arKey: ar,
+        enKey: en,
+        arName: (parts.ar || it.name).trim(),
+        enName: (parts.en || '').trim(),
+        source: 'auto',
+        updatedAt: Date.now()
+      };
+    });
+    var list = Object.keys(pairs).map(function (k) { return pairs[k]; });
+    if (!list.length) return Promise.resolve(0);
+    return DB.dictPutMany(list).then(function (n) {
+      return loadDict().then(function () { return n; });
+    });
+  }
+
+  function renderDict() {
+    setTopChip('');
+    main.innerHTML =
+      '<h1>القاموس</h1>' +
+      '<p class="sub">بيربط اسم الصنف العربي بالإنجليزي، عشان المخزن اللي بيسلّم بالإنجليزي والتاني بالعربي يطلعوا في صف واحد في المقارنة.</p>' +
+      '<div class="searchbox">' + ICON_SEARCH + '<input id="dq" type="search" placeholder="دور في القاموس" autocomplete="off" /></div>' +
+      '<div class="muted small" id="dict-count"></div>' +
+      '<div class="rows" id="dict-list"></div>' +
+      '<button class="btn soft small" id="dict-add">أضف ربط يدوي</button>';
+
+    var input = document.getElementById('dq');
+    input.addEventListener('input', debounce(function () { paintDict(input.value); }, 150));
+    document.getElementById('dict-add').addEventListener('click', function () { openDictEditor(null); });
+    paintDict('');
+  }
+
+  function paintDict(q) {
+    var list = document.getElementById('dict-list');
+    var count = document.getElementById('dict-count');
+    if (!list) return;
+    var norm = P.normalize(q || '');
+    var all = state.dict.entries.slice().sort(function (a, b) {
+      return String(a.arName || '').localeCompare(String(b.arName || ''), 'ar');
+    });
+    var filtered = norm
+      ? all.filter(function (e) {
+        return P.normalize(e.arName).indexOf(norm) !== -1 || P.normalize(e.enName).indexOf(norm) !== -1;
+      })
+      : all;
+    count.textContent = fmtInt(filtered.length) + ' ربط' + (filtered.length > 80 ? ' — بيظهر أول 80' : '');
+    if (!filtered.length) {
+      list.innerHTML = '<div class="empty">مفيش روابط لسه.<br/>ارفع شيت فيه الاسم العربي والإنجليزي مع بعض وهو هيتعلم لوحده، أو ضيف ربط يدوي.</div>';
+      return;
+    }
+    var html = '';
+    filtered.slice(0, 80).forEach(function (e) {
+      html += '<div class="row"><div class="row-main">' +
+        '<span class="row-store">' + esc(e.arName || e.arKey) + '</span>' +
+        '<span class="row-file">' + esc(e.enName || e.enKey || '') + '</span>' +
+        '</div><div class="row-side">' +
+        '<span class="chip-src' + (e.source === 'manual' ? ' man' : '') + '">' + (e.source === 'manual' ? 'يدوي' : 'تلقائي') + '</span>' +
+        '<button class="link" data-edit="' + esc(e.key) + '">تعديل</button>' +
+        '<button class="link" data-del="' + esc(e.key) + '">امسح</button>' +
+        '</div></div>';
+    });
+    list.innerHTML = html;
+    list.querySelectorAll('[data-edit]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var key = b.getAttribute('data-edit');
+        var e = state.dict.entries.filter(function (x) { return x.key === key; })[0];
+        openDictEditor(e);
+      });
+    });
+    list.querySelectorAll('[data-del]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var key = b.getAttribute('data-del');
+        confirmDialog('تمسح الربط ده من القاموس؟', 'الأصناف هترجع تتجمع بالاسم بس.', 'امسح', 'بلاش')
+          .then(function (yes) {
+            if (!yes) return;
+            DB.dictDelete(key).then(function () {
+              return loadDict();
+            }).then(function () {
+              toast('اتمسح من القاموس');
+              paintDict(document.getElementById('dq').value);
+            }).catch(function (e) { reportFailure('مسح من القاموس', e); });
+          });
+      });
+    });
+  }
+
+  function openDictEditor(entry) {
+    var wrap = document.createElement('div');
+    wrap.className = 'sheet';
+    wrap.innerHTML =
+      '<div class="sheet-card" role="dialog" aria-modal="true">' +
+      '<div class="sheet-head"><div class="sheet-title">' + (entry ? 'تعديل ربط' : 'ربط جديد') + '</div>' +
+      '<button class="sheet-close" data-close>إلغاء</button></div>' +
+      '<div class="field"><span class="field-label">الاسم العربي</span>' +
+      '<input class="rv-in" id="de-ar" value="' + esc(entry ? entry.arName || '' : '') + '" placeholder="مثال: كتافلام 50" /></div>' +
+      '<div class="field"><span class="field-label">الاسم الإنجليزي</span>' +
+      '<input class="rv-in" id="de-en" value="' + esc(entry ? entry.enName || '' : '') + '" placeholder="مثال: Cataflam 50" /></div>' +
+      '<div class="btn-row"><button class="btn small" id="de-save">حفظ</button>' +
+      '<button class="btn small soft" id="de-cancel">إلغاء</button></div>' +
+      '</div>';
+    modalRoot.appendChild(wrap);
+    function close() { if (wrap.parentNode) wrap.parentNode.removeChild(wrap); }
+    wrap.addEventListener('click', function (e) {
+      if (e.target === wrap || e.target.hasAttribute('data-close') || e.target.id === 'de-cancel') close();
+    });
+    document.getElementById('de-save').addEventListener('click', function () {
+      var arName = document.getElementById('de-ar').value.trim();
+      var enName = document.getElementById('de-en').value.trim();
+      if (!arName || !enName) { toast('اكتب الاسمين العربي والإنجليزي', true); return; }
+      var arKey = P.arKeyOf(arName);
+      var enKey = P.enKeyOf(enName);
+      if (!arKey) { toast('الاسم العربي مفيش فيه حروف عربية', true); return; }
+      if (!enKey) { toast('الاسم الإنجليزي مفيش فيه حروف إنجليزية', true); return; }
+      var rec = {
+        key: entry ? entry.key : arKey,
+        arKey: arKey,
+        enKey: enKey,
+        arName: arName,
+        enName: enName,
+        source: 'manual',
+        updatedAt: Date.now()
+      };
+      DB.dictPut(rec).then(function () {
+        // لو المفتاح اتغير، نشيل القديم
+        if (entry && entry.key !== rec.key) return DB.dictDelete(entry.key);
+        return null;
+      }).then(function () {
+        return loadDict();
+      }).then(function () {
+        close();
+        toast('اتحفظ في القاموس');
+        paintDict(document.getElementById('dq') ? document.getElementById('dq').value : '');
+      }).catch(function (e) { reportFailure('حفظ ربط في القاموس', e); });
+    });
+  }
+
+  /* ================= السلة ================= */
+  function cartSave() {
+    DB.metaSet('cart_v1', state.cart).catch(function (e) { reportFailure('حفظ السلة', e); });
+  }
+
+  function addToCart(it) {
+    var key = it.wid + ':' + it.id;
+    var found = state.cart.filter(function (l) { return l.key === key; })[0];
+    if (found) found.qty += 1;
+    else state.cart.push({ key: key, wid: it.wid, id: it.id, name: it.name, qty: 1 });
+    cartSave();
+    paintHomeCounters();
+    toast('اتضاف للسلة (' + fmtInt(state.cart.length) + ')');
+  }
+
+  /* بدائل الصنف في كل المخازن (نفس مفتاح القاموس) */
+  function alternativesFor(it) {
+    var tokens = queryTokens(it.name);
+    if (!tokens.length) return Promise.resolve([it]);
+    return DB.searchIds(tokens, 4000).then(function (ids) {
+      if (!ids.length) return [it];
+      return DB.getItems(ids.slice(0, COMPARE_CAP));
+    }).then(function (items) {
+      var key = resolveKey(it);
+      var out = items.filter(function (c) { return resolveKey(c) === key; });
+      if (!out.length) out = [it];
+      return out;
+    });
+  }
+
+  function renderCart() {
+    setTopChip('');
+    main.innerHTML = '<h1>السلة</h1><p class="muted">بيحسب الأرخص في كل صنف…</p>';
+    if (!state.cart.length) {
+      main.innerHTML = '<h1>السلة</h1><div class="empty">السلة فاضية.<br/>من شاشة المقارنة اضغط «+ للسلة» جنب أي سعر.</div>' +
+        '<button class="btn" id="to-cmp">روح للمقارنة</button>';
+      document.getElementById('to-cmp').addEventListener('click', function () { go('compare'); });
+      return;
+    }
+    var ids = state.cart.map(function (l) { return l.id; });
+    DB.getItems(ids).then(function (items) {
+      var byId = {};
+      items.forEach(function (i) { byId[i.id] = i; });
+      return Promise.all(state.cart.map(function (line) {
+        var it = byId[line.id];
+        if (!it) return { line: line, it: null };
+        return alternativesFor(it).then(function (opts) {
+          var best = null;
+          var worst = null;
+          opts.forEach(function (c) {
+            var f = finalPriceOf(c);
+            if (f === null) return;
+            if (!best || f < best.f) best = { f: f, item: c };
+            if (!worst || f > worst.f) worst = { f: f, item: c };
+          });
+          return { line: line, it: it, best: best, worst: worst };
+        });
+      }));
+    }).then(function (rows) {
+      return DB.listWarehouses().then(function (l) { state.warehouses = l; paintCart(rows); });
+    }).catch(function (e) {
+      reportFailure('حساب السلة', e);
+    });
+  }
+
+  function paintCart(rows) {
+    var whById = {};
+    state.warehouses.forEach(function (w) { whById[w.id] = w; });
+    var perWh = {};
+    var savings = 0;
+    var totalBest = 0;
+    var html = '';
+
+    rows.forEach(function (r) {
+      var line = r.line;
+      var it = r.it;
+      var qty = line.qty || 1;
+      var best = r.best;
+      var name = it ? it.name : line.name;
+      if (best) {
+        totalBest += best.f * qty;
+        if (r.worst && r.worst.f > best.f) savings += (r.worst.f - best.f) * qty;
+        var wid = best.item.wid;
+        if (!perWh[wid]) perWh[wid] = { n: 0, total: 0 };
+        perWh[wid].n += qty;
+        perWh[wid].total += best.f * qty;
+      }
+      var cheapestWh = best && whById[best.item.wid] ? whById[best.item.wid].name : '';
+      var cheaper = best && it && best.item.wid !== it.wid;
+      html += '<div class="cart-row">' +
+        '<div class="cart-main">' +
+        '<div class="rv-name">' + esc(name) + '</div>' +
+        '<div class="rv-meta">أرخص: <b>' + esc(best ? fmtPrice(best.f) : '—') + '</b>' +
+        (cheapestWh ? ' من ' + esc(cheapestWh) : '') +
+        (cheaper ? ' <span class="cart-hint">(أرخص من اللي انت واقف عليه)</span>' : '') +
+        '</div></div>' +
+        '<div class="cart-qty">' +
+        '<button class="qbtn" data-dec="' + esc(line.key) + '">−</button>' +
+        '<span>' + fmtInt(qty) + '</span>' +
+        '<button class="qbtn" data-inc="' + esc(line.key) + '">+</button>' +
+        '</div>' +
+        '<button class="link" data-rm="' + esc(line.key) + '">امسح</button>' +
+        '</div>';
+    });
+
+    var whKeys = Object.keys(perWh);
+    var whHtml = '';
+    whKeys.forEach(function (wid) {
+      var w = whById[wid];
+      whHtml += '<div class="row"><div class="row-main">' +
+        '<span class="row-store">' + esc(w ? w.name : 'مخزن') + '</span>' +
+        '<span class="row-file">' + fmtInt(perWh[wid].n) + ' وحدة · ' + esc(fmtPrice(perWh[wid].total)) + '</span>' +
+        '</div><div class="row-side">' +
+        '<button class="btn soft small" data-export="' + esc(wid) + '">صدّر طلب</button>' +
+        '</div></div>';
+    });
+
+    main.innerHTML =
+      '<h1>السلة</h1>' +
+      '<div class="facts">' +
+      '<div class="fact hi"><span class="k">أرخص إجمالي</span><span class="v">' + esc(fmtPrice(totalBest)) + '</span></div>' +
+      '<div class="fact"><span class="k">توفير عن أغلى خيار</span><span class="v">' + esc(fmtPrice(savings)) + '</span></div>' +
+      '</div>' +
+      '<div class="rows">' + html + '</div>' +
+      '<h3>التوزيع الأرخص على المخازن</h3>' +
+      '<div class="rows">' + whHtml + '</div>' +
+      '<div class="note">التوزيع بيختار لكل صنف أرخص مخزن عنده. التوفير محسوب مقارنة بأغلى سعر لنفس الصنف في المخازن اللي عندك.</div>';
+
+    main.querySelectorAll('[data-inc]').forEach(function (b) {
+      b.addEventListener('click', function () { bump(b.getAttribute('data-inc'), 1); });
+    });
+    main.querySelectorAll('[data-dec]').forEach(function (b) {
+      b.addEventListener('click', function () { bump(b.getAttribute('data-dec'), -1); });
+    });
+    main.querySelectorAll('[data-rm]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var key = b.getAttribute('data-rm');
+        state.cart = state.cart.filter(function (l) { return l.key !== key; });
+        cartSave();
+        renderCart();
+      });
+    });
+    main.querySelectorAll('[data-export]').forEach(function (b) {
+      b.addEventListener('click', function () { exportOrder(b.getAttribute('data-export'), rows); });
+    });
+    paintHomeCounters();
+  }
+
+  function bump(key, d) {
+    var line = state.cart.filter(function (l) { return l.key === key; })[0];
+    if (!line) return;
+    line.qty = Math.max(1, (line.qty || 1) + d);
+    cartSave();
+    renderCart();
+  }
+
+  /* صفحة طلب قابلة للطباعة/المشاركة لمخزن واحد */
+  function exportOrder(wid, rows) {
+    var wh = state.warehouses.filter(function (w) { return w.id === wid; })[0];
+    var lines = [];
+    rows.forEach(function (r) {
+      if (!r.best || r.best.item.wid !== wid) return;
+      lines.push({ name: r.best.item.name, qty: r.line.qty || 1, unit: r.best.f });
+    });
+    if (!lines.length) { toast('مفيش أصناف للمخزن ده في السلة', true); return; }
+    var total = lines.reduce(function (s, l) { return s + l.unit * l.qty; }, 0);
+    var today = fmtDate(Date.now());
+    var body = '';
+    lines.forEach(function (l, i) {
+      body += '<tr><td>' + (i + 1) + '</td><td class="nm">' + esc(l.name) + '</td><td>' + l.qty + '</td>' +
+        '<td>' + esc(fmtPrice(l.unit)) + '</td><td>' + esc(fmtPrice(l.unit * l.qty)) + '</td></tr>';
+    });
+    var htmlDoc = '<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">' +
+      '<meta name="viewport" content="width=device-width, initial-scale=1">' +
+      '<title>طلب ' + esc(wh ? wh.name : '') + '</title><style>' +
+      'body{font-family:Segoe UI,Tahoma,"Noto Sans Arabic",sans-serif;padding:18px;color:#16211c}' +
+      'h1{font-size:22px;margin:0 0 4px}.sub{color:#66716a;font-size:14px;margin-bottom:14px}' +
+      'table{width:100%;border-collapse:collapse;font-size:14px}' +
+      'th,td{border:1px solid #dfe5df;padding:8px;text-align:right}' +
+      'th{background:#f4f8f5;color:#0f6b5a}' +
+      '.nm{font-weight:700}.tot{margin-top:12px;font-size:16px;font-weight:800;color:#0f6b5a}' +
+      '@media print{button{display:none}}' +
+      '</style></head><body>' +
+      '<h1>طلب من ' + esc(wh ? wh.name : '') + '</h1>' +
+      '<div class="sub">' + esc(today) + ' · ' + lines.length + ' صنف</div>' +
+      '<table><thead><tr><th>#</th><th>الصنف</th><th>الكمية</th><th>سعر الوحدة</th><th>الإجمالي</th></tr></thead>' +
+      '<tbody>' + body + '</tbody></table>' +
+      '<div class="tot">الإجمالي: ' + esc(fmtPrice(total)) + '</div>' +
+      '<p style="color:#66716a;font-size:12px">الأسعار بعد الخصم حسب شيت المخزن المحفوظ عندك.</p>' +
+      '</body></html>';
+
+    var blob = new Blob([htmlDoc], { type: 'text/html;charset=utf-8' });
+    var url = URL.createObjectURL(blob);
+    var win = window.open(url, '_blank');
+    if (!win) {
+      showError('المتصفح منع فتح صفحة الطلب', 'اسمح بالنوافذ المنبثقة للتطبيق ده، أو استخدم «انسخ الطلب» وابعته زي ما هو.', '');
+    } else {
+      toast('صفحة الطلب اتفتحت — اطبعها أو احفظها PDF');
     }
   }
 
@@ -968,6 +1381,9 @@
       return DB.listWarehouses();
     }).then(function (list) {
       state.warehouses = list;
+      return Promise.all([loadDict(), DB.metaGet('cart_v1')]);
+    }).then(function (res) {
+      state.cart = Array.isArray(res[1]) ? res[1] : [];
       go('home');
     }).catch(function (e) {
       reportFailure('فتح التخزين', e);
