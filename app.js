@@ -5,8 +5,11 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.3.5';
-  var APP_EDITS = 26;
+  var APP_VERSION = '2.3.6';
+  var APP_EDITS = 27;
+  /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
+  var V1_EDITS = 110;
+  function totalEdits() { return V1_EDITS + APP_EDITS; }
   var PAGE_SIZE = 40;        // عدد الصفوف اللي بتترسم في المرة
   var COMPARE_PAGE = 30;     // عدد أصناف المقارنة اللي بتترسم في المرة
   var COMPARE_CAP = 1500;    // أقصى عدد صفوف بتتقري للمقارنة الواحدة
@@ -1818,8 +1821,8 @@
 
   /* ---------- شارة النسخة + زرار التحديث ---------- */
   function paintBadge() {
-    vbadge.textContent = 'v' + APP_VERSION + ' · ' + APP_EDITS + ' تعديلات';
-    vbadge.title = 'نسخة التطبيق v' + APP_VERSION + ' — ' + APP_EDITS + ' تعديلات';
+    vbadge.textContent = 'V.' + totalEdits();
+    vbadge.title = 'إجمالي التعديلات على الأداة: ' + totalEdits();
   }
 
   function checkVersion() {
