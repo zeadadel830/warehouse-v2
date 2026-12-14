@@ -447,3 +447,23 @@ table.ord .ord-nm { font-weight: 700; }
 /* فوتر: تصميم زياد */
 .made-by { text-align: center; padding: 18px 12px 26px; font-size: 11.5px; color: #8b948e; line-height: 1.8; }
 .made-by a { color: #6b756f; text-decoration: none; direction: ltr; display: inline-block; }
+
+/* ---------- شريط المزامنة ---------- */
+.sync-slot:empty { display: none; }
+.sync-bar {
+  background: #fff; border: 1px solid #e2e7e2; border-radius: 16px; padding: 10px 12px;
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+}
+.sync-bar .grow { flex: 1; min-width: 160px; display: flex; flex-direction: column; gap: 3px; }
+.sync-title { font-size: 13px; font-weight: 800; display: flex; align-items: center; gap: 6px; color: #16211c; }
+.sync-sub { font-size: 11.5px; color: #66716a; font-weight: 700; line-height: 1.4; }
+.sync-sub.err { color: #a8322a; }
+.sync-bar .dot { width: 8px; height: 8px; border-radius: 50%; background: #0f6b5a; flex: none; }
+.sync-bar .dot.off { background: #c9a227; }
+.sync-bar .dot.busy { background: #5b8def; }
+.sync-btn {
+  border: 1px solid #0f6b5a; background: #0f6b5a; color: #fff; border-radius: 12px;
+  padding: 8px 12px; font: inherit; font-size: 13px; font-weight: 800; cursor: pointer; flex: none;
+}
+.sync-btn.ghost { background: #fff; color: #0f6b5a; }
+.sync-btn:active { transform: translateY(1px); }
