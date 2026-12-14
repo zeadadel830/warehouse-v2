@@ -244,9 +244,10 @@
       if (!f) return;
       state.file = f;
       var fmt = P.detectFormat(f.name);
+      var kb = f.size / 1024;
+      var sizeText = kb >= 1024 ? (kb / 1024).toFixed(1) + ' م.ب' : Math.max(1, Math.round(kb)) + ' ك.ب';
       document.getElementById('picker-cta').textContent = f.name;
-      document.getElementById('picker-hint').textContent =
-        (fmt ? fmt.toUpperCase() : 'ملف') + ' · ' + (f.size > 1048576 ? (f.size / 1048576).toFixed(1) + ' م.ب' : Math.round(f.size / 1024) + ' ك.ب');
+      document.getElementById('picker-hint').textContent = (fmt ? fmt.toUpperCase() : 'ملف') + ' · ' + sizeText;
       picker.classList.add('has-file');
       if (!nameInput.value.trim()) {
         nameInput.value = f.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim();
@@ -384,7 +385,8 @@
       '<div class="rv-list" id="rv-list"></div>' +
       '<div class="sentinel" id="sentinel"></div>' +
       '<div class="loading-line" id="load-line"></div>' +
-      '<button class="btn" id="save-btn">' + (isDraft ? 'حفظ الشيت' : 'تم الحفظ — ارجع للمخازن') + '</button>';
+      '<button class="btn soft small" id="more-btn" hidden>زوّد صفوف</button>' +
+      '<button class="btn save-bar" id="save-btn">' + (isDraft ? 'حفظ الشيت' : 'تم الحفظ — ارجع للمخازن') + '</button>';
 
     var note = document.getElementById('read-note');
     if (state.lastImport) {
@@ -402,7 +404,11 @@
       if (isDraft) saveWarehouse(); else go('warehouses');
     });
 
-    loadMore(true);
+    document.getElementById('more-btn').addEventListener('click', function () { loadMore(false); });
+
+    // لما الصفوف تخلص، بنفصل المراقب
+    if (r.io) { r.io.disconnect(); r.io = null; }
+    loadMore(true).then(function () { observeSentinel(); });
   }
 
   function switchTab(tab) {
@@ -424,12 +430,12 @@
       var list = document.getElementById('rv-list');
       if (list) list.innerHTML = '';
     }
-    if (r.loading || r.done) return;
+    if (r.loading || r.done) return Promise.resolve();
     r.loading = true;
     var line = document.getElementById('load-line');
     if (line) line.textContent = 'بيجيب الصفوف…';
 
-    DB.pageItems(r.wid, { reviewOnly: r.tab === 'review', fromSeq: r.fromSeq, limit: PAGE_SIZE })
+    return DB.pageItems(r.wid, { reviewOnly: r.tab === 'review', fromSeq: r.fromSeq, limit: PAGE_SIZE })
       .then(function (rows) {
         r.loading = false;
         var list = document.getElementById('rv-list');
@@ -449,11 +455,15 @@
         });
         list.appendChild(frag);
         r.fromSeq = rows[rows.length - 1].seq + 1;
+        var moreBtn = document.getElementById('more-btn');
         if (rows.length < PAGE_SIZE) {
           r.done = true;
           if (line) line.textContent = 'خلصت الصفوف (' + fmtInt(r.fromSeq) + ' صف).';
-        } else if (line) {
-          line.textContent = 'بتترسم ' + PAGE_SIZE + ' صف كل مرة — كمّل نزول.';
+          if (moreBtn) moreBtn.hidden = true;
+          if (r.io) { r.io.disconnect(); r.io = null; }
+        } else {
+          if (line) line.textContent = 'بيترسم ' + PAGE_SIZE + ' صف كل مرة — كمّل نزول.';
+          if (moreBtn) moreBtn.hidden = false;
         }
       })
       .catch(function (e) {
@@ -461,6 +471,20 @@
         if (line) line.textContent = '';
         reportFailure('قراءة صفوف الشيت', e);
       });
+  }
+
+  /* بيلاحظ لما المستخدم يوصل لآخر الصفوف المحمّلة ويجيب الدفعة اللي بعدها */
+  function observeSentinel() {
+    var r = state.review;
+    var s = document.getElementById('sentinel');
+    if (!s || r.done || typeof IntersectionObserver === 'undefined') return;
+    if (r.io) r.io.disconnect();
+    r.io = new IntersectionObserver(function (entries) {
+      for (var i = 0; i < entries.length; i++) {
+        if (entries[i].isIntersecting) { loadMore(false); return; }
+      }
+    }, { rootMargin: '400px 0px' });
+    r.io.observe(s);
   }
 
   function buildRow(it) {
