@@ -731,6 +731,7 @@
       return;
     }
     summary.textContent = 'بيدور…';
+    state.compare.rawQuery = q;
     DB.searchIds(tokens, 4000).then(function (ids) {
       if (!ids.length) {
         summary.textContent = '';
@@ -797,7 +798,7 @@
     state.compare.shown = 0;
 
     summary.textContent = 'لقيت ' + fmtInt(list.length) + ' صنف' + (colIds.length ? ' في ' + fmtInt(colIds.length) + ' مخزن' : '') +
-      (totalIds > COMPARE_CAP ? ' · النتايج كتير، قرّب الاسم أكتر.' : '');
+      (totalIds > COMPARE_CAP ? ' · النتايج كتير، قرّب الاسم أكتر.' : '') + namesLine(list);
 
     if (!colIds.length) {
       body.innerHTML = '<div class="empty">الصنف موجود، بس مفيش مخزن محفوظ فيه خصمه.</div>';
@@ -818,9 +819,22 @@
     moreBtn.addEventListener('click', function () { paintCompareRows(COMPARE_PAGE); });
   }
 
+  /* أسماء الأصناف اللي في الشيتات — تتعرض تحت الجدول كمعلومة، مش كعنوان صف */
+  function namesLine(list) {
+    var names = [];
+    var seen = {};
+    list.slice(0, 6).forEach(function (g) {
+      var n = String(g.name || '').trim();
+      if (n && !seen[n]) { seen[n] = 1; names.push(n); }
+    });
+    if (!names.length) return '';
+    return ' · أسماء في الشيتات: ' + names.join(' / ');
+  }
+
   function paintCompareRows(n) {
     var tbody = document.getElementById('mx-body');
     if (!tbody) return;
+    var rawQuery = state.compare.rawQuery || '';
     var list = state.compare.groups;
     var colIds = state.compare.cols;
     var from = state.compare.shown;
@@ -828,14 +842,17 @@
     var html = '';
     for (var i = from; i < to; i++) {
       var g = list[i];
-      html += '<tr><td class="mx-label">' + esc(g.name) + '</td>';
+      // عنوان الصف = نفس اللي المستخدم كتبه بالحرف (مش اسم من الملف)
+      html += '<tr><td class="mx-label">' + esc(rawQuery || g.name) + '</td>';
       colIds.forEach(function (wid) {
         var it = g.byWh[wid];
         if (!it) { html += '<td class="mx-cell"><span class="mx-none">—</span></td>'; return; }
         var isBest = it.discount !== null && it.discount !== undefined && it.discount === g.best;
+        var showName = P.normalize(it.name) !== P.normalize(rawQuery || '');
         html += '<td class="mx-cell' + (isBest ? ' best' : '') + '"><div class="mx-btn">' +
           '<span class="mx-disc">' + esc(fmtPct(it.discount)) + '</span>' +
           '<span class="mx-price">' + esc(fmtPrice(it.price)) + '</span>' +
+          (showName ? '<span class="mx-old">' + esc(String(it.name).slice(0, 26)) + '</span>' : '') +
           (it.oldDiscount !== null && it.oldDiscount !== undefined ? '<span class="mx-old">قبل: ' + esc(fmtPct(it.oldDiscount)) + '</span>' : '') +
           (isBest ? '<span class="mx-badge">أعلى خصم</span>' : '') +
           '</div></td>';
