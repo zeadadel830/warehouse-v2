@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.8.3';
-  var APP_EDITS = 37;
+  var APP_VERSION = '2.8.4';
+  var APP_EDITS = 38;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -1445,7 +1445,11 @@
       html += '<tr><td class="mx-label">' + esc(g.displayName || g.name) + '</td>';
       colIds.forEach(function (wid) {
         var it = g.byWh[wid];
-        if (!it) { html += '<td class="mx-cell"><span class="mx-none">—</span></td>'; return; }
+        if (!it) {
+          var nmEmpty = (state.compare.whNames && state.compare.whNames[wid]) || 'مخزن';
+          html += '<td class="mx-cell"><span class="mx-wh">' + esc(nmEmpty) + '</span><span class="mx-none">—</span></td>';
+          return;
+        }
         var f = finalPriceOf(it);
         var showName = P.normalize(it.name) !== P.normalize(g.name || '');
         /* أعلى خصم في العمود: خانة واحدة بس لكل عمود */
