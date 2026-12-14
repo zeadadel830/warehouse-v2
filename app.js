@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.8.4';
-  var APP_EDITS = 38;
+  var APP_VERSION = '2.9.0';
+  var APP_EDITS = 39;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -918,12 +918,14 @@
       '<p class="sub">اكتب اسم الصنف — الجدول بيوريك السعر النهائي بعد الخصم في كل مخزن، والأرخص بيتعلّم لوحده.</p>' +
       '<div class="searchbox">' + ICON_SEARCH +
       '<input id="q" type="search" placeholder="اسم الصنف" autocomplete="off" /></div>' +
+      '<div id="cmp-recent" class="recent"></div>' +
       '<div id="cmp-queue" class="chips" hidden></div>' +
       '<div id="cmp-query" class="cmp-query" hidden></div>' +
       '<div id="cmp-body"></div>' +
       '<div id="cmp-summary" class="muted small"></div>';
 
     var input = document.getElementById('q');
+    paintRecent();
     var run = debounce(function () { doCompare(input.value); }, 200);
     input.addEventListener('input', run);
     input.focus();
@@ -1101,6 +1103,50 @@
       });
       return scored.slice(0, 400).map(function (x) { return x.id; });
     });
+  }
+
+  /* ---------- آخر ما بحثت عنه ---------- */
+  var RECENT_KEY = 'wh_recent_searches';
+  function recentGet() {
+    try {
+      var raw = localStorage.getItem(RECENT_KEY);
+      var arr = raw ? JSON.parse(raw) : [];
+      return Array.isArray(arr) ? arr.filter(function (x) { return typeof x === 'string' && x.trim(); }) : [];
+    } catch (e) { return []; }
+  }
+  function recentAdd(q) {
+    var t = String(q || '').trim();
+    if (t.length < 2) return;
+    var key = P.normalize(t);
+    var list = recentGet().filter(function (x) { return P.normalize(x) !== key; });
+    list.unshift(t);
+    list = list.slice(0, 6);
+    try { localStorage.setItem(RECENT_KEY, JSON.stringify(list)); } catch (e) {}
+  }
+  function recentClear() {
+    try { localStorage.removeItem(RECENT_KEY); } catch (e) {}
+  }
+  function paintRecent() {
+    var box = document.getElementById('cmp-recent');
+    if (!box) return;
+    var list = recentGet();
+    if (!list.length) { box.innerHTML = ''; return; }
+    box.innerHTML = '<div class="recent-head"><span>آخر ما بحثت عنه</span>' +
+      '<button class="link recent-clear" type="button">مسح</button></div>' +
+      '<div class="recent-chips">' + list.map(function (t, i) {
+        return '<button class="chip-r" type="button" data-recent="' + i + '">' + esc(t) + '</button>';
+      }).join('') + '</div>';
+    box.querySelectorAll('[data-recent]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var q = document.getElementById('q');
+        var val = list[parseInt(b.getAttribute('data-recent'), 10)];
+        if (!q || !val) return;
+        q.value = val;
+        q.dispatchEvent(new Event('input'));
+      });
+    });
+    var clr = box.querySelector('.recent-clear');
+    if (clr) clr.addEventListener('click', function () { recentClear(); paintRecent(); });
   }
 
   function queryTokens(q) {
@@ -1392,6 +1438,7 @@
       if (rawQuery) { qLine.hidden = false; qLine.textContent = 'نتايج البحث عن: ' + rawQuery; }
       else { qLine.hidden = true; }
     }
+    if (list.length && rawQuery) { recentAdd(rawQuery); paintRecent(); }
     summary.textContent = 'لقيت ' + fmtInt(list.length) + ' صنف' + (colIds.length ? ' في ' + fmtInt(colIds.length) + ' مخزن' : '') +
       (totalIds > COMPARE_CAP ? ' · النتايج كتير، قرّب الاسم أكتر.' : '');
 
