@@ -13,21 +13,43 @@
   'use strict';
 
   var DB_NAME = 'wh_discounts_v2';
-  var DB_VERSION = 1;      // إصدار قاعدة البيانات نفسها (stores/indexes)
-  var SCHEMA_VERSION = 1;  // إصدار شكل البيانات اللي التطبيق ده بيكتبه
+  var DB_VERSION = 2;      // إصدار قاعدة البيانات نفسها (stores/indexes)
+  var SCHEMA_VERSION = 2;  // إصدار شكل البيانات اللي التطبيق ده بيكتبه
 
   /* اللي لازم يكون موجود. لو ناقص أي حاجة → قراءة فقط. */
   var REQUIRED = {
     warehouses: ['hash', 'createdAt'],
-    items: ['widSeq', 'widReviewSeq', 'sk'],
-    meta: []
+    items: ['widSeq', 'widReviewSeq', 'sk', 'code'],
+    meta: [],
+    dict: ['arKey', 'enKey']
   };
 
   /* ترحيلات الشكل: المفتاح = الإصدار القديم، والدالة بتحوّل للإصدار اللي بعده.
      مثال لما نغيّر الشكل لـ2:
        MIGRATIONS[1] = function (db) { ... تحويل البيانات القديمة ... };
      ومن غير ما نكتب الترحيل ده، التطبيق هيقفل الكتابة ويقول السبب. */
-  var MIGRATIONS = {};
+  var MIGRATIONS = {
+    // من شكل 1 (النسخة الأولى) لشكل 2: القاموس + الباركود.
+    // الـstores والفهارس الجديدة بتتعمل في onupgradeneeded، وهنا بنظبط البيانات نفسها.
+    1: function (db) {
+      // كل المخازن القديمة بقت شكل 2؛ مفيش حقول إجبارية جديدة على السجلات القديمة
+      return new Promise(function (resolve, reject) {
+        var t = db.transaction('warehouses', 'readwrite');
+        var st = t.objectStore('warehouses');
+        var req = st.openCursor();
+        req.onsuccess = function () {
+          var c = req.result;
+          if (!c) return;
+          var w = c.value;
+          if (w.schema === undefined) { w.schema = 1; st.put(w); }
+          c.continue();
+        };
+        t.oncomplete = function () { resolve(true); };
+        t.onerror = function () { reject(t.error); };
+        t.onabort = function () { reject(t.error); };
+      });
+    }
+  };
 
   var dbPromise = null;
   var dbState = { schemaVersion: null, readOnly: false, reason: '', shapeOk: true };
@@ -155,6 +177,18 @@
         }
         if (!db.objectStoreNames.contains('meta')) {
           db.createObjectStore('meta', { keyPath: 'k' });
+        }
+        if (!db.objectStoreNames.contains('dict')) {
+          var dict = db.createObjectStore('dict', { keyPath: 'key' });
+          dict.createIndex('arKey', 'arKey', { unique: false });
+          dict.createIndex('enKey', 'enKey', { unique: false });
+        }
+        // فهرس الباركود (إضافة بس — مفيش أي حذف)
+        if (db.objectStoreNames.contains('items')) {
+          var itStore = req.transaction.objectStore('items');
+          if (itStore && itStore.indexNames.indexOf('code') === -1) {
+            itStore.createIndex('code', 'code', { unique: false });
+          }
         }
       };
       req.onsuccess = function () {
@@ -308,6 +342,9 @@
             oldDiscount: it.oldDiscount,
             needsReview: it.needsReview ? 1 : 0,
             flag: it.flag || '',
+            code: it.code || '',
+            arKey: P.arKeyOf(it.name),
+            enKey: P.enKeyOf(it.name),
             searchKeys: P.searchKeys([it.name])
           });
         }
@@ -450,7 +487,45 @@
     };
   }
 
+  /* ---------- القاموس عربي ↔ إنجليزي ---------- */
+  function dictAll() {
+    return run('dict', 'readonly', function (t) {
+      return getOut(t.objectStore('dict').getAll());
+    }).then(function (list) { return list || []; });
+  }
+
+  function dictPut(entry) {
+    return run('dict', 'readwrite', function (t) { t.objectStore('dict').put(entry); return entry; });
+  }
+
+  function dictPutMany(entries) {
+    if (!entries || !entries.length) return Promise.resolve(0);
+    return run('dict', 'readwrite', function (t) {
+      var st = t.objectStore('dict');
+      entries.forEach(function (e) { st.put(e); });
+      return entries.length;
+    });
+  }
+
+  function dictDelete(key) {
+    return run('dict', 'readwrite', function (t) { t.objectStore('dict').delete(key); return true; });
+  }
+
+  /* ---------- البحث بالباركود ---------- */
+  function findByCode(code) {
+    var c = String(code || '').trim();
+    if (!c) return Promise.resolve([]);
+    return run('items', 'readonly', function (t) {
+      return getOut(t.objectStore('items').index('code').getAll(c));
+    }).then(function (l) { return l || []; });
+  }
+
   window.WHDB = {
+    dictAll: dictAll,
+    dictPut: dictPut,
+    dictPutMany: dictPutMany,
+    dictDelete: dictDelete,
+    findByCode: findByCode,
     open: open,
     state: state,
     schemaVersion: SCHEMA_VERSION,
