@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.11.0';
-  var APP_EDITS = 51;
+  var APP_VERSION = '2.12.0';
+  var APP_EDITS = 52;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -2618,6 +2618,16 @@
       go('home');
     });
   }
+
+  /* نقطة تحديث من المزامنة: الشاشات اللي بتقرا من التخزين تترسم تاني بعد أي تنزيل */
+  window.WHRefresh = function () {
+    if (state.view === 'warehouses' || state.view === 'home') {
+      DB.listWarehouses().then(function (list) {
+        state.warehouses = list;
+        go(state.view);
+      }).catch(function (e) { reportFailure('تحديث الشاشة', e); });
+    }
+  };
 
   init();
 })();
