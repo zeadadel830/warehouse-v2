@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.4.1';
-  var APP_EDITS = 28;
+  var APP_VERSION = '2.5.0';
+  var APP_EDITS = 29;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -559,9 +559,44 @@
       '<div class="rv-meta">خصم <b>' + esc(fmtPct(it.discount)) + '</b> · سعر ' + esc(fmtPrice(it.price)) + '</div>' +
       (it.flag ? '<div class="rv-flag">' + esc(it.flag) + '</div>' : '') +
       '</div>' +
-      '<button class="link" data-edit>تعديل</button>';
+      '<div class="rv-acts">' +
+      '<button class="link" data-edit>تعديل</button>' +
+      (it.needsReview ? '<button class="link ok" data-approve>تمام</button>' : '') +
+      '</div>';
     div.querySelector('[data-edit]').addEventListener('click', function () { openItemEditor(it); });
+    var ap = div.querySelector('[data-approve]');
+    if (ap) ap.addEventListener('click', function () { approveItem(it, ap); });
     return div;
+  }
+
+  /* «تمام»: يعتمد الصنف زي ما هو، يحفظه، ويطلع من قايمة المراجعة على طول */
+  function approveItem(it, btn) {
+    if (btn) btn.disabled = true;
+    var updated = {
+      id: it.id, wid: it.wid, seq: it.seq, name: it.name, price: it.price, discount: it.discount,
+      oldPrice: it.oldPrice, oldDiscount: it.oldDiscount,
+      needsReview: 0, flag: ''
+    };
+    DB.updateItem(updated).then(function () {
+      it.needsReview = 0; it.flag = '';
+      dropReviewRow(it);
+      toast('اتعتمد: ' + (it.name || ''));
+    }).catch(function (e) {
+      if (btn) btn.disabled = false;
+      reportFailure('اعتماد الصنف', e);
+    });
+  }
+
+  /* بيشيل الصف من الشاشة ومن العدّاد فوراً */
+  function dropReviewRow(it) {
+    var row = document.querySelector('.rv-row[data-id="' + it.id + '"]');
+    if (row && row.parentNode) row.parentNode.removeChild(row);
+    state.review.counts.review = Math.max(0, state.review.counts.review - 1);
+    updateCounts();
+    var list = document.getElementById('rv-list');
+    if (list && state.review.tab === 'review' && !list.querySelector('.rv-row')) {
+      list.innerHTML = '<div class="empty">مفيش صفوف محتاجة مراجعة — كل الصفوف اتقريت واضحة.</div>';
+    }
   }
 
   function openItemEditor(it) {
@@ -590,6 +625,9 @@
       if (e.target === wrap || e.target.hasAttribute('data-close') || e.target.id === 'ed-cancel') close();
     });
 
+    var nameInput = document.getElementById('ed-name');
+    if (nameInput) { try { nameInput.focus(); nameInput.select(); } catch (e) {} }
+
     document.getElementById('ed-save').addEventListener('click', function () {
       var name = document.getElementById('ed-name').value.trim();
       var discRaw = document.getElementById('ed-disc').value.trim();
@@ -608,7 +646,19 @@
       };
       DB.updateItem(updated).then(function () {
         close();
-        it.name = name; it.price = price; it.discount = disc; it.needsReview = f.needsReview; it.flag = f.flag;
+        it.name = name; it.price = price; it.discount = disc;
+        if (wasReview) {
+          /* اتعدّل بمعرفة المستخدم: يطلع من المراجعة على طول */
+          it.needsReview = 0; it.flag = '';
+          DB.updateItem({
+            id: it.id, wid: it.wid, seq: it.seq, name: name, price: price, discount: disc,
+            oldPrice: it.oldPrice, oldDiscount: it.oldDiscount, needsReview: 0, flag: ''
+          }).catch(function () {});
+          dropReviewRow(it);
+          toast('اتحفظ التعديل واتعتمد');
+          return;
+        }
+        it.needsReview = f.needsReview; it.flag = f.flag;
         var row = document.querySelector('.rv-row[data-id="' + it.id + '"]');
         if (row) {
           var fresh = buildRow(it);
