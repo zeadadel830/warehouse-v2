@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.1.5';
-  var APP_EDITS = 14;
+  var APP_VERSION = '2.1.6';
+  var APP_EDITS = 15;
   var PAGE_SIZE = 40;        // عدد الصفوف اللي بتترسم في المرة
   var COMPARE_PAGE = 30;     // عدد أصناف المقارنة اللي بتترسم في المرة
   var COMPARE_CAP = 1500;    // أقصى عدد صفوف بتتقري للمقارنة الواحدة
@@ -842,19 +842,15 @@
     return brand;
   }
 
-  /* مفتاح التجميع: علامة + قوة + شكل (عبر القاموس)، وبعده الاسم الكامل */
+  /* مفتاح التجميع — محافظ جدًا:
+     علامة (عبر القاموس) + شكل + كل الأرقام. لو الشكل مش واضح أو مفيش أرقام،
+     بنرجع لمطابقة الاسم بالحرف (مفيش دمج إلا لو الاسم نفسه). */
   function resolveKey(it) {
     var sig = P.signatureOf(it.name);
-    if (sig.brand) {
-      var canon = canonBrand(sig.brand);
-      return 'b:' + canon + '|' + sig.dose + '|' + sig.form;
+    if (sig.brand && sig.form) {
+      return 's:' + canonBrand(sig.brand) + '|' + sig.form + '|' + sig.nums;
     }
-    var ar = it.arKey || P.arKeyOf(it.name);
-    var en = it.enKey || P.enKeyOf(it.name);
-    var d = state.dict;
-    if (ar && d.byAr[ar]) return 'k:' + d.byAr[ar].key;
-    if (en && d.byEn[en]) return 'k:' + d.byEn[en].key;
-    return 'n:' + (ar || en || P.normalize(it.name).replace(/ /g, ''));
+    return 'n:' + P.normalize(it.name).replace(/ /g, '');
   }
 
   function paintCompare(items, tokens, totalIds) {
@@ -885,6 +881,29 @@
     });
 
     var list = Object.keys(groups).map(function (k) { return groups[k]; });
+
+    /* فلتر أمان: لو الأسماء مختلفة والأسعار النهائية بينها أكتر من 3 أضعاف،
+       بنفصلهم صفوف لوحدهم — الغلط في اتجاه «ما تجمعش» أرحم. */
+    var safe = [];
+    list.forEach(function (g) {
+      var items = Object.keys(g.byWh).map(function (wid) { return g.byWh[wid]; });
+      var finals = items.map(finalPriceOf).filter(function (f) { return f !== null; });
+      var names = {};
+      items.forEach(function (i) { names[P.normalize(i.name).replace(/ /g, '')] = 1; });
+      var mn = finals.length ? Math.min.apply(null, finals) : 0;
+      var mx = finals.length ? Math.max.apply(null, finals) : 0;
+      if (finals.length > 1 && Object.keys(names).length > 1 && mn > 0 && (mx / mn) > 3) {
+        items.forEach(function (it) {
+          var solo = {};
+          solo[it.wid] = it;
+          safe.push({ key: g.key + ':' + it.id, name: it.name, byWh: solo });
+        });
+        return;
+      }
+      safe.push(g);
+    });
+    list = safe;
+
     list.forEach(function (g) {
       g.whCount = Object.keys(g.byWh).length;
       g.bestFinal = null;
@@ -1183,7 +1202,8 @@
 
   /* بدائل الصنف في كل المخازن (نفس مفتاح القاموس) */
   function alternativesFor(it) {
-    var tokens = queryTokens(it.name);
+    var sig = P.signatureOf(it.name);
+    var tokens = sig.brand ? [sig.brand] : queryTokens(it.name).slice(0, 1);
     if (!tokens.length) return Promise.resolve([it]);
     return DB.searchIds(tokens, 4000).then(function (ids) {
       if (!ids.length) return [it];
