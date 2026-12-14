@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.18.0';
-  var APP_EDITS = 60;
+  var APP_VERSION = '2.19.0';
+  var APP_EDITS = 61;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -2493,7 +2493,7 @@
               return x.final - y.final;
             });
             var strong = w.best.sc >= 700 || (w.best.sc >= 520 && cells.length > 0);
-            return { raw: w.raw, item: bestItem, score: w.best.sc, cells: cells, review: !strong };
+            return { raw: w.raw, key: P.normalize(w.raw) || w.raw, item: bestItem, score: w.best.sc, cells: cells, review: !strong };
           });
           return rows;
         });
@@ -2522,15 +2522,19 @@
       return;
     }
     function cellHtml(r) {
-      if (!r.item) return '<div class="scan-row"><div class="scan-raw">' + esc(r.raw) + '</div><div class="scan-none">مفيش مطابقة</div></div>';
+      var key = esc(r.key || r.raw);
+      var btns = '<div class="scan-actions">' +
+        '<button class="scan-ok" data-ok="' + key + '">تمام</button>' +
+        '<button class="scan-del" data-del-scan="' + key + '">حذف</button></div>';
+      if (!r.item) return '<div class="scan-row" data-row="' + key + '"><div class="scan-raw">' + esc(r.raw) + '</div><div class="scan-none">مفيش مطابقة</div>' + btns + '</div>';
       var prices = r.cells.map(function (c) {
         return '<span class="scan-price">' + esc(c.wh) + ': خصم ' + esc(fmtPct(c.disc)) + ' · ' + esc(c.final === null ? fmtPrice(c.price) : fmtPrice(c.final)) + '</span>';
       }).join('');
-      return '<div class="scan-row">' +
+      return '<div class="scan-row" data-row="' + key + '">' +
         '<div class="scan-raw">' + esc(r.raw) + '</div>' +
         '<div class="scan-match">' + esc(P.canonName(r.item.name)) + '</div>' +
         '<div class="scan-prices">' + prices + '</div>' +
-        '<button class="mx-copy" data-copy-scan="' + r.item.id + '">نسخ</button>' +
+        '<button class="mx-copy" data-copy-scan="' + r.item.id + '">نسخ</button>' + btns +
         '</div>';
     }
     if (ok.length) {
@@ -2542,6 +2546,29 @@
         rev.map(cellHtml).join('');
     }
     main.innerHTML = html;
+    main.querySelectorAll('[data-ok]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var k = b.getAttribute('data-ok');
+        var row = rows.filter(function (x) { return String(x.key || x.raw) === k; })[0];
+        if (!row) return;
+        row.review = false;
+        row.confirmed = true;
+        go('order-scan');
+        toast('تم تأكيد الصنف');
+      });
+    });
+    main.querySelectorAll('[data-del-scan]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var k = b.getAttribute('data-del-scan');
+        var before = rows.length;
+        rows = rows.filter(function (x) { return String(x.key || x.raw) !== k; });
+        if (rows.length !== before) {
+          state.orderScan.rows = rows;
+          go('order-scan');
+          toast('اتشال من الطلبية (' + fmtInt(rows.length) + ' صنف)');
+        }
+      });
+    });
     main.querySelectorAll('[data-copy-scan]').forEach(function (b) {
       b.addEventListener('click', function () {
         var id = parseInt(b.getAttribute('data-copy-scan'), 10);
