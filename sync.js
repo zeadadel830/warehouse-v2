@@ -244,6 +244,20 @@
     return ref.get().then(function (snap) {
       if (!snap.exists) return null;
       var meta = snap.data() || {};
+      if (meta.deleted) {
+        return DB.getWarehouse(wid).then(function (local) {
+          if (!local) {
+            S.index[wid] = { u: meta.updatedAt || 0, r: meta.updatedAt || 0, del: 1 };
+            saveIndex();
+            return null;
+          }
+          return removeLocal(wid).then(function () {
+            S.index[wid] = { u: meta.updatedAt || 0, r: meta.updatedAt || 0, del: 1 };
+            saveIndex();
+            return null;
+          });
+        });
+      }
       return ref.collection('ch').get().then(function (cs) {
         var parts = [];
         cs.forEach(function (d) { parts.push({ i: Number(d.id), items: (d.data() || {}).items || [] }); });
@@ -290,15 +304,31 @@
     }).catch(function (e) { S.pulling = false; throw e; });
   }
 
+  /* المسح بيسيب «علامة مسح» في السحابة بدل ما يشيل السجل.
+     من غير العلامة دي، أي جهاز تاني لسه فيه المخزن بيرفعه تاني عند أول مزامنة. */
   function deleteRemote(wid) {
     if (!S.user) return Promise.resolve();
     var ref = whRef(wid);
+    var stamp = now();
     return ref.collection('ch').get().then(function (snap) {
       var jobs = [];
       snap.forEach(function (d) { jobs.push(d.ref.delete()); });
       return Promise.all(jobs);
-    }).then(function () { return ref.delete(); }).then(function () {
-      delete S.index[wid];
+    }).then(function () {
+      return ref.set({
+        name: '',
+        createdAt: stamp,
+        rowCount: 0,
+        chunks: 0,
+        status: 'saved',
+        hash: '',
+        schema: 2,
+        deleted: true,
+        updatedAt: stamp,
+        device: deviceTag()
+      });
+    }).then(function () {
+      S.index[wid] = { u: stamp, r: stamp, del: 1 };
       saveIndex();
     });
   }
@@ -312,21 +342,44 @@
       var remote = {};
       snap.forEach(function (d) { remote[d.id] = d.data() || {}; });
       return DB.listWarehouses().then(function (locals) {
-        var jobs = [];
-        var localIds = {};
-        (locals || []).forEach(function (w) { localIds[w.id] = true; });
+        var arr = locals || [];
+        var pending = arr.filter(function (w) { return !remote[w.id]; });
+        var firstLink = Object.keys(S.index || {}).length === 0;
 
-        Object.keys(remote).forEach(function (wid) {
-          var idx = S.index[wid] || {};
-          var rAt = remote[wid].updatedAt || 0;
-          if (!localIds[wid] || rAt > (idx.r || 0)) jobs.push(pullWarehouse(wid));
+        /* أول ربط بحساب: مفيش رفع تلقائي — بنسأل الأول */
+        var decide = (firstLink && pending.length) ? askUploadChoice(pending.length) : Promise.resolve('upload');
+
+        return decide.then(function (choice) {
+          var jobs = [];
+          var localIds = {};
+          arr.forEach(function (w) { localIds[w.id] = true; });
+
+          Object.keys(remote).forEach(function (wid) {
+            var idx = S.index[wid] || {};
+            var rAt = remote[wid].updatedAt || 0;
+            if (remote[wid].deleted) {
+              if (localIds[wid]) jobs.push(pullWarehouse(wid));
+              return;
+            }
+            if (!localIds[wid] || rAt > (idx.r || 0)) jobs.push(pullWarehouse(wid));
+          });
+
+          arr.forEach(function (w) {
+            var idx = S.index[w.id] || {};
+            var r = remote[w.id];
+            var rAt = r ? (r.updatedAt || 0) : 0;
+            if (r && r.deleted) return; /* عليه علامة مسح: ممنوع يترفع تاني */
+            if (idx.noSync) return;
+            if (choice === 'skip' && !r) {
+              /* المستخدم قال ابدأ نضيف: المخازن دي تفضل على الجهاز ومش تترفع */
+              S.index[w.id] = { u: idx.u || 0, r: 0, noSync: 1 };
+              return;
+            }
+            if (!r || (idx.u || 0) > rAt) jobs.push(pushWarehouse(w.id));
+          });
+          saveIndex();
+          return Promise.all(jobs);
         });
-        (locals || []).forEach(function (w) {
-          var idx = S.index[w.id] || {};
-          var rAt = remote[w.id] ? (remote[w.id].updatedAt || 0) : 0;
-          if (!remote[w.id] || (idx.u || 0) > rAt) jobs.push(pushWarehouse(w.id));
-        });
-        return Promise.all(jobs);
       });
     }).then(function () {
       S.syncing = false;
@@ -336,6 +389,26 @@
     }).catch(function (e) {
       S.syncing = false;
       setStatus('err', msgOf(e));
+    });
+  }
+
+  /* سؤال أول ربط: مفيش رفع تلقائي لشيتات الجهاز على الحساب */
+  function askUploadChoice(count) {
+    return new Promise(function (resolve) {
+      var root = document.getElementById('modal-root') || document.body;
+      var box = document.createElement('div');
+      box.className = 'cfg-modal';
+      box.innerHTML = '<div class="cfg-card">' +
+        '<h3>عندك ' + count + ' مخزن على الجهاز</h3>' +
+        '<p class="small">عايز ترفعهم على حسابك عشان يفتحوا من أي جهاز، ولا تبدأ نضيف وتحتفظ بيهم على الجهاز ده بس؟</p>' +
+        '<div class="cfg-actions col">' +
+        '<button class="sync-btn" id="up-yes" type="button">ارفعهم على حسابي</button>' +
+        '<button class="sync-btn ghost" id="up-no" type="button">ابدأ نضيف — سيبهم على الجهاز</button>' +
+        '</div></div>';
+      root.appendChild(box);
+      function done(v) { box.remove(); resolve(v); }
+      document.getElementById('up-yes').addEventListener('click', function () { done('upload'); });
+      document.getElementById('up-no').addEventListener('click', function () { done('skip'); });
     });
   }
 
@@ -358,6 +431,10 @@
         }
         var idx = S.index[wid] || {};
         var rAt = meta.updatedAt || 0;
+        if (meta.deleted) {
+          if (rAt > (idx.r || 0) && !S.pulling && !S.syncing) jobs.push(pullWarehouse(wid));
+          return;
+        }
         if (rAt > (idx.r || 0) && !S.pulling && !S.syncing) {
           jobs.push(pullWarehouse(wid));
         }
@@ -382,6 +459,7 @@
     if (!wid || S.pulling) return;
     if (!S.user) { paint(); return; }
     var rec = S.index[wid] || { u: 0, r: 0 };
+    if (rec.noSync) return; /* المستخدم اختار إن المخزن ده يفضل على الجهاز بس */
     rec.u = now();
     S.index[wid] = rec;
     saveIndex();
