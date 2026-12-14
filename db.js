@@ -1,12 +1,36 @@
 /* التخزين: IndexedDB.
    كل شيت = مخزن (warehouse) وكل صنف صف في store اسمه items.
-   القراءة دايمًا على دفعات: مش بنحمّل الشيت كله في الذاكرة. */
+   القراءة دايمًا على دفعات: مش بنحمّل الشيت كله في الذاكرة.
+
+   قواعد الأمان (عشان باج v110 اللي ضيّع مخزن «دلة» ما يتكررش):
+   - فيه إصدار لشكل البيانات (SCHEMA_VERSION) متسجل جوه الـDB نفسه.
+   - أي تغيير في الشكل لازم يكون معاه دالة ترحيل صريحة في MIGRATIONS.
+   - لو الشكل مش مفهوم (ناقص store أو index، أو إصدار أحدث، أو ترحيل ناقص)
+     بنقفل الكتابة خالص (read-only) ونطلع رسالة واضحة — ممنوع أي كتابة فوق بيانات مش مقروءة.
+   - مفيش أي مكان في الكود بيمسح أو بيعيد إنشاء الـstores أوتوماتيك. */
+
 (function () {
   'use strict';
 
   var DB_NAME = 'wh_discounts_v2';
-  var DB_VERSION = 1;
+  var DB_VERSION = 1;      // إصدار قاعدة البيانات نفسها (stores/indexes)
+  var SCHEMA_VERSION = 1;  // إصدار شكل البيانات اللي التطبيق ده بيكتبه
+
+  /* اللي لازم يكون موجود. لو ناقص أي حاجة → قراءة فقط. */
+  var REQUIRED = {
+    warehouses: ['hash', 'createdAt'],
+    items: ['widSeq', 'widReviewSeq', 'sk'],
+    meta: []
+  };
+
+  /* ترحيلات الشكل: المفتاح = الإصدار القديم، والدالة بتحوّل للإصدار اللي بعده.
+     مثال لما نغيّر الشكل لـ2:
+       MIGRATIONS[1] = function (db) { ... تحويل البيانات القديمة ... };
+     ومن غير ما نكتب الترحيل ده، التطبيق هيقفل الكتابة ويقول السبب. */
+  var MIGRATIONS = {};
+
   var dbPromise = null;
+  var dbState = { schemaVersion: null, readOnly: false, reason: '', shapeOk: true };
 
   function fail(e) {
     var msg = 'مش قادر أوصل لتخزين المتصفح (IndexedDB).';
@@ -19,6 +43,92 @@
     return err;
   }
 
+  function readOnlyError() {
+    var e = new Error(dbState.reason || 'التخزين في وضع القراءة فقط، مفيش حفظ دلوقتي.');
+    e.detail = 'read-only: schema=' + dbState.schemaVersion + ' shapeOk=' + dbState.shapeOk;
+    return e;
+  }
+
+  /* ---------- فحص الشكل وإصدار البيانات ---------- */
+  function indexNames(db, storeName) {
+    var t = db.transaction(storeName, 'readonly');
+    return Array.prototype.slice.call(t.objectStore(storeName).indexNames || []);
+  }
+
+  function checkShape(db) {
+    var problems = [];
+    Object.keys(REQUIRED).forEach(function (s) {
+      if (!db.objectStoreNames.contains(s)) {
+        problems.push('مخزن البيانات «' + s + '» مش موجود');
+        return;
+      }
+      var have = indexNames(db, s);
+      REQUIRED[s].forEach(function (idx) {
+        if (have.indexOf(idx) === -1) problems.push('الفهرس «' + idx + '» في «' + s + '» مش موجود');
+      });
+    });
+    if (problems.length) {
+      dbState.shapeOk = false;
+      dbState.readOnly = true;
+      dbState.reason = 'شكل التخزين اللي على الجهاز مختلف عن اللي التطبيق بيعرفه: ' + problems.join(' · ') +
+        '. مفيش أي حاجة هتتكتب فوق البيانات دي — حدّث التطبيق أو كلّم الدعم.';
+    }
+  }
+
+  function readSchemaVersion(db) {
+    return new Promise(function (resolve, reject) {
+      var t = db.transaction('meta', 'readonly');
+      var req = t.objectStore('meta').get('schema_version');
+      req.onsuccess = function () { resolve(req.result ? req.result.v : null); };
+      req.onerror = function () { reject(fail(req.error)); };
+    });
+  }
+
+  function writeSchemaVersion(db, v) {
+    return new Promise(function (resolve, reject) {
+      var t = db.transaction('meta', 'readwrite');
+      t.objectStore('meta').put({ k: 'schema_version', v: v });
+      t.oncomplete = function () { resolve(v); };
+      t.onerror = function () { reject(fail(t.error)); };
+      t.onabort = function () { reject(fail(t.error)); };
+    });
+  }
+
+  function boot(db) {
+    checkShape(db);
+    if (dbState.readOnly) return Promise.resolve();
+    return readSchemaVersion(db).then(function (cur) {
+      if (cur === null || cur === undefined) {
+        // أول مرة (أو قاعدة من نسخة v2 قبل ما نسجل الإصدار): الشكل مطابق، بنسجله
+        return writeSchemaVersion(db, SCHEMA_VERSION).then(function () { dbState.schemaVersion = SCHEMA_VERSION; });
+      }
+      dbState.schemaVersion = cur;
+      if (cur === SCHEMA_VERSION) return null;
+      if (cur > SCHEMA_VERSION) {
+        dbState.readOnly = true;
+        dbState.reason = 'البيانات اللي على الجهاز مكتوبة بشكل أحدث (شكل ' + cur + ') من التطبيق ده (شكل ' + SCHEMA_VERSION + '). حدّث التطبيق قبل أي حفظ — مفيش أي كتابة هتحصل دلوقتي.';
+        return null;
+      }
+      var migrate = MIGRATIONS[cur];
+      if (typeof migrate !== 'function') {
+        dbState.readOnly = true;
+        dbState.reason = 'شكل التخزين اتغير من غير ترحيل (من شكل ' + cur + ' لشكل ' + SCHEMA_VERSION + '). التطبيق مش هيكتب فوق البيانات القديمة.';
+        return null;
+      }
+      return Promise.resolve(migrate(db)).then(function () {
+        return writeSchemaVersion(db, SCHEMA_VERSION);
+      }).then(function () {
+        dbState.schemaVersion = SCHEMA_VERSION;
+      }).catch(function (e) {
+        dbState.readOnly = true;
+        dbState.reason = 'ترحيل البيانات فشل (' + ((e && e.message) || e) + '). مفيش أي حاجة هتتكتب فوق البيانات القديمة.';
+      });
+    }).catch(function (e) {
+      dbState.readOnly = true;
+      dbState.reason = 'مش قادر أقرا إصدار شكل البيانات: ' + ((e && e.message) || e);
+    });
+  }
+
   function open() {
     if (dbPromise) return dbPromise;
     dbPromise = new Promise(function (resolve, reject) {
@@ -29,7 +139,8 @@
         return;
       }
       var req = window.indexedDB.open(DB_NAME, DB_VERSION);
-      req.onupgradeneeded = function (ev) {
+      req.onupgradeneeded = function () {
+        // بنعمل الـstores بس لو مش موجودة — مفيش مسح ولا إعادة إنشاء
         var db = req.result;
         if (!db.objectStoreNames.contains('warehouses')) {
           var wh = db.createObjectStore('warehouses', { keyPath: 'id' });
@@ -45,12 +156,11 @@
         if (!db.objectStoreNames.contains('meta')) {
           db.createObjectStore('meta', { keyPath: 'k' });
         }
-        void ev;
       };
       req.onsuccess = function () {
         var db = req.result;
         db.onversionchange = function () { try { db.close(); } catch (e) { void e; } };
-        resolve(db);
+        boot(db).then(function () { resolve(db); });
       };
       req.onerror = function () { reject(fail(req.error)); };
       req.onblocked = function () {
@@ -68,6 +178,7 @@
 
   /* معاملة كاملة: بنستنى oncomplete عشان نعرف إن الكتابة اتحفظت فعلًا */
   function run(storeNames, mode, work) {
+    if (mode === 'readwrite' && dbState.readOnly) return Promise.reject(readOnlyError());
     return open().then(function (db) {
       return new Promise(function (resolve, reject) {
         var t = db.transaction(storeNames, mode);
@@ -92,20 +203,53 @@
     });
   }
 
+  /* ---------- فحص سجل المخزن ---------- */
+  function warehouseProblems(wh) {
+    var p = [];
+    if (!wh || typeof wh !== 'object') return ['مفيش سجل'];
+    if (typeof wh.id !== 'string' || !wh.id) p.push('المعرّف ناقص');
+    if (typeof wh.name !== 'string' || !wh.name.trim()) p.push('الاسم ناقص');
+    if (typeof wh.createdAt !== 'number') p.push('تاريخ الإنشاء ناقص');
+    if (typeof wh.rowCount !== 'number') p.push('عدد الأصناف ناقص');
+    if (wh.status && wh.status !== 'draft' && wh.status !== 'saved') p.push('حالة غير معروفة: ' + wh.status);
+    return p;
+  }
+
+  function annotate(wh) {
+    var p = warehouseProblems(wh);
+    if (p.length) wh.__broken = p.join(' · ');
+    return wh;
+  }
+
   /* ---------- مخازن ---------- */
   function putWarehouse(wh) {
+    var p = warehouseProblems(wh);
+    if (p.length) {
+      var e = new Error('مش هينفع نحفظ المخزن ده: ' + p.join(' · '));
+      e.detail = 'invalid warehouse record';
+      return Promise.reject(e);
+    }
     return run('warehouses', 'readwrite', function (t) { t.objectStore('warehouses').put(wh); return wh; });
   }
 
   function getWarehouse(id) {
-    return store('warehouses').then(function (s) { return getOut(s.get(id)); });
+    return store('warehouses').then(function (s) { return getOut(s.get(id)); }).then(function (wh) {
+      if (!wh) return null;
+      annotate(wh);
+      if (wh.__broken) {
+        var e = new Error('سجل المخزن ده مش مقروء (' + wh.__broken + '). مش هنكتب فوقه ولا هنمسحه.');
+        e.detail = 'broken warehouse ' + id;
+        throw e;
+      }
+      return wh;
+    });
   }
 
   function listWarehouses() {
     return run('warehouses', 'readonly', function (t) {
       return getOut(t.objectStore('warehouses').getAll());
     }).then(function (all) {
-      return (all || []).sort(function (a, b) { return b.createdAt - a.createdAt; });
+      return (all || []).map(annotate).sort(function (a, b) { return (b.createdAt || 0) - (a.createdAt || 0); });
     });
   }
 
@@ -114,8 +258,7 @@
     return run('warehouses', 'readonly', function (t) {
       return getOut(t.objectStore('warehouses').index('hash').getAll(hash));
     }).then(function (list) {
-      var arr = list || [];
-      // المسودات القديمة مش بتتحسب كتكرار
+      var arr = (list || []).map(annotate);
       var saved = arr.filter(function (w) { return w.status !== 'draft'; });
       return saved.length ? saved[0] : (arr.length ? arr[0] : null);
     });
@@ -142,6 +285,7 @@
 
   /* ---------- أصناف ---------- */
   function importItems(wid, items, onProgress) {
+    if (dbState.readOnly) return Promise.reject(readOnlyError());
     var CHUNK = 400;
     var i = 0;
     var P = window.WHParse;
@@ -296,8 +440,20 @@
     return Promise.resolve(null);
   }
 
+  function state() {
+    return {
+      schemaVersion: dbState.schemaVersion,
+      expectedSchema: SCHEMA_VERSION,
+      readOnly: dbState.readOnly,
+      reason: dbState.reason,
+      shapeOk: dbState.shapeOk
+    };
+  }
+
   window.WHDB = {
     open: open,
+    state: state,
+    schemaVersion: SCHEMA_VERSION,
     putWarehouse: putWarehouse,
     getWarehouse: getWarehouse,
     listWarehouses: listWarehouses,
