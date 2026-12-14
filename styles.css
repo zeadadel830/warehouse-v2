@@ -434,3 +434,9 @@ table.ord .ord-nm { font-weight: 700; }
 }
 .mx-copy-h.soft { background: #e8f3f0; color: #0f6b5a; border: 1px solid #b7e4c7; }
 .mx-copy-h:active { opacity: .85; }
+
+/* شريط أزرار النسخ فوق الجدول */
+.copy-bars { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0 10px; }
+.copy-bar { display: flex; align-items: center; gap: 6px; background: #fff; border: 1px solid #e6ece7; border-radius: 12px; padding: 6px 8px; }
+.copy-wh { font-size: 12px; font-weight: 800; color: #22302a; margin-left: 2px; }
+.copy-bar .mx-copy-h { width: auto; margin: 0; padding: 5px 9px; font-size: 11px; }
