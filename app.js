@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.12.1';
-  var APP_EDITS = 53;
+  var APP_VERSION = '2.13.0';
+  var APP_EDITS = 54;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -279,9 +279,9 @@
       '<h1>ارفع شيت مخزن</h1>' +
       '<p class="sub">اختار الشيت من الموبايل. القراءة بتتم على الجهاز، وبعدها بتشوف كل صف قبل الحفظ.</p>' +
       '<label class="picker" id="picker">' +
-      '<input type="file" id="file-input" accept=".xlsx,.xls,.csv,.txt,.json" />' +
+      '<input type="file" id="file-input" accept=".xlsx,.xls,.csv,.txt,.json,.pdf" />' +
       '<span class="picker-cta" id="picker-cta">اختار ملف الشيت</span>' +
-      '<span class="picker-hint" id="picker-hint">Excel (xlsx أو xls) · CSV · TXT · JSON</span>' +
+      '<span class="picker-hint" id="picker-hint">Excel · CSV · TXT · JSON · PDF</span>' +
       '</label>' +
       '<div class="field"><span class="field-label">اسم المخزن</span>' +
       '<input class="input plain" id="wh-name" placeholder="مثال: كلاود" /></div>' +
@@ -762,9 +762,9 @@
       var items = saved.reduce(function (s, w) { return s + (typeof w.rowCount === 'number' ? w.rowCount : 0); }, 0);
     var html = dbBanner() + '<h1>رفع شيتات المخازن</h1>' +
       '<label class="picker" id="wh-picker">' +
-      '<input type="file" id="wh-file" accept=".xlsx,.xls,.csv,.txt,.json" />' +
+      '<input type="file" id="wh-file" accept=".xlsx,.xls,.csv,.txt,.json,.pdf" />' +
       '<span class="picker-cta" id="wh-cta">اختار ملف الشيت</span>' +
-      '<span class="picker-hint" id="wh-hint">Excel (xlsx أو xls) · CSV · TXT · JSON</span></label>' +
+      '<span class="picker-hint" id="wh-hint">Excel · CSV · TXT · JSON · PDF</span></label>' +
       '<div class="field"><span class="field-label">اسم المخزن</span>' +
       '<input class="input plain" id="wh-name2" placeholder="مثال: كلاود" /></div>' +
       '<button class="btn" id="wh-read" disabled>اقرا الشيت</button>' +
