@@ -186,7 +186,8 @@
         // فهرس الباركود (إضافة بس — مفيش أي حذف)
         if (db.objectStoreNames.contains('items')) {
           var itStore = req.transaction.objectStore('items');
-          if (itStore && itStore.indexNames.indexOf('code') === -1) {
+          var names = Array.prototype.slice.call(itStore.indexNames || []);
+          if (names.indexOf('code') === -1) {
             itStore.createIndex('code', 'code', { unique: false });
           }
         }
