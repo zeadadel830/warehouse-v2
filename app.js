@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.0.4';
-  var APP_EDITS = 7;
+  var APP_VERSION = '2.0.5';
+  var APP_EDITS = 8;
   var PAGE_SIZE = 40;        // عدد الصفوف اللي بتترسم في المرة
   var COMPARE_PAGE = 30;     // عدد أصناف المقارنة اللي بتترسم في المرة
   var COMPARE_CAP = 1500;    // أقصى عدد صفوف بتتقري للمقارنة الواحدة
@@ -173,8 +173,12 @@
   }
   homeBtn.addEventListener('click', function () { go('home'); });
 
-  function setTopChip(text, off) {
-    topSlot.innerHTML = text ? '<span class="chip' + (off ? ' off' : '') + '">' + esc(text) + '</span>' : '';
+  function setTopChip(name, sub, off) {
+    if (!name) { topSlot.innerHTML = ''; return; }
+    topSlot.innerHTML = '<span class="chip' + (off ? ' off' : '') + '">' +
+      '<span class="chip-nm">' + esc(name) + '</span>' +
+      (sub ? '<span class="chip-sub">' + esc(sub) + '</span>' : '') +
+      '</span>';
   }
 
   /* تحذير ثابت لو التخزين في وضع القراءة فقط (شكل بيانات مش مفهوم / إصدار أحدث / ترحيل ناقص) */
@@ -388,7 +392,7 @@
   function paintReview() {
     var r = state.review;
     var wh = r.wh;
-    setTopChip(wh.name + ' · ' + fmtInt(wh.rowCount) + ' صنف');
+    setTopChip(wh.name, fmtInt(wh.rowCount) + ' صنف');
     var isDraft = wh.status === 'draft';
     main.innerHTML =
       '<h1>' + esc(wh.name) + '</h1>' +
