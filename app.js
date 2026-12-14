@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.2.3';
-  var APP_EDITS = 19;
+  var APP_VERSION = '2.2.4';
+  var APP_EDITS = 20;
   var PAGE_SIZE = 40;        // عدد الصفوف اللي بتترسم في المرة
   var COMPARE_PAGE = 30;     // عدد أصناف المقارنة اللي بتترسم في المرة
   var COMPARE_CAP = 1500;    // أقصى عدد صفوف بتتقري للمقارنة الواحدة
@@ -1255,10 +1255,15 @@
   }
 
   function addToCart(it) {
-    var key = it.wid + ':' + it.id;
+    // مفتاح السطر = هوية الصنف (نفس الصنف من أي مخزن بيتجمع في سطر واحد)
+    var key = resolveKey(it) || (it.wid + ':' + it.id);
     var found = state.cart.filter(function (l) { return l.key === key; })[0];
-    if (found) found.qty += 1;
-    else state.cart.push({ key: key, wid: it.wid, id: it.id, name: it.name, qty: 1 });
+    if (found) {
+      found.qty += 1;
+      if (!found.id) { found.id = it.id; found.wid = it.wid; found.name = it.name; }
+    } else {
+      state.cart.push({ key: key, wid: it.wid, id: it.id, name: it.name, qty: 1 });
+    }
     cartSave();
     paintHomeCounters();
     toast('اتضاف للسلة (' + fmtInt(state.cart.length) + ')');
@@ -1294,6 +1299,21 @@
     DB.getItems(ids).then(function (items) {
       var byId = {};
       items.forEach(function (i) { byId[i.id] = i; });
+      // دمج أي سطور مكررة لنفس الصنف (من سلات قديمة) بجمع الكميات
+      var merged = {};
+      var mergedList = [];
+      state.cart.forEach(function (line) {
+        var it = byId[line.id];
+        var k = it ? (resolveKey(it) || line.key) : line.key;
+        if (merged[k]) { merged[k].qty += (line.qty || 1); return; }
+        var copy = { key: k, wid: line.wid, id: line.id, name: line.name, qty: line.qty || 1 };
+        merged[k] = copy;
+        mergedList.push(copy);
+      });
+      if (mergedList.length !== state.cart.length) {
+        state.cart = mergedList;
+        cartSave();
+      }
       return Promise.all(state.cart.map(function (line) {
         var it = byId[line.id];
         if (!it) return { line: line, it: null };
@@ -1411,9 +1431,14 @@
   function exportOrder(wid, rows) {
     var wh = state.warehouses.filter(function (w) { return w.id === wid; })[0];
     var lines = [];
+    var seen = {};
     rows.forEach(function (r) {
       if (!r.best || r.best.item.wid !== wid) return;
-      lines.push({ name: r.best.item.name, qty: r.line.qty || 1, unit: r.best.f });
+      var nm = P.normalize(r.best.item.name);
+      if (seen[nm]) { seen[nm].qty += (r.line.qty || 1); return; }
+      var line = { name: r.best.item.name, qty: r.line.qty || 1, unit: r.best.f };
+      seen[nm] = line;
+      lines.push(line);
     });
     if (!lines.length) { toast('مفيش أصناف للمخزن ده في السلة', true); return; }
     state.order = { wid: wid, whName: wh ? wh.name : 'مخزن', lines: lines };
