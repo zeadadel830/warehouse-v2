@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.8.2';
-  var APP_EDITS = 36;
+  var APP_VERSION = '2.8.3';
+  var APP_EDITS = 37;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -1197,32 +1197,27 @@
     var sig = P.signatureOf(it.name);
     if (sig.core && sig.form) {
       var p = parts || numsParts(it.name);
-      return 's:' + canonBrand(sig.core) + '|' + sig.form + '|' + p.count;
+      return 's:' + canonBrand(sig.core) + '|' + sig.form + '|' + (p && p.vals ? p.vals.join('+') : '');
     }
     return 'n:' + P.normalize(it.name).replace(/ /g, '');
   }
 
-  /* أرقام الاسم: العدد في العلبة (من غير وحدة) والتركيز (بوحدة) */
+  /* أرقام الاسم: القيم نفسها + هل الرقم ده مذكور بوحدة (تركيز) ولا لأ (عدد في العلبة) */
   function numsParts(name) {
     var n = P.normalize(P.canonName(name));
-    var count = [];
-    var strength = [];
+    var vals = [];
+    var units = {};
     var re = /([0-9]+(?:[.][0-9]+)?)\s*(mg|mcg|ml|gm|g|جم|مجم|مل|iu)?/g;
     var m;
     while ((m = re.exec(n)) !== null) {
       var num = parseFloat(m[1]);
       if (!isFinite(num)) continue;
-      if (m[2]) strength.push(num + m[2]);
-      else count.push(num);
+      var v = String(num);
+      if (vals.indexOf(v) === -1) vals.push(v);
+      if (m[2]) units[v] = 1;
     }
-    var uniqC = {};
-    count.forEach(function (x) { uniqC[x] = 1; });
-    var uniqS = {};
-    strength.forEach(function (x) { uniqS[x] = 1; });
-    return {
-      count: Object.keys(uniqC).sort().join('+'),
-      strength: Object.keys(uniqS).sort().join('+')
-    };
+    vals.sort();
+    return { vals: vals, units: units };
   }
 
   function paintCompare(items, tokens, totalIds) {
@@ -1238,33 +1233,56 @@
       whById[w.id] = w;
     });
 
-    /* مفتاح التجميع = العلامة + الشكل + العدد في العلبة (من غير التركيز).
-       التركيز بيفصل صف لوحده بس لو فيه تركيزين مختلفين مذكورين صراحةً. */
-    var buckets = {};
+    /* التجميع: العلامة + الشكل، وبعدين الأرقام.
+       القاعدة: صف واحد لنفس (العلامة + الشكل)، والأرقام تتطابق أو الفرق يكون تركيز
+       مذكور بوحدة (مجم/جم/مل) في شركة واحدة بس. تركيزين مختلفين مذكورين => صفين. */
     var itemsById = {};
+    var byBase = {};
     items.forEach(function (it) {
       if (!whById[it.wid]) return; // مسودة أو مخزن مكسور: مش داخل المقارنة
       itemsById[it.id] = it;
-      var parts = numsParts(it.name);
-      var key = resolveKey(it, parts);
-      if (!key || key === 'n:') return;
-      if (!buckets[key]) buckets[key] = { key: key, name: it.name, items: [] };
-      buckets[key].items.push(it);
+      var sig = P.signatureOf(it.name);
+      if (!sig.core || !sig.form) return;
+      var base = 's:' + canonBrand(sig.core) + '|' + sig.form;
+      if (!byBase[base]) byBase[base] = [];
+      byBase[base].push(it);
     });
 
     var groups = {};
-    Object.keys(buckets).forEach(function (bk) {
-      var b = buckets[bk];
-      var strengths = {};
-      b.items.forEach(function (it) { var s = numsParts(it.name).strength; if (s) strengths[s] = 1; });
-      var keys = Object.keys(strengths);
-      var splits = keys.length > 1 ? keys : [''];
-      splits.forEach(function (st) {
-        var sel = keys.length > 1
-          ? b.items.filter(function (it) { return (numsParts(it.name).strength || '') === st; })
-          : b.items;
-        if (!sel.length) return;
-        var gk = bk + '|' + st;
+    Object.keys(byBase).forEach(function (base) {
+      var arr = byBase[base].map(function (it) { return { it: it, np: numsParts(it.name) }; });
+      /* union-find على الأرقام */
+      var parent = arr.map(function (_, i) { return i; });
+      function find(x) { while (parent[x] !== x) { parent[x] = parent[parent[x]]; x = parent[x]; } return x; }
+      function union(x, y) { var rx = find(x), ry = find(y); if (rx !== ry) parent[ry] = rx; }
+      function subsetMerge(a, b) {
+        var A = a.np.vals, B = b.np.vals;
+        var small = A.length <= B.length ? A : B;
+        var large = A.length <= B.length ? B : A;
+        var largeItem = A.length <= B.length ? b : a;
+        for (var i = 0; i < small.length; i++) if (large.indexOf(small[i]) === -1) return false;
+        /* كل رقم زيادة لازم يكون مذكور بوحدة في الاسم الكبير */
+        for (var j = 0; j < large.length; j++) {
+          if (small.indexOf(large[j]) !== -1) continue;
+          if (!largeItem.np.units[large[j]]) return false;
+        }
+        return true;
+      }
+      for (var i = 0; i < arr.length; i++) {
+        for (var j = i + 1; j < arr.length; j++) {
+          if (find(i) === find(j)) continue;
+          if (subsetMerge(arr[i], arr[j])) union(i, j);
+        }
+      }
+      var clusters = {};
+      arr.forEach(function (x, idx) {
+        var r = find(idx);
+        if (!clusters[r]) clusters[r] = [];
+        clusters[r].push(x.it);
+      });
+      Object.keys(clusters).forEach(function (r, ci) {
+        var sel = clusters[r];
+        var gk = base + '#' + r;
         var g = groups[gk] || (groups[gk] = { key: gk, name: sel[0].name, byWh: {} });
         sel.forEach(function (it) {
           var cur = g.byWh[it.wid];
