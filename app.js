@@ -6,7 +6,7 @@
   var DB = window.WHDB;
 
   var APP_VERSION = '2.19.0';
-  var APP_EDITS = 62;
+  var APP_EDITS = 63;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -1164,6 +1164,31 @@
     return out;
   }
 
+  /* مطابقة صوتية مباشرة على كل المخازن (عربي ↔ إنجليزي) */
+  function skeletonIds(rawQuery) {
+    var qsk = querySkeletons(rawQuery);
+    if (!qsk.length) return Promise.resolve([]);
+    return loadSearchCorpus().then(function (corpus) {
+      var out = [];
+      for (var i = 0; i < corpus.length; i++) {
+        var it = corpus[i];
+        var ok = true;
+        for (var j = 0; j < qsk.length && ok; j++) {
+          var sk = qsk[j];
+          var hit = false;
+          for (var w = 0; w < it.ws.length && !hit; w++) {
+            if (it.ws[w].indexOf(sk) === 0) hit = true;
+          }
+          if (!hit && it.sk.indexOf(sk) === 0) hit = true;
+          if (!hit) ok = false;
+        }
+        if (ok) out.push(it.id);
+        if (out.length >= 500) break;
+      }
+      return out;
+    }).catch(function () { return []; });
+  }
+
   /* بيرجّع ids مرتبة بالأقرب */
   function fuzzyIds(rawQuery) {
     var q = P.normalize(rawQuery);
@@ -1356,6 +1381,16 @@
       return fuzzyIds(raw).then(function (res) {
         state.compare.nearestIds = res.nearest || [];
         return res.ids || [];
+      });
+    }).then(function (ids) {
+      // ضم نتايج المطابقة الصوتية (عربي ↔ إنجليزي) عشان مش تختفي ورا نتيجة واحدة
+      return skeletonIds(raw).then(function (sk) {
+        if (!sk || !sk.length) return ids || [];
+        var out = (ids || []).slice();
+        for (var si = 0; si < sk.length; si++) {
+          if (out.indexOf(sk[si]) === -1) out.push(sk[si]);
+        }
+        return out;
       });
     }).then(function (ids) {
       if (!ids || !ids.length) {
