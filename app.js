@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.10.2';
-  var APP_EDITS = 45;
+  var APP_VERSION = '2.10.3';
+  var APP_EDITS = 46;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -951,21 +951,39 @@
     return nm + ' — خصم ' + fmtPct(it.discount) + ' — ' + pr;
   }
 
-  function copyText(txt) {
-    if (navigator.clipboard && navigator.clipboard.writeText) return navigator.clipboard.writeText(txt);
+  function fallbackCopy(txt) {
     return new Promise(function (resolve, reject) {
       try {
         var ta = document.createElement('textarea');
         ta.value = txt;
+        ta.setAttribute('readonly', '');
         ta.style.position = 'fixed';
+        ta.style.top = '0';
+        ta.style.left = '0';
         ta.style.opacity = '0';
         document.body.appendChild(ta);
+        ta.focus();
         ta.select();
-        var ok = document.execCommand('copy');
+        try { ta.setSelectionRange(0, txt.length); } catch (e) {}
+        var ok = false;
+        try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
         document.body.removeChild(ta);
-        ok ? resolve() : reject(new Error('copy failed'));
+        ok ? resolve(true) : reject(new Error('copy failed'));
       } catch (e) { reject(e); }
     });
+  }
+
+  /* بيرجع Promise في كل الحالات — على iOS الـ clipboard API ساعات بيرجع undefined */
+  function copyText(txt) {
+    var s = String(txt == null ? '' : txt);
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      var p = null;
+      try { p = navigator.clipboard.writeText(s); } catch (e) { p = null; }
+      if (p && typeof p.then === 'function') {
+        return p.then(function () { return true; }).catch(function () { return fallbackCopy(s); });
+      }
+    }
+    return fallbackCopy(s);
   }
 
   /* ---------- بحث تقريبي (fuzzy) عربي/إنجليزي ---------- */
@@ -1131,6 +1149,22 @@
     list = list.slice(0, 6);
     try { localStorage.setItem(RECENT_KEY, JSON.stringify(list)); } catch (e) {}
   }
+  /* ترحيل مرة واحدة: شيل أي بحث قديم هو بادئة لكلمة أطول محفوظة (زي / زيلو / زيلون) */
+  function recentMigrate() {
+    var list = recentGet();
+    if (list.length < 2) return;
+    var keep = list.filter(function (x) {
+      var nx = P.normalize(x);
+      return !list.some(function (y) {
+        var ny = P.normalize(y);
+        return ny !== nx && ny.length > nx.length && ny.indexOf(nx) === 0;
+      });
+    });
+    if (keep.length !== list.length) {
+      try { localStorage.setItem(RECENT_KEY, JSON.stringify(keep.slice(0, 6))); } catch (e) {}
+    }
+  }
+
   function recentClear() {
     try { localStorage.removeItem(RECENT_KEY); } catch (e) {}
   }
@@ -1468,9 +1502,11 @@
 
     var bars = '<div class="copy-bars">' + colIds.map(function (wid) {
       var nm2 = esc(whById[wid] ? whById[wid].name : 'مخزن');
+      var has = list.some(function (g) { return !!g.byWh[wid]; });
+      var dis = has ? '' : ' disabled';
       return '<div class="copy-bar"><span class="copy-wh">' + nm2 + '</span>' +
-        '<button class="mx-copy-h" data-copytop="' + esc(wid) + '">نسخ الأعلى خصم</button>' +
-        '<button class="mx-copy-h soft" data-copyall="' + esc(wid) + '">نسخ كل النواقص</button></div>';
+        '<button class="mx-copy-h" data-copytop="' + esc(wid) + '"' + dis + '>نسخ الأعلى خصم</button>' +
+        '<button class="mx-copy-h soft" data-copyall="' + esc(wid) + '"' + dis + '>نسخ كل النواقص</button></div>';
     }).join('') + '</div>';
 
     body.innerHTML = bars +
@@ -1493,8 +1529,10 @@
         });
         if (!best) { toast('مفيش أصناف للمخزن ده في النتايج', true); return; }
         var f = finalPriceOf(best);
-        copyText(lineFor(best, f)).then(function () { toast('اتنسخ أعلى خصم'); })
-          .catch(function () { toast('مقدرتش أنسخ', true); });
+        try {
+          copyText(lineFor(best, f)).then(function () { toast('اتنسخ أعلى خصم'); })
+            .catch(function () { toast('مقدرتش أنسخ — جرّب تاني', true); });
+        } catch (e) { toast('مقدرتش أنسخ — جرّب تاني', true); }
       });
     });
     body.querySelectorAll('[data-copyall]').forEach(function (b) {
@@ -1507,8 +1545,10 @@
           lines.push(lineFor(it, finalPriceOf(it)));
         });
         if (!lines.length) { toast('مفيش أصناف للمخزن ده في النتايج', true); return; }
-        copyText(lines.join('\n')).then(function () { toast('اتنسخ ' + lines.length + ' صنف'); })
-          .catch(function () { toast('مقدرتش أنسخ', true); });
+        try {
+          copyText(lines.join('\n')).then(function () { toast('اتنسخ ' + lines.length + ' صنف'); })
+            .catch(function () { toast('مقدرتش أنسخ — جرّب تاني', true); });
+        } catch (e) { toast('مقدرتش أنسخ — جرّب تاني', true); }
       });
     });
     paintCompareRows(COMPARE_PAGE);
@@ -2507,6 +2547,7 @@
   /* ---------- بدء ---------- */
   function init() {
     paintBadge();
+    recentMigrate();
     checkVersion();
     setInterval(checkVersion, 5 * 60 * 1000);
     document.addEventListener('visibilitychange', function () {
