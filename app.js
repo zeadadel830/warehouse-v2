@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.6.0';
-  var APP_EDITS = 31;
+  var APP_VERSION = '2.6.1';
+  var APP_EDITS = 32;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -1223,6 +1223,14 @@
 
     list.forEach(function (g) {
       g.whCount = Object.keys(g.byWh).length;
+      /* اسم موحّد للصف: أطول جزء عربي بين أصناف المجموعة (أنضف اسم من الشيتات) */
+      var bestName = '';
+      Object.keys(g.byWh).forEach(function (wid) {
+        var parts = P.langParts(g.byWh[wid].name);
+        var ar = String((parts && parts.ar) || '').replace(/\s+/g, ' ').replace(/[\-–—]+\s*$/, '').trim();
+        if (ar.length > bestName.length) bestName = ar;
+      });
+      g.displayName = bestName || String(g.name || '').trim();
       g.bestFinal = null;
       g.bestWh = null;
       Object.keys(g.byWh).forEach(function (wid) {
@@ -1234,7 +1242,7 @@
     list.sort(function (a, b) {
       if (b.whCount !== a.whCount) return b.whCount - a.whCount;
       if (a.bestFinal !== null && b.bestFinal !== null && a.bestFinal !== b.bestFinal) return a.bestFinal - b.bestFinal;
-      return String(a.name).localeCompare(String(b.name), 'ar');
+      return String(a.displayName || a.name).localeCompare(String(b.displayName || b.name), 'ar');
     });
 
     var cols = {};
@@ -1336,7 +1344,7 @@
     for (var i = from; i < to; i++) {
       var g = list[i];
       // عنوان الصف = اسم الصنف الحقيقي من الشيت
-      html += '<tr><td class="mx-label">' + esc(g.name) + '</td>';
+      html += '<tr><td class="mx-label">' + esc(g.displayName || g.name) + '</td>';
       colIds.forEach(function (wid) {
         var it = g.byWh[wid];
         if (!it) { html += '<td class="mx-cell"><span class="mx-none">—</span></td>'; return; }
