@@ -1,0 +1,432 @@
+/* قراءة الشيتات وتوحيد الأسماء — كود عادي بدون أي باكدج.
+   المدخلات: Excel (xlsx/xls) عن طريق SheetJS، أو CSV/TXT، أو JSON.
+   المخرجات: مصفوفة صفوف بالشكل: { name, price, discount, oldPrice, oldDiscount, needsReview, flag } */
+(function () {
+  'use strict';
+
+  var AR_DIGITS = '٠١٢٣٤٥٦٧٨٩';
+  var FA_DIGITS = '۰۱۲۳۴۵۶۷۸۹';
+
+  /* توحيد النص العربي: شيل التشكيل، وحد الألف والياء والتاء المربوطة، وحّد الأرقام، صغّر الحروف. */
+  function normalize(s) {
+    if (s === null || s === undefined) return '';
+    var t = String(s);
+    t = t.replace(/[\u064B-\u0652\u0670\u0640\u200c-\u200f]/g, ''); // تشكيل + تطويل + محارف اتجاه
+    t = t.replace(/[إأآٱا]/g, 'ا');
+    t = t.replace(/[ىئ]/g, 'ي').replace(/ؤ/g, 'و').replace(/ة/g, 'ه');
+    t = t.replace(/[٠-٩]/g, function (d) { return String(AR_DIGITS.indexOf(d)); });
+    t = t.replace(/[۰-۹]/g, function (d) { return String(FA_DIGITS.indexOf(d)); });
+    t = t.toLowerCase();
+    t = t.replace(/[^\p{L}\p{N}\s]/gu, ' ');
+    t = t.replace(/\s+/g, ' ').trim();
+    return t;
+  }
+
+  /* مفاتيح البحث للصنف: الاسم كامل، الاسم من غير مسافات، وكل كلمة. */
+  function searchKeys(names) {
+    var out = [];
+    var seen = {};
+    function add(k) {
+      if (!k || k.length < 2) return;
+      if (k.length > 120) k = k.slice(0, 120);
+      if (seen[k]) return;
+      seen[k] = 1;
+      out.push(k);
+    }
+    (names || []).forEach(function (n) {
+      var norm = normalize(n);
+      if (!norm) return;
+      add(norm);
+      add(norm.replace(/ /g, ''));
+      norm.split(' ').forEach(add);
+    });
+    return out;
+  }
+
+  /* ---------- أرقام ---------- */
+  function toNumber(v) {
+    if (v === null || v === undefined || v === '') return null;
+    if (typeof v === 'number') return isFinite(v) ? v : null;
+    var s = String(v).replace(/[٠-٩]/g, function (d) { return String(AR_DIGITS.indexOf(d)); })
+      .replace(/[۰-۹]/g, function (d) { return String(FA_DIGITS.indexOf(d)); })
+      .replace(/[٫،,]/g, '.')
+      .replace(/[^\d.\-]/g, '');
+    if (s === '' || s === '-' || s === '.') return null;
+    var n = parseFloat(s);
+    return isFinite(n) ? n : null;
+  }
+
+  /* الخصم بيرجع كنسبة مئوية (35 يعني 35%). لو القيمة كسر صغير (0.35) بتتحول. */
+  function toDiscount(v) {
+    var n = toNumber(v);
+    if (n === null) return null;
+    if (n > 0 && n <= 1 && String(v).replace(/[^\d.]/g, '') !== '' && /[.٫]/.test(String(v))) n = n * 100;
+    if (n < 0) return null;
+    if (n > 100) return null;
+    return Math.round(n * 100) / 100;
+  }
+
+  /* ---------- أسماء الأعمدة ---------- */
+  var NAME_WORDS = ['صنف', 'اسم', 'الاسم', 'البيان', 'بيان', 'دواء', 'منتج', 'item', 'name', 'product', 'description', 'desc', 'brand'];
+  var DISC_WORDS = ['خصم', 'الخصم', 'نسبه', 'نسبة', 'discount', 'disc', 'off', 'نسبه الخصم', 'خصم%', 'percent', 'pct'];
+  var PRICE_WORDS = ['سعر', 'السعر', 'price', 'cost', 'سعر الجمهور', 'سعر البيع', 'public', 'retail'];
+  var OLDDISC_WORDS = ['خصم قديم', 'الخصم القديم', 'خصم قبل', 'old discount', 'olddisc', 'discount old', 'خصم سابق'];
+  var OLDPRICE_WORDS = ['سعر قديم', 'السعر القديم', 'سعر قبل', 'old price', 'oldprice', 'price old', 'سعر سابق'];
+
+  function hit(header, words) {
+    var h = normalize(header);
+    if (!h) return false;
+    for (var i = 0; i < words.length; i++) {
+      var w = normalize(words[i]);
+      if (w && h.indexOf(w) !== -1) return true;
+    }
+    return false;
+  }
+
+  /* بندور على صف العناوين في أول ١٢ صف: الصف اللي فيه كلمة خصم أو كلمة صنف. */
+  function findHeaderRow(rows) {
+    var best = { index: -1, score: 0, cols: null };
+    var limit = Math.min(rows.length, 12);
+    for (var i = 0; i < limit; i++) {
+      var row = rows[i] || [];
+      var cols = { name: -1, discount: -1, price: -1, oldDiscount: -1, oldPrice: -1 };
+      var score = 0;
+      for (var c = 0; c < row.length; c++) {
+        var cell = row[c];
+        if (cell === null || cell === undefined || cell === '') continue;
+        if (typeof cell === 'number') continue;
+        if (cols.oldDiscount < 0 && hit(cell, OLDDISC_WORDS)) { cols.oldDiscount = c; score++; continue; }
+        if (cols.oldPrice < 0 && hit(cell, OLDPRICE_WORDS)) { cols.oldPrice = c; score++; continue; }
+        if (cols.discount < 0 && hit(cell, DISC_WORDS)) { cols.discount = c; score += 2; continue; }
+        if (cols.price < 0 && hit(cell, PRICE_WORDS)) { cols.price = c; score++; continue; }
+        if (cols.name < 0 && hit(cell, NAME_WORDS)) { cols.name = c; score += 2; continue; }
+      }
+      if (score > best.score) best = { index: i, score: score, cols: cols };
+    }
+    return best.score >= 3 ? best : { index: -1, score: 0, cols: null };
+  }
+
+  /* لو مفيش عناوين: بنخمّن الأعمدة من شكل البيانات — أطول عمود نصي = الاسم، عمود أرقام صغيرة = الخصم. */
+  function guessColumns(rows) {
+    var width = 0;
+    rows.slice(0, 60).forEach(function (r) { if (r && r.length > width) width = r.length; });
+    var textLen = [];
+    var numHit = [];
+    var numSmall = [];
+    for (var c = 0; c < width; c++) { textLen[c] = 0; numHit[c] = 0; numSmall[c] = 0; }
+    rows.slice(0, 60).forEach(function (r) {
+      for (var c = 0; c < width; c++) {
+        var v = r ? r[c] : null;
+        if (v === null || v === undefined || v === '') continue;
+        var n = toNumber(v);
+        if (n !== null && String(v).replace(/[^\d.\-]/g, '').length >= 1 && /^\s*[\d٠-٩.,%٪\s-]+\s*$/.test(String(v))) {
+          numHit[c]++;
+          if (n >= 0 && n <= 100) numSmall[c]++;
+        } else if (typeof v === 'string') {
+          textLen[c] += v.length;
+        }
+      }
+    });
+    var nameCol = -1, bestLen = 0;
+    for (var i = 0; i < width; i++) { if (textLen[i] > bestLen) { bestLen = textLen[i]; nameCol = i; } }
+    var discCol = -1, bestSmall = 0;
+    for (var j = 0; j < width; j++) {
+      if (j === nameCol) continue;
+      if (numSmall[j] > bestSmall && numSmall[j] >= Math.max(3, numHit[j] * 0.5)) { bestSmall = numSmall[j]; discCol = j; }
+    }
+    var priceCol = -1;
+    for (var k = 0; k < width; k++) {
+      if (k === nameCol || k === discCol) continue;
+      if (numHit[k] > 0 && (priceCol < 0 || numHit[k] > numHit[priceCol])) priceCol = k;
+    }
+    return { index: -1, score: 0, cols: { name: nameCol, discount: discCol, price: priceCol, oldDiscount: -1, oldPrice: -1 } };
+  }
+
+  /* ---------- الصفوف ---------- */
+  function looksLikeName(s) {
+    if (!s) return false;
+    var t = String(s).trim();
+    if (t.length < 2) return false;
+    if (/^[\d\s.,%٪\-+*/]+$/.test(t)) return false; // أرقام بس
+    return true;
+  }
+
+  function looksCut(s) {
+    var t = String(s || '').trim();
+    if (!t) return false;
+    if (/[.\-_/\\…]$/.test(t)) return true;
+    if (t.length <= 3) return true;
+    return false;
+  }
+
+  /* بيحوّل مصفوفة خام (صفوف خلايا) لصفوف أصناف + إحصائيات. */
+  function buildItems(rawRows, opts) {
+    opts = opts || {};
+    var rows = (rawRows || []).filter(function (r) {
+      if (!r) return false;
+      for (var i = 0; i < r.length; i++) {
+        var v = r[i];
+        if (v !== null && v !== undefined && String(v).trim() !== '') return true;
+      }
+      return false;
+    });
+
+    var header = findHeaderRow(rows);
+    var cols = header.cols;
+    var startRow = header.index + 1;
+    var headerFound = !!cols;
+
+    if (!cols || cols.name < 0) {
+      var guessed = guessColumns(rows);
+      cols = guessed.cols;
+      if (!headerFound) startRow = 0;
+    }
+
+    var items = [];
+    var flagCount = 0;
+
+    for (var i = startRow; i < rows.length; i++) {
+      var row = rows[i] || [];
+      var rawName = cols.name >= 0 ? row[cols.name] : null;
+      var name = rawName === null || rawName === undefined ? '' : String(rawName).replace(/\s+/g, ' ').trim();
+
+      var discount = cols.discount >= 0 ? toDiscount(row[cols.discount]) : null;
+      var price = cols.price >= 0 ? toNumber(row[cols.price]) : null;
+      var oldDiscount = cols.oldDiscount >= 0 ? toDiscount(row[cols.oldDiscount]) : null;
+      var oldPrice = cols.oldPrice >= 0 ? toNumber(row[cols.oldPrice]) : null;
+
+      // صف فاضي تمامًا أو صف عناوين تاني (متكرر في نص الشيت)
+      if (!name && discount === null && price === null) continue;
+      if (!looksLikeName(name)) {
+        if (discount === null && price === null) continue;
+        if (!name) continue;
+      }
+
+      var flags = [];
+      if (discount === null) flags.push('الخصم مش واضح');
+      if (price === null) flags.push('السعر ناقص');
+      if (looksCut(name)) flags.push('الاسم مقطوع');
+
+      var needsReview = flags.length > 0;
+      if (needsReview) flagCount++;
+
+      items.push({
+        name: name,
+        price: price,
+        discount: discount,
+        oldPrice: oldPrice,
+        oldDiscount: oldDiscount,
+        needsReview: needsReview ? 1 : 0,
+        flag: flags.join(' · ')
+      });
+    }
+
+    return {
+      items: items,
+      headerFound: headerFound,
+      headerRow: header.index,
+      columns: cols,
+      flagged: flagCount
+    };
+  }
+
+  /* ---------- CSV ---------- */
+  function parseCSV(text) {
+    text = String(text || '').replace(/^\uFEFF/, '');
+    var firstLine = text.split(/\r?\n/)[0] || '';
+    var counts = { ',': 0, ';': 0, '\t': 0, '|': 0 };
+    // عدّ الفواصل بره علامات التنصيص
+    var inQ = false;
+    for (var i = 0; i < firstLine.length; i++) {
+      var ch = firstLine[i];
+      if (ch === '"') inQ = !inQ;
+      else if (!inQ && counts[ch] !== undefined) counts[ch]++;
+    }
+    var delim = ',';
+    var bestN = -1;
+    Object.keys(counts).forEach(function (d) { if (counts[d] > bestN) { bestN = counts[d]; delim = d; } });
+
+    var rows = [];
+    var row = [];
+    var cell = '';
+    inQ = false;
+    for (var p = 0; p < text.length; p++) {
+      var c = text[p];
+      if (inQ) {
+        if (c === '"') {
+          if (text[p + 1] === '"') { cell += '"'; p++; } else { inQ = false; }
+        } else cell += c;
+      } else if (c === '"') {
+        inQ = true;
+      } else if (c === delim) {
+        row.push(cell); cell = '';
+      } else if (c === '\n') {
+        row.push(cell); rows.push(row); row = []; cell = '';
+      } else if (c === '\r') {
+        // تجاهل
+      } else cell += c;
+    }
+    if (cell !== '' || row.length) { row.push(cell); rows.push(row); }
+    return rows;
+  }
+
+  /* ---------- Excel ---------- */
+  var xlsxPromise = null;
+  // مكتبة SheetJS بتتحمل وقت الحاجة بس (لما تختار ملف Excel)، ومش بتتحمل مع فتح التطبيق.
+  var XLSX_URLS = [
+    'https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js',
+    'https://unpkg.com/xlsx@0.18.5/dist/xlsx.full.min.js'
+  ];
+  function loadScript(url) {
+    return new Promise(function (resolve, reject) {
+      var s = document.createElement('script');
+      s.src = url;
+      s.onload = function () { if (window.XLSX) resolve(window.XLSX); else reject(new Error('loaded without XLSX')); };
+      s.onerror = function () { reject(new Error('failed to load ' + url)); };
+      document.head.appendChild(s);
+    });
+  }
+  function loadXLSX() {
+    if (window.XLSX) return Promise.resolve(window.XLSX);
+    if (xlsxPromise) return xlsxPromise;
+    xlsxPromise = loadScript(XLSX_URLS[0]).catch(function () { return loadScript(XLSX_URLS[1]); })
+      .catch(function () {
+        var e = new Error('مش قادر أحمل مكتبة قراءة Excel. اتأكد إن فيه إنترنت، وجرب تاني. (لو الملف CSV أو JSON مفيش مشكلة، دول بيتقروا من غير المكتبة)');
+        e.detail = 'XLSX_URLS failed: ' + XLSX_URLS.join(' , ');
+        throw e;
+      });
+    return xlsxPromise;
+  }
+
+  function parseWorkbook(arrayBuffer) {
+    return loadXLSX().then(function (XLSX) {
+      var wb = XLSX.read(arrayBuffer, { type: 'array', cellDates: false, cellText: false });
+      var bestSheet = null;
+      var bestRows = -1;
+      var bestName = '';
+      wb.SheetNames.forEach(function (n) {
+        var ws = wb.Sheets[n];
+        if (!ws || !ws['!ref']) return;
+        var range = XLSX.utils.decode_range(ws['!ref']);
+        var rowsCount = range.e.r - range.s.r + 1;
+        if (rowsCount > bestRows) { bestRows = rowsCount; bestSheet = ws; bestName = n; }
+      });
+      if (!bestSheet) throw new Error('الملف مفيهوش أي شيت فيه بيانات');
+      var rows = XLSX.utils.sheet_to_json(bestSheet, { header: 1, raw: true, defval: null, blankrows: false });
+      return { rows: rows, sheetName: bestName, sheetCount: wb.SheetNames.length };
+    });
+  }
+
+  /* ---------- JSON ---------- */
+  function parseJSON(text) {
+    var data;
+    try { data = JSON.parse(text); }
+    catch (e) { throw new Error('ملف JSON مش سليم: ' + e.message); }
+    var list = null;
+    var warehouseName = '';
+    if (Array.isArray(data)) list = data;
+    else if (data && typeof data === 'object') {
+      warehouseName = data.warehouse || data.warehouseName || data.store || data.storeName || data.name || '';
+      list = data.items || data.rows || data.data || null;
+    }
+    if (!Array.isArray(list)) throw new Error('ملف JSON لازم يكون فيه مصفوفة items أو rows');
+
+    var rows = [];
+    list.forEach(function (it) {
+      if (Array.isArray(it)) { rows.push(it); return; }
+      if (!it || typeof it !== 'object') return;
+      rows.push([
+        it.name || it.item || it.itemName || it['الصنف'] || it['الاسم'] || '',
+        it.discount !== undefined ? it.discount : (it['الخصم'] !== undefined ? it['الخصم'] : it.disc),
+        it.price !== undefined ? it.price : (it['السعر'] !== undefined ? it['السعر'] : it.cost),
+        it.oldPrice !== undefined ? it.oldPrice : it.priceOld,
+        it.oldDiscount !== undefined ? it.oldDiscount : it.discountOld
+      ]);
+    });
+    return { rows: rows, warehouseName: warehouseName, sheetName: 'JSON', sheetCount: 1, headerIndex: 0 };
+  }
+
+  /* ---------- البوابة الرئيسية ---------- */
+  function detectFormat(fileName) {
+    var n = String(fileName || '').toLowerCase();
+    if (/\.xlsx$/.test(n)) return 'xlsx';
+    if (/\.xls$/.test(n)) return 'xls';
+    if (/\.csv$/.test(n)) return 'csv';
+    if (/\.json$/.test(n)) return 'json';
+    if (/\.txt$/.test(n) || /\.tsv$/.test(n)) return 'txt';
+    return '';
+  }
+
+  /* بيقرا الملف ويرجع { rows, meta } — rows جاهزة لـ buildItems */
+  function readFile(file, onStage) {
+    var fmt = detectFormat(file.name);
+    if (!fmt) {
+      return Promise.reject(new Error('صيغة الملف مش مدعومة. المسموح: xlsx · xls · csv · txt · json'));
+    }
+    onStage && onStage('بيقرا الملف…');
+
+    if (fmt === 'xlsx' || fmt === 'xls') {
+      return new Promise(function (resolve, reject) {
+        var fr = new FileReader();
+        fr.onload = function () {
+          onStage && onStage('بيفك شيت Excel…');
+          parseWorkbook(fr.result).then(resolve, reject);
+        };
+        fr.onerror = function () { reject(new Error('مش قادر أقرا الملف من الجهاز')); };
+        fr.readAsArrayBuffer(file);
+      });
+    }
+
+    return new Promise(function (resolve, reject) {
+      var fr = new FileReader();
+      fr.onload = function () {
+        var text = String(fr.result || '');
+        try {
+          if (fmt === 'json') {
+            var j = parseJSON(text);
+            resolve({ rows: j.rows, warehouseName: j.warehouseName, sheetName: j.sheetName, sheetCount: 1 });
+          } else {
+            onStage && onStage('بيقرا الصفوف…');
+            resolve({ rows: parseCSV(text), sheetName: 'CSV', sheetCount: 1 });
+          }
+        } catch (e) { reject(e); }
+      };
+      fr.onerror = function () { reject(new Error('مش قادر أقرا الملف من الجهاز')); };
+      fr.readAsText(file, 'utf-8');
+    });
+  }
+
+  /* بصمة المحتوى: نفس الأصناف بنفس الخصم والسعر = نفس الشيت */
+  function contentHash(items) {
+    var lines = items.map(function (it) {
+      return normalize(it.name) + '|' + (it.discount === null ? '' : it.discount) + '|' + (it.price === null ? '' : it.price);
+    }).sort();
+    var text = lines.join('\n');
+    if (window.crypto && window.crypto.subtle && window.TextEncoder) {
+      return window.crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)).then(function (buf) {
+        var bytes = new Uint8Array(buf);
+        var hex = '';
+        for (var i = 0; i < bytes.length; i++) hex += bytes[i].toString(16).padStart(2, '0');
+        return hex;
+      });
+    }
+    // بديل بسيط لو المتصفح مش داعم
+    var h = 5381;
+    for (var i = 0; i < text.length; i++) h = ((h * 33) ^ text.charCodeAt(i)) >>> 0;
+    return Promise.resolve('djb2-' + h.toString(16) + '-' + text.length);
+  }
+
+  window.WHParse = {
+    normalize: normalize,
+    searchKeys: searchKeys,
+    toNumber: toNumber,
+    toDiscount: toDiscount,
+    buildItems: buildItems,
+    parseCSV: parseCSV,
+    parseJSON: parseJSON,
+    detectFormat: detectFormat,
+    readFile: readFile,
+    contentHash: contentHash,
+    loadXLSX: loadXLSX
+  };
+})();
