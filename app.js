@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.9.3';
-  var APP_EDITS = 42;
+  var APP_VERSION = '2.10.0';
+  var APP_EDITS = 43;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -180,6 +180,7 @@
     else if (view === 'warehouses') renderWarehouses();
     else if (view === 'order') renderOrder();
     else if (view === 'order-upload') renderOrderUpload();
+    else if (view === 'order-scan') renderOrderScan();
     else renderHome();
     /* شريط الرجوع في سلوت بره main، عشان ما يتمسحش لما الشاشة ترسم نفسها */
     paintBackBar(view !== 'home');
@@ -2015,8 +2016,7 @@
     var note = document.getElementById('ord-upload-note');
     var fmt = P.detectFormat(file.name);
     if (/^image\//.test(file.type) || /\.(jpg|jpeg|png|heic|webp)$/i.test(file.name)) {
-      if (note) note.textContent = 'قراءة الصور (OCR) لسه متأجلة — ارفع الطلبية PDF فيه نص دلوقتي، أو Excel/CSV.';
-      toast('قراءة الصور لسه متأجلة — جرّب PDF', true);
+      runOrderOcr(file);
       return;
     }
     showBusy('بيقرا الطلبية…');
@@ -2045,6 +2045,200 @@
     }).catch(function (e) {
       hideBusy();
       reportFailure('قراءة الطلبية', e);
+    });
+  }
+
+  /* ---------- قراءة صورة الطلبية (أسماء بس) ---------- */
+  function loadTesseract() {
+    if (window.Tesseract) return Promise.resolve(window.Tesseract);
+    return new Promise(function (resolve, reject) {
+      var s = document.createElement('script');
+      s.src = 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.0/dist/tesseract.min.js';
+      s.onload = function () { window.Tesseract ? resolve(window.Tesseract) : reject(new Error('محرك القراءة مش اتحمّل')); };
+      s.onerror = function () { reject(new Error('مش قادر أجيب محرك قراءة الصور — تأكد من الإنترنت')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  /* بنطلّع من كل سطر اسم الصنف بس: بنشيل الأرقام اللي قبله وبنقف عند أول رقم عشري (عمود السعر) */
+  function namesFromOcrText(text) {
+    var lines = String(text || '').split(/\r?\n/);
+    var out = [];
+    var seen = {};
+    lines.forEach(function (raw) {
+      var t = String(raw || '').replace(/[|]+/g, ' ').replace(/\s+/g, ' ').trim();
+      if (!t) return;
+      if (!/[\u0600-\u06FF]|[A-Za-z]/.test(t)) return;
+      // شيل رقم الصف في الأول
+      t = t.replace(/^[0-9]{1,4}\s+/, '');
+      // اقف عند أول رقم عشري أو رقم متبوع بمسافة بعد كلمة إنجليزية (عمود السعر)
+      var cut = t.search(/[0-9]+\.[0-9]+/);
+      if (cut > 0) t = t.slice(0, cut);
+      t = t.replace(/[0-9]+:[0-9]+.*$/, '');
+      // شيل أي أرقام خالصة في آخر السطر
+      t = t.replace(/\s+[0-9.%]+\s*$/, '').trim();
+      var letters = (t.match(/[\u0600-\u06FF]|[A-Za-z]/g) || []).length;
+      if (letters < 4) return;
+      if (t.length < 4 || t.length > 60) return;
+      // كلمات عامة من واجهة البرنامج
+      if (/^(drug name|qty|price|total|discount|item|code|name)$/i.test(t)) return;
+      var k = P.normalize(t);
+      if (seen[k]) return;
+      seen[k] = 1;
+      out.push(t);
+    });
+    return out;
+  }
+
+  function runOrderOcr(file) {
+    var note = document.getElementById('ord-upload-note');
+    showBusy('بحمّل محرك قراءة الصور…');
+    loadTesseract().then(function (T) {
+      setBusyStage('بيقرا الصورة… (ممكن تاخد شوية)', 15);
+      return T.recognize(file, 'eng+ara', {
+        logger: function (m) {
+          if (m && m.status === 'recognizing text') {
+            setBusyStage('بيقرا الصورة… ' + Math.round((m.progress || 0) * 100) + '%', 15 + (m.progress || 0) * 70);
+          }
+        }
+      });
+    }).then(function (res) {
+      var text = (res && res.data && res.data.text) || '';
+      var names = namesFromOcrText(text);
+      hideBusy();
+      if (!names.length) {
+        showError('الصورة مش واضحة', 'مقدرتش أطلع أسماء أصناف من الصورة دي. صوّر أقرب أو أوضح، أو ارفع PDF فيه نص.', text.slice(0, 300));
+        return;
+      }
+      return matchScannedNames(names).then(function (rows) {
+        state.orderScan = { rows: rows, text: text };
+        go('order-scan');
+      });
+    }).catch(function (e) {
+      hideBusy();
+      reportFailure('قراءة صورة الطلبية', e);
+    });
+  }
+
+  /* مطابقة كل اسم مقروء مع أقرب صنف في الشيتات + أسعاره في كل مخزن */
+  function matchScannedNames(names) {
+    return loadSearchCorpus().then(function (corpus) {
+      return DB.listWarehouses().then(function (list) {
+        state.warehouses = list;
+        var saved = list.filter(function (w) { return w.status !== 'draft' && !w.__broken; });
+        var whById = {};
+        saved.forEach(function (w) { whById[w.id] = w; });
+        var work = names.map(function (n) {
+          var q = P.normalize(P.canonName(n));
+          var best = null;
+          var scored = [];
+          for (var i = 0; i < corpus.length; i++) {
+            var it = corpus[i];
+            var sc = 0;
+            if (it.n === q) sc = 1000;
+            else if (it.n.indexOf(q) === 0) sc = 900;
+            else if ((' ' + it.n).indexOf(' ' + q) >= 0) sc = 800;
+            else {
+              var md = maxDistFor(q.length);
+              var d = lev(q, it.compact, md);
+              for (var wj = 0; wj < it.words.length && d > 0; wj++) {
+                var w = it.words[wj];
+                if (Math.abs(w.length - q.length) > md) continue;
+                var d2 = lev(q, w, d - 1);
+                if (d2 < d) d = d2;
+              }
+              if (d <= md) sc = 600 - d * 40;
+            }
+            if (sc > 0) scored.push({ id: it.id, sc: sc });
+          }
+          scored.sort(function (x, y) { return y.sc - x.sc; });
+          return { raw: n, ids: scored.slice(0, 40), best: scored[0] || null };
+        });
+        var allIds = [];
+        work.forEach(function (w) { w.ids.forEach(function (x) { if (allIds.indexOf(x.id) === -1) allIds.push(x.id); }); });
+        return DB.getItems(allIds).then(function (items) {
+          var byId = {};
+          items.forEach(function (it) { byId[it.id] = it; });
+          var rows = work.map(function (w) {
+            var bestItem = w.best ? byId[w.best.id] : null;
+            if (!bestItem) return { raw: w.raw, item: null, score: 0, cells: [], review: true };
+            // مجموعة نفس الصنف في كل المخازن
+            var baseKey = groupKeyOf(bestItem);
+            var cells = [];
+            w.ids.forEach(function (x) {
+              var it = byId[x.id];
+              if (!it || !whById[it.wid]) return;
+              if (groupKeyOf(it) !== baseKey) return;
+              var cur = null;
+              cells.forEach(function (c) { if (c.wid === it.wid) cur = c; });
+              var f = finalPriceOf(it);
+              if (!cur) cells.push({ wid: it.wid, wh: whById[it.wid].name, name: it.name, final: f, price: it.price, disc: it.discount });
+              else if (f !== null && (cur.final === null || f < cur.final)) { cur.final = f; cur.price = it.price; cur.disc = it.discount; cur.name = it.name; }
+            });
+            cells.sort(function (x, y) {
+              if (x.final === null) return 1;
+              if (y.final === null) return -1;
+              return x.final - y.final;
+            });
+            var strong = w.best.sc >= 700 || (w.best.sc >= 520 && cells.length > 0);
+            return { raw: w.raw, item: bestItem, score: w.best.sc, cells: cells, review: !strong };
+          });
+          return rows;
+        });
+      });
+    });
+  }
+
+  function groupKeyOf(it) {
+    var sig = P.signatureOf(it.name);
+    if (sig.core && sig.form) return 's:' + canonBrand(sig.core) + '|' + sig.form + '|' + sig.nums;
+    return 'n:' + P.normalize(it.name).replace(/ /g, '');
+  }
+
+  /* شاشة نتايج قراءة الطلبية */
+  function renderOrderScan() {
+    setTopChip('');
+    var data = state.orderScan || { rows: [] };
+    var rows = data.rows || [];
+    var ok = rows.filter(function (r) { return !r.review; });
+    var rev = rows.filter(function (r) { return r.review; });
+    var html = dbBanner() + '<h1>أصناف الطلبية</h1>' +
+      '<p class="sub">قريت ' + fmtInt(rows.length) + ' سطر من الصورة · ' + fmtInt(ok.length) + ' اتطابق مع الشيتات · ' + fmtInt(rev.length) + ' محتاج مراجعة.</p>';
+    if (!rows.length) {
+      html += '<div class="empty">مفيش أصناف.</div>';
+      main.innerHTML = html;
+      return;
+    }
+    function cellHtml(r) {
+      if (!r.item) return '<div class="scan-row"><div class="scan-raw">' + esc(r.raw) + '</div><div class="scan-none">مفيش مطابقة</div></div>';
+      var prices = r.cells.map(function (c) {
+        return '<span class="scan-price">' + esc(c.wh) + ': خصم ' + esc(fmtPct(c.disc)) + ' · ' + esc(c.final === null ? fmtPrice(c.price) : fmtPrice(c.final)) + '</span>';
+      }).join('');
+      return '<div class="scan-row">' +
+        '<div class="scan-raw">' + esc(r.raw) + '</div>' +
+        '<div class="scan-match">' + esc(P.canonName(r.item.name)) + '</div>' +
+        '<div class="scan-prices">' + prices + '</div>' +
+        '<button class="mx-copy" data-copy-scan="' + r.item.id + '">نسخ</button>' +
+        '</div>';
+    }
+    if (ok.length) {
+      html += '<h3 class="scan-head">اتطابقت</h3>' + ok.map(cellHtml).join('');
+    }
+    if (rev.length) {
+      html += '<h3 class="scan-head scan-head-rev">محتاج مراجعة (' + fmtInt(rev.length) + ')</h3>' +
+        '<p class="muted small">الأسماء دي مطابقتها ضعيفة أو مفيش. راجعها بنفسك قبل ما تطلب.</p>' +
+        rev.map(cellHtml).join('');
+    }
+    main.innerHTML = html;
+    main.querySelectorAll('[data-copy-scan]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var id = parseInt(b.getAttribute('data-copy-scan'), 10);
+        var r = rows.filter(function (x) { return x.item && x.item.id === id; })[0];
+        if (!r) return;
+        var best = r.cells[0];
+        var txt = P.canonName(r.item.name) + (best ? (' — ' + (best.final === null ? fmtPrice(best.price) : fmtPrice(best.final)) + ' (خصم ' + fmtPct(best.disc) + ')') : '');
+        copyText(txt).then(function () { toast('اتنسخ'); }).catch(function () { toast('مقدرتش أنسخ', true); });
+      });
     });
   }
 
