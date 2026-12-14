@@ -757,7 +757,8 @@
 
     var groups = {};
     items.forEach(function (it) {
-      var key = P.normalize(it.name);
+      // المفتاح من غير مسافات: «بروفين 1 جم» و«بروفين 1جم» يبقوا نفس الصنف
+      var key = P.normalize(it.name).replace(/ /g, '');
       if (!key) return;
       if (!groups[key]) groups[key] = { key: key, name: it.name, byWh: {} };
       var g = groups[key];
