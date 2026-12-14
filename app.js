@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.10.5';
-  var APP_EDITS = 48;
+  var APP_VERSION = '2.10.6';
+  var APP_EDITS = 49;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -1011,9 +1011,9 @@
   }
 
   function maxDistFor(len) {
-    if (len <= 4) return 1;
-    if (len <= 7) return 2;
-    return 3;
+    if (len < 6) return 0;      // أقل من ٦ حروف: مطابقة حرفية بس
+    if (len <= 8) return 1;     // ٦–٨ حروف: غلطة حرف واحدة
+    return 2;                   // ٩ وأكتر: غلطتين بحد أقصى
   }
 
   /* بتحمّل كل أصناف المخازن المحفوظة مرة واحدة في الذاكرة عشان البحث التقريبي */
@@ -1125,7 +1125,12 @@
         if (b.sc !== a.sc) return b.sc - a.sc;
         return a.len - b.len;
       });
-      return scored.slice(0, 400).map(function (x) { return x.id; });
+      var primary = scored.filter(function (x) { return x.sc >= 600; });
+      var rest = scored.filter(function (x) { return x.sc < 600; });
+      return {
+        ids: primary.slice(0, 400).map(function (x) { return x.id; }),
+        nearest: rest.slice(0, 5).map(function (x) { return x.id; })
+      };
     });
   }
 
@@ -1240,10 +1245,22 @@
       return DB.searchIds(loose, 4000);
     }).then(function (ids) {
       if (ids && ids.length) return ids;
-      // تقريبي: غلطة حرفين/تلاتة + عربي وإنجليزي مع بعض
-      return fuzzyIds(raw);
+      // تقريبي: غلطة حرف أو اتنين حسب طول الاسم
+      return fuzzyIds(raw).then(function (res) {
+        state.compare.nearestIds = res.nearest || [];
+        return res.ids || [];
+      });
     }).then(function (ids) {
       if (!ids || !ids.length) {
+        var near = state.compare.nearestIds || [];
+        if (near.length) {
+          return DB.getItems(near).then(function (items) {
+            return DB.listWarehouses().then(function (l) {
+              state.warehouses = l;
+              paintNearest(items, raw);
+            });
+          });
+        }
         summary.textContent = '';
         body.innerHTML = '<div class="empty">مفيش صنف بالاسم ده في الشيتات المحفوظة.<br/>جرب كلمة أقصر، أو اسم تاني للصنف.</div>';
         return;
@@ -1304,6 +1321,32 @@
     }
     vals.sort();
     return { vals: vals, units: units };
+  }
+
+  /* مفيش مطابقة: بنعرض أقرب ٥ أصناف في قسم منفصل، مش في النتايج العادية */
+  function paintNearest(items, rawQuery) {
+    var body = document.getElementById('cmp-body');
+    var summary = document.getElementById('cmp-summary');
+    if (!body) return;
+    if (summary) summary.textContent = '';
+    var q = document.getElementById('cmp-query');
+    if (q) { q.hidden = false; q.textContent = 'نتايج البحث عن: ' + rawQuery; }
+    var list = (items || []).slice(0, 5);
+    body.innerHTML = '<div class="near-head">مفيش نتيجة مطابقة — أقرب حاجة</div>' +
+      list.map(function (it) {
+        return '<div class="scan-row"><div class="scan-match">' + esc(P.canonName(it.name)) + '</div>' +
+          '<div class="scan-prices"><span class="scan-price">خصم ' + esc(fmtPct(it.discount)) + ' · ' +
+          esc(finalPriceOf(it) === null ? fmtPrice(it.price) : fmtPrice(finalPriceOf(it))) + '</span></div>' +
+          '<button class="mx-copy-h soft" data-near="' + esc(it.name) + '">بحث بالاسم ده</button></div>';
+      }).join('');
+    body.querySelectorAll('[data-near]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var inp = document.getElementById('q');
+        if (!inp) return;
+        inp.value = b.getAttribute('data-near');
+        inp.dispatchEvent(new Event('input'));
+      });
+    });
   }
 
   function paintCompare(items, tokens, totalIds) {
