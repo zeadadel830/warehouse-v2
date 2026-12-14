@@ -6,7 +6,7 @@
   var DB = window.WHDB;
 
   var APP_VERSION = '2.19.0';
-  var APP_EDITS = 61;
+  var APP_EDITS = 62;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -1102,7 +1102,9 @@
                 id: it.id,
                 n: nm,
                 compact: nm.replace(/ /g, ''),
-                words: nm.split(' ').filter(function (x) { return x.length >= 3; })
+                words: nm.split(' ').filter(function (x) { return x.length >= 3; }),
+                sk: P.translitSkeleton(nm),
+                ws: nm.split(/[^\p{L}\p{N}]+/u).map(function (w) { return P.translitSkeleton(w); }).filter(function (x) { return x.length >= 3; })
               });
             });
             if (rows.length < 2000) return;
@@ -1142,6 +1144,26 @@
     return out;
   }
 
+  /* مفاتيح صوتية لكلمات البحث (عربي أو إنجليزي) — أقصر من ٣ حروف بتتجاهل */
+  function querySkeletons(rawQuery) {
+    var norm = P.normalize(rawQuery);
+    if (!norm) return [];
+    var out = [];
+    var seen = {};
+    norm.split(' ').forEach(function (w) {
+      if (!w || w.length < 2) return;
+      var sk = P.translitSkeleton(w);
+      if (sk.length < 3 || seen[sk]) return;
+      seen[sk] = 1;
+      out.push(sk);
+    });
+    if (!out.length) {
+      var whole = P.translitSkeleton(norm.replace(/ /g, ''));
+      if (whole.length >= 3) out.push(whole);
+    }
+    return out;
+  }
+
   /* بيرجّع ids مرتبة بالأقرب */
   function fuzzyIds(rawQuery) {
     var q = P.normalize(rawQuery);
@@ -1172,6 +1194,23 @@
           if (allPrefix) sc = 700;
         }
         var tier = sc > 0 ? 'match' : '';
+        /* مطابقة عربي ↔ إنجليزي بالمفتاح الصوتي: «بروفين» = «Brufen» */
+        if (!sc) {
+          var qsk = querySkeletons(rawQuery);
+          if (qsk.length) {
+            var allSk = true;
+            for (var si = 0; si < qsk.length && allSk; si++) {
+              var sk = qsk[si];
+              var hitSk = false;
+              for (var wi2 = 0; wi2 < it.ws.length && !hitSk; wi2++) {
+                if (it.ws[wi2].indexOf(sk) === 0) hitSk = true;
+              }
+              if (!hitSk && it.sk.indexOf(sk) === 0) hitSk = true;
+              if (!hitSk) allSk = false;
+            }
+            if (allSk) { sc = 680; tier = 'match'; }
+          }
+        }
         if (!sc && compact.length >= 4) {
           var md = maxDistFor(compact.length);
           var hardCap = md + 2;               // لسه بنحسب مسافة أكبر شوية لعرض «أقرب حاجة»
@@ -2460,6 +2499,22 @@
                 if (d2 < d) d = d2;
               }
               if (d <= md) sc = 600 - d * 40;
+            }
+            if (!sc) {
+              var qsk2 = querySkeletons(n);
+              if (qsk2.length) {
+                var allSk2 = true;
+                for (var s2 = 0; s2 < qsk2.length && allSk2; s2++) {
+                  var sk2 = qsk2[s2];
+                  var hit2 = false;
+                  for (var w2 = 0; w2 < it.ws.length && !hit2; w2++) {
+                    if (it.ws[w2].indexOf(sk2) === 0) hit2 = true;
+                  }
+                  if (!hit2 && it.sk.indexOf(sk2) === 0) hit2 = true;
+                  if (!hit2) allSk2 = false;
+                }
+                if (allSk2) sc = 650;
+              }
             }
             if (sc > 0) scored.push({ id: it.id, sc: sc });
           }
