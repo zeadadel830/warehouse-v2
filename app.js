@@ -759,7 +759,7 @@
     var groups = {};
     items.forEach(function (it) {
       // المفتاح من غير مسافات: «بروفين 1 جم» و«بروفين 1جم» يبقوا نفس الصنف
-      var key = P.normalize(it.name).replace(/ /g, '');
+      var key = groupKeyOf(it.name);
       if (!key) return;
       if (!groups[key]) groups[key] = { key: key, name: it.name, byWh: {} };
       var g = groups[key];
@@ -829,6 +829,13 @@
     });
     if (!names.length) return '';
     return ' · أسماء في الشيتات: ' + names.join(' / ');
+  }
+
+  /* مفتاح التجميع: الجزء العربي قبل الاسم العلمي، من غير مسافات.
+     «بروفين 1 جم أقراص» و«بروفين 1جم أقراص - Brufen 1g Tab» يبقوا نفس الصنف. */
+  function groupKeyOf(name) {
+    var base = String(name || '').split(/\s+[-–—|/]\s+/)[0];
+    return P.normalize(base).replace(/ /g, '');
   }
 
   function paintCompareRows(n) {
