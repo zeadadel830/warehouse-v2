@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.6.1';
-  var APP_EDITS = 32;
+  var APP_VERSION = '2.7.0';
+  var APP_EDITS = 33;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -764,6 +764,8 @@
       if (!list.length) {
         html += '<div class="empty">لسه مفيش شيتات محفوظة.<br/>ارفع أول شيت وابدأ.</div>';
       } else {
+        html += '<div class="rows-head"><span>المخازن المحفوظة (' + fmtInt(allSaved.length) + ')</span>' +
+          '<button class="link danger-link" id="del-all">حذف الكل</button></div>';
         html += '<div class="rows">';
         if (drafts.length) {
           html += '<h3>مسودات لسه متحفظتش</h3>';
@@ -773,7 +775,7 @@
               '<span class="row-file">مسودة · ' + fmtInt(w.rowCount) + ' صنف · ' + esc(w.fileName || '') + '</span>' +
               '</div><div class="row-side">' +
               '<button class="btn soft small" data-open="' + esc(w.id) + '">كمّل المراجعة</button>' +
-              '<button class="link" data-del="' + esc(w.id) + '">امسح</button></div></div>';
+              '<button class="link danger-link" data-del="' + esc(w.id) + '">حذف</button></div></div>';
           });
         }
         allSaved.forEach(function (w) {
@@ -782,7 +784,7 @@
               '<span class="row-store">' + esc(w.name || 'سجل من غير اسم') + '</span>' +
               '<span class="row-file" style="color:#a4483c">مش مقروء: ' + esc(w.__broken) + ' — مش هنكتب فوقه</span>' +
               '</div><div class="row-side">' +
-              '<button class="link" data-del="' + esc(w.id) + '">امسح</button></div></div>';
+              '<button class="link danger-link" data-del="' + esc(w.id) + '">حذف</button></div></div>';
             return;
           }
           var diffTxt = '';
@@ -803,7 +805,7 @@
             '</div><div class="row-side">' +
             (w.diff ? '<button class="btn soft small" data-diff="' + esc(w.id) + '">التغييرات</button>' : '') +
             '<button class="btn soft small" data-open="' + esc(w.id) + '">افتح</button>' +
-            '<button class="link" data-del="' + esc(w.id) + '">امسح</button></div></div>';
+            '<button class="link danger-link" data-del="' + esc(w.id) + '">حذف</button></div></div>';
         });
         html += '</div>';
       }
@@ -824,16 +826,42 @@
         b.addEventListener('click', function () {
           var id = b.getAttribute('data-del');
           var w = list.filter(function (x) { return x.id === id; })[0];
-          confirmDialog('تمسح شيت «' + (w ? w.name : '') + '»؟', 'هيتشال من التخزين على الجهاز نهائي.', 'امسح', 'بلاش')
+          confirmDialog('متأكد إنك عايز تحذف؟',
+            'هيتحذف مخزن «' + (w ? w.name : '') + '» وكل أصنافه من التخزين على الجهاز. مش هينفع نرجّعه.',
+            'أه', 'لأ')
             .then(function (yes) {
               if (!yes) return;
               DB.deleteWarehouse(id).then(function () {
-                toast('اتمسح الشيت');
+                toast('اتحذف المخزن');
                 renderWarehouses();
-              }).catch(function (e) { reportFailure('مسح الشيت', e); });
+              }).catch(function (e) { reportFailure('حذف المخزن', e); });
             });
         });
       });
+
+      var delAll = document.getElementById('del-all');
+      if (delAll) {
+        delAll.addEventListener('click', function () {
+          confirmDialog('متأكد إنك عايز تحذف؟',
+            'هيتحذف كل المخازن المحفوظة (' + fmtInt(list.length) + ' مخزن) وكل أصنافها من التخزين على الجهاز. مش هينفع نرجّعها.',
+            'أه', 'لأ')
+            .then(function (yes) {
+              if (!yes) return;
+              var ids = list.map(function (w) { return w.id; });
+              var chain = Promise.resolve();
+              var done = 0;
+              ids.forEach(function (id) {
+                chain = chain.then(function () {
+                  return DB.deleteWarehouse(id).then(function () { done++; });
+                });
+              });
+              chain.then(function () {
+                toast('اتحذف ' + fmtInt(done) + ' مخزن');
+                renderWarehouses();
+              }).catch(function (e) { reportFailure('حذف كل المخازن', e); });
+            });
+        });
+      }
       wireWarehouseUpload();
 
       DB.estimate().then(function (est) {
