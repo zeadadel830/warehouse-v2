@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.9.2';
-  var APP_EDITS = 41;
+  var APP_VERSION = '2.9.3';
+  var APP_EDITS = 42;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -1488,6 +1488,13 @@
     var html = '';
     for (var i = from; i < to; i++) {
       var g = list[i];
+      // أعلى خصم في الصف: بين المخازن اللي عندها الصنف ده (التعادل = الاتنين أخضر)
+      var rowMax = null;
+      colIds.forEach(function (wid) {
+        var it0 = g.byWh[wid];
+        if (!it0 || typeof it0.discount !== 'number') return;
+        if (rowMax === null || it0.discount > rowMax) rowMax = it0.discount;
+      });
       // عنوان الصف = اسم الصنف الحقيقي من الشيت
       html += '<tr><td class="mx-label">' + esc(g.displayName || g.name) + '</td>';
       colIds.forEach(function (wid) {
@@ -1501,8 +1508,7 @@
         var showName = P.normalize(it.name) !== P.normalize(g.name || '');
         /* أعلى خصم في العمود: خانة واحدة بس لكل عمود */
         var d = typeof it.discount === 'number' ? it.discount : null;
-        var isTop = d !== null && topD[wid] !== undefined && Math.abs(d - topD[wid]) < 0.005 && !copied[wid];
-        if (isTop) copied[wid] = true;
+        var isTop = d !== null && rowMax !== null && Math.abs(d - rowMax) < 0.005;
         var cellCls = isTop ? ' mx-top' : ' mx-low';
         var whNm = (state.compare.whNames && state.compare.whNames[wid]) || 'مخزن';
         html += '<td class="mx-cell' + cellCls + '"><div class="mx-btn">' +
