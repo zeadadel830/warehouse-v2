@@ -275,6 +275,12 @@
       var meta = snap.data() || {};
       if (meta.deleted) {
         return DB.getWarehouse(wid).then(function (local) {
+          /* علامة المسح ممنوعة تمسح بيانات موجودة على الجهاز — القرار للمستخدم */
+          if (local && (local.rowCount || 0) > 0) {
+            S.index[wid] = { u: (S.index[wid] || {}).u || 0, r: meta.updatedAt || 0 };
+            saveIndex();
+            return null;
+          }
           if (!local) {
             S.index[wid] = { u: meta.updatedAt || 0, r: meta.updatedAt || 0, del: 1 };
             saveIndex();
@@ -403,6 +409,7 @@
   function runSync(remote, arr, localIds, choice) {
     var jobs = [];
     var conflicts = [];
+    var resurrect = [];
 
     /* 1) المسوحات المستنية */
     Object.keys(S.pending.del || {}).forEach(function (wid) {
@@ -417,7 +424,7 @@
       var r = remote[wid] || {};
       var idx = S.index[wid] || {};
       if (r.deleted) {
-        if (localIds[wid]) jobs.push(pullWarehouse(wid));
+        if (localIds[wid]) resurrect.push(wid); /* عندنا نسخة والمسح جاي من السحابة: نسأل */
         return;
       }
       var remoteNewer = (r.updatedAt || 0) > (idx.r || 0);
@@ -441,6 +448,23 @@
     });
 
     return Promise.all(jobs).then(function () {
+      if (!resurrect.length) return null;
+      return askResurrect(resurrect.length).then(function (answer) {
+        var sub = [];
+        resurrect.forEach(function (wid) {
+          if (answer === 'push') {
+            S.forcePush = true;
+            sub.push(pushWarehouse(wid).then(function () {
+              delete S.pending.push[wid];
+              savePending();
+            }));
+          } else {
+            sub.push(removeLocal(wid));
+          }
+        });
+        return Promise.all(sub);
+      });
+    }).then(function () {
       if (!conflicts.length) {
         S.busy = false;
         setStatus('ok', '');
@@ -470,6 +494,25 @@
     }).catch(function (e) {
       S.busy = false;
       setStatus('err', msgOf(e));
+    });
+  }
+
+  function askResurrect(count) {
+    return new Promise(function (resolve) {
+      var rootEl = document.getElementById('modal-root') || document.body;
+      var box = document.createElement('div');
+      box.className = 'cfg-modal';
+      box.innerHTML = '<div class="cfg-card">' +
+        '<h3>' + count + ' مخزن موجود على جهازك ومتمسح من السحابة</h3>' +
+        '<p class="small">يعني حد مسحه من جهاز تاني. تحب ترفعه تاني من نسخة الجهاز، ولا تمسحه من الجهاز كمان؟</p>' +
+        '<div class="cfg-actions col">' +
+        '<button class="sync-btn" id="rs-push" type="button">ارفع نسخة الجهاز (رجّعه للسحابة)</button>' +
+        '<button class="sync-btn ghost" id="rs-del" type="button">امسحه من الجهاز كمان</button>' +
+        '</div></div>';
+      rootEl.appendChild(box);
+      function done(v) { box.remove(); resolve(v); }
+      document.getElementById('rs-push').addEventListener('click', function () { done('push'); });
+      document.getElementById('rs-del').addEventListener('click', function () { done('del'); });
     });
   }
 
