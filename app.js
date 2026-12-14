@@ -699,8 +699,8 @@
       '<p class="sub">اكتب اسم الصنف — بيظهر خصمه في كل مخزن، وأعلى خصم بيتعلّم لوحده.</p>' +
       '<div class="searchbox">' + ICON_SEARCH +
       '<input id="q" type="search" placeholder="مثال: بروفين شراب" autocomplete="off" /></div>' +
-      '<div id="cmp-summary" class="muted small"></div>' +
-      '<div id="cmp-body"></div>';
+      '<div id="cmp-body"></div>' +
+      '<div id="cmp-summary" class="muted small"></div>';
 
     var input = document.getElementById('q');
     var run = debounce(function () { doCompare(input.value); }, 200);
