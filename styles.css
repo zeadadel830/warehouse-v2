@@ -503,3 +503,5 @@ table.ord .ord-nm { font-weight: 700; }
 }
 .cfg-actions { display: flex; gap: 8px; justify-content: flex-start; }
 .cfg-err { color: #a8322a; font-size: 13px; font-weight: 700; }
+.cfg-actions.col { flex-direction: column; }
+.cfg-actions.col .sync-btn { width: 100%; text-align: center; }
