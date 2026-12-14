@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.0.1';
-  var APP_EDITS = 4;
+  var APP_VERSION = '2.0.2';
+  var APP_EDITS = 5;
   var PAGE_SIZE = 40;        // عدد الصفوف اللي بتترسم في المرة
   var COMPARE_PAGE = 30;     // عدد أصناف المقارنة اللي بتترسم في المرة
   var COMPARE_CAP = 1500;    // أقصى عدد صفوف بتتقري للمقارنة الواحدة
@@ -214,8 +214,8 @@
 
     DB.listWarehouses().then(function (list) {
       state.warehouses = list;
-      var saved = list.filter(function (w) { return w.status !== 'draft'; });
-      var items = saved.reduce(function (s, w) { return s + (w.rowCount || 0); }, 0);
+      var saved = list.filter(function (w) { return w.status !== 'draft' && !w.__broken; });
+      var items = saved.reduce(function (s, w) { return s + (typeof w.rowCount === 'number' ? w.rowCount : 0); }, 0);
       var el = document.getElementById('home-counts');
       if (el) {
         el.textContent = saved.length
@@ -639,9 +639,9 @@
     main.innerHTML = '<h1>المخازن المحفوظة</h1><p class="muted">بيقرا من التخزين…</p>';
     DB.listWarehouses().then(function (list) {
       state.warehouses = list;
-      var saved = list.filter(function (w) { return w.status !== 'draft'; });
+      var saved = list.filter(function (w) { return w.status !== 'draft' && !w.__broken; });
       var drafts = list.filter(function (w) { return w.status === 'draft'; });
-      var items = saved.reduce(function (s, w) { return s + (w.rowCount || 0); }, 0);
+      var items = saved.reduce(function (s, w) { return s + (typeof w.rowCount === 'number' ? w.rowCount : 0); }, 0);
     var html = dbBanner() + '<h1>المخازن المحفوظة</h1>' +
       '<div class="facts"><div class="fact hi"><span class="k">مخازن</span><span class="v">' + fmtInt(saved.length) + '</span></div>' +
       '<div class="fact"><span class="k">أصناف</span><span class="v">' + fmtInt(items) + '</span></div></div>';
