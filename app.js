@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.5.0';
-  var APP_EDITS = 29;
+  var APP_VERSION = '2.5.1';
+  var APP_EDITS = 30;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -224,7 +224,7 @@
       '<button class="card big" data-go="compare">' +
       '<span class="icon">' + ICON_SEARCH + '</span>' +
       '<h2>خصم صنف</h2>' +
-      '<p>اكتب اسم الصنف أو الباركود، تشوف سعره بعد الخصم في كل مخزن.</p></button>' +
+      '<p>اكتب اسم الصنف، تشوف سعره بعد الخصم في كل مخزن.</p></button>' +
       '<button class="card big" data-go="order-upload">' +
       '<span class="icon">' + ICON_UPLOAD + '</span>' +
       '<h2>ارفع الطلبية</h2>' +
@@ -886,9 +886,9 @@
     setTopChip('');
     main.innerHTML =
       '<h1>خصم صنف</h1>' +
-      '<p class="sub">اكتب اسم الصنف أو الباركود — الجدول بيوريك السعر النهائي بعد الخصم في كل مخزن، والأرخص بيتعلّم لوحده.</p>' +
+      '<p class="sub">اكتب اسم الصنف — الجدول بيوريك السعر النهائي بعد الخصم في كل مخزن، والأرخص بيتعلّم لوحده.</p>' +
       '<div class="searchbox">' + ICON_SEARCH +
-      '<input id="q" type="search" placeholder="اسم الصنف أو الباركود" autocomplete="off" /></div>' +
+      '<input id="q" type="search" placeholder="اسم الصنف" autocomplete="off" /></div>' +
       '<div id="cmp-queue" class="chips" hidden></div>' +
       '<div id="cmp-query" class="cmp-query" hidden></div>' +
       '<div id="cmp-body"></div>' +
@@ -899,7 +899,7 @@
     input.addEventListener('input', run);
     input.focus();
     var body = document.getElementById('cmp-body');
-    body.innerHTML = '<div class="empty">اكتب حرفين على الأقل من اسم الصنف، أو باركود كامل.</div>';
+    body.innerHTML = '<div class="empty">اكتب حرفين على الأقل من اسم الصنف.</div>';
     body.addEventListener('click', function (e) {
       var btn = e.target.closest ? e.target.closest('[data-copy]') : null;
       if (!btn) return;
@@ -950,18 +950,18 @@
     // باركود: أرقام بس ٦ خانات أو أكتر
     var digits = raw.replace(/\s/g, '');
     if (/^[0-9]{6,}$/.test(digits)) {
-      summary.textContent = 'بيدور على الباركود…';
+      summary.textContent = 'بيدور…';
       DB.findByCode(digits).then(function (items) {
         if (!items.length) {
           summary.textContent = '';
-          body.innerHTML = '<div class="empty">مفيش صنف بالباركود ده في الشيتات المحفوظة.<br/>الباركود بيتقرا من عمود الباركود/الكود وقت رفع الشيت.</div>';
+          body.innerHTML = '<div class="empty">مفيش صنف بالاسم ده في الشيتات المحفوظة.<br/>جرب كلمة أقصر، أو اسم تاني للصنف.</div>';
           return;
         }
         return DB.listWarehouses().then(function (l) {
           state.warehouses = l;
           paintCompare(items, [raw], items.length);
         });
-      }).catch(function (e) { reportFailure('البحث بالباركود', e); });
+      }).catch(function (e) { reportFailure('البحث في الأصناف', e); });
       return;
     }
 
