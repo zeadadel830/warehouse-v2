@@ -8,7 +8,14 @@
 (function () {
   'use strict';
 
-  var CFG = {
+  /* إعدادات مشروع Firebase: بتتجاب من الجهاز الأول (localStorage)،
+     ولو مفيش، بنستخدم مشروع زياد على دومينه هو بس.
+     أي نسخة بتتفتح على دومين تاني (نسخة عميل) لازم تحط إعداداتها بنفسها —
+     عشان بيانات العميل ما تروحش لمشروع زياد. */
+  var BUILTIN_HOSTS = ['zeadadel830.github.io', 'localhost', '127.0.0.1'];
+  var CFG_KEY = 'wh_fb_cfg_v1';
+
+  var BUILTIN_CFG = {
     apiKey: 'AIzaSyBt2CF8_x9SE5vLo4oODKZ7lQ_KAZbAQ5M',
     authDomain: 'warehouse-discounts.firebaseapp.com',
     projectId: 'warehouse-discounts',
@@ -16,6 +23,43 @@
     messagingSenderId: '849050847120',
     appId: '1:849050847120:web:51ded58cac5abbedac5515'
   };
+
+  function readStoredCfg() {
+    try {
+      var raw = localStorage.getItem(CFG_KEY);
+      if (!raw) return null;
+      var o = JSON.parse(raw);
+      if (o && o.apiKey && o.projectId && o.appId) return o;
+      return null;
+    } catch (e) { return null; }
+  }
+
+  /* بناخد إعدادات من نص المستخدم: JSON خام أو كود const firebaseConfig = {...} */
+  function parseCfgText(txt) {
+    var t = String(txt || '').trim();
+    if (!t) return null;
+    var m = t.match(/\{[\s\S]*\}/);
+    if (!m) return null;
+    var body = m[0]
+      .replace(/\/\/.*$/gm, '')
+      .replace(/([{,}\s])([A-Za-z0-9_]+)\s*:/g, '$1"$2":')
+      .replace(/'/g, '"')
+      .replace(/,\s*}/g, '}');
+    try {
+      var o = JSON.parse(body);
+      if (o && o.apiKey && o.projectId && o.appId) return o;
+    } catch (e) { void e; }
+    return null;
+  }
+
+  function activeCfg() {
+    var s = readStoredCfg();
+    if (s) return s;
+    if (BUILTIN_HOSTS.indexOf(location.hostname) !== -1) return BUILTIN_CFG;
+    return null;
+  }
+
+  var CFG = activeCfg();
 
   var CHUNK = 500;          // عدد الأصناف في كل دفعة (حد Firestore للـdocument 1 ميجا)
   var DEBOUNCE = 1500;      // مهلة تجميع التعديلات قبل الرفع
@@ -60,6 +104,15 @@
       el.innerHTML = '<div class="sync-bar">' +
         '<div class="grow"><div class="sync-title"><span class="dot off"></span>المزامنة مش متاحة</div>' +
         '<div class="sync-sub err">مكتبة المزامنة محمّلتش. الشيتات بتتحفظ على الجهاز بس.</div></div></div>';
+      return;
+    }
+    if (!CFG) {
+      el.innerHTML = '<div class="sync-bar setup">' +
+        '<div class="grow"><div class="sync-title"><span class="dot off"></span>لسه مربوط بمشروع Firebase</div>' +
+        '<div class="sync-sub">حط إعدادات مشروعك (firebaseConfig) مرة واحدة، وبعدها كل شيتاتك بتتخزن في مشروعك انت.</div></div>' +
+        '<button class="sync-btn" id="cfg-open" type="button">ربط المشروع</button></div>';
+      var cb = document.getElementById('cfg-open');
+      if (cb) cb.addEventListener('click', openCfgDialog);
       return;
     }
     if (S.status === 'boot') {
@@ -347,6 +400,37 @@
   function deviceTag() {
     var t = /Android|iPhone|iPad/i.test(navigator.userAgent) ? 'mobile' : 'desktop';
     return t;
+  }
+
+  function openCfgDialog() {
+    var root = document.getElementById('modal-root') || document.body;
+    var box = document.createElement('div');
+    box.className = 'cfg-modal';
+    box.innerHTML = '<div class="cfg-card">' +
+      '<h3>ربط التطبيق بمشروع Firebase</h3>' +
+      '<p class="small muted">من Firebase Console: Project settings ← Your apps ← Web app ← SDK setup and configuration ← Config. انسخ الكود كله والصقه هنا.</p>' +
+      '<textarea id="cfg-text" rows="8" placeholder="{ apiKey: \"...\", authDomain: \"...\", projectId: \"...\", appId: \"...\" }"></textarea>' +
+      '<div class="cfg-err" id="cfg-err" hidden></div>' +
+      '<div class="cfg-actions"><button class="sync-btn ghost" id="cfg-cancel" type="button">إلغاء</button>' +
+      '<button class="sync-btn" id="cfg-save" type="button">حفظ وإعادة تحميل</button></div></div>';
+    root.appendChild(box);
+    document.getElementById('cfg-cancel').addEventListener('click', function () { box.remove(); });
+    document.getElementById('cfg-save').addEventListener('click', function () {
+      var txt = document.getElementById('cfg-text').value;
+      var cfg = parseCfgText(txt);
+      var err = document.getElementById('cfg-err');
+      if (!cfg) {
+        err.hidden = false;
+        err.textContent = 'الكود مش مفهوم. لازم يكون فيه apiKey و projectId و appId.';
+        return;
+      }
+      try { localStorage.setItem(CFG_KEY, JSON.stringify(cfg)); } catch (e) {
+        err.hidden = false;
+        err.textContent = 'المتصفح رافض يحفظ الإعدادات.';
+        return;
+      }
+      location.reload();
+    });
   }
 
   /* ---------- الدخول والخروج ---------- */
