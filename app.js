@@ -5,10 +5,10 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.4.0';
+  var APP_VERSION = '2.4.1';
   var APP_EDITS = 28;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
-  var V1_EDITS = 110;
+  var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
   var PAGE_SIZE = 40;        // عدد الصفوف اللي بتترسم في المرة
   var COMPARE_PAGE = 30;     // عدد أصناف المقارنة اللي بتترسم في المرة
