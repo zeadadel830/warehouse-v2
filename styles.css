@@ -343,3 +343,7 @@ table.ord .ord-nm { font-weight: 700; }
   max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .chip-q.on { background: #0f6b5a; color: #fff; border-color: #0f6b5a; }
+
+/* شريط الرجوع (سلوت ثابت فوق المحتوى) */
+.bar-slot { padding: 6px 15px 0; }
+.bar-slot .back-btn { display: inline-flex; }
