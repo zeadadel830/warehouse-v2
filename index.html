@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="description" content="ارفع شيتات خصومات المخازن، راجعها، وقارن خصومات أي صنف في كل المخازن." />
+<title>خصومات المخازن</title>
+<link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+<div class="app">
+  <header class="top">
+    <div class="brand">
+      <div class="brand-mark">خ</div>
+      <div class="brand-name">خصومات المخازن</div>
+    </div>
+    <div id="top-slot" class="top-slot"></div>
+  </header>
+
+  <main class="main" id="main" aria-live="polite"></main>
+
+  <button class="ghost" id="home-btn" type="button" hidden>الرئيسية</button>
+</div>
+
+<!-- شارة النسخة الثابتة: ما تتحركش مع الاسكرول -->
+<div class="vbadge" id="vbadge" title="نسخة التطبيق وعدد التعديلات">v2.0.0 · 3 تعديلات</div>
+<button class="vrefresh" id="vrefresh" type="button" aria-label="تحديث التطبيق" title="آخر نسخة">⟳</button>
+
+<div id="modal-root"></div>
+<div id="toast" class="toast" role="status" hidden></div>
+
+<script src="parse.js"></script>
+<script src="db.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
