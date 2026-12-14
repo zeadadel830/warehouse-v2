@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.0.3';
-  var APP_EDITS = 6;
+  var APP_VERSION = '2.0.4';
+  var APP_EDITS = 7;
   var PAGE_SIZE = 40;        // عدد الصفوف اللي بتترسم في المرة
   var COMPARE_PAGE = 30;     // عدد أصناف المقارنة اللي بتترسم في المرة
   var COMPARE_CAP = 1500;    // أقصى عدد صفوف بتتقري للمقارنة الواحدة
@@ -639,7 +639,9 @@
     main.innerHTML = '<h1>المخازن المحفوظة</h1><p class="muted">بيقرا من التخزين…</p>';
     DB.listWarehouses().then(function (list) {
       state.warehouses = list;
-      var saved = list.filter(function (w) { return w.status !== 'draft' && !w.__broken; });
+      // allSaved = كل المحفوظين للعرض (بما فيهم التالف)، saved = الصالحين للإجماليات بس
+      var allSaved = list.filter(function (w) { return w.status !== 'draft'; });
+      var saved = allSaved.filter(function (w) { return !w.__broken; });
       var drafts = list.filter(function (w) { return w.status === 'draft'; });
       var items = saved.reduce(function (s, w) { return s + (typeof w.rowCount === 'number' ? w.rowCount : 0); }, 0);
     var html = dbBanner() + '<h1>المخازن المحفوظة</h1>' +
@@ -661,7 +663,7 @@
               '<button class="link" data-del="' + esc(w.id) + '">امسح</button></div></div>';
           });
         }
-        saved.forEach(function (w) {
+        allSaved.forEach(function (w) {
           if (w.__broken) {
             html += '<div class="row"><div class="row-main">' +
               '<span class="row-store">' + esc(w.name || 'سجل من غير اسم') + '</span>' +
