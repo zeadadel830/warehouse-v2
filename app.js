@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.10.6';
-  var APP_EDITS = 49;
+  var APP_VERSION = '2.11.0';
+  var APP_EDITS = 51;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -1106,27 +1106,30 @@
           }
           if (allPrefix) sc = 700;
         }
+        var tier = sc > 0 ? 'match' : '';
         if (!sc && compact.length >= 4) {
           var md = maxDistFor(compact.length);
-          var best = md + 1;
-          var dWhole = lev(compact, it.compact, md);
+          var hardCap = md + 2;               // لسه بنحسب مسافة أكبر شوية لعرض «أقرب حاجة»
+          var best = hardCap + 1;
+          var dWhole = lev(compact, it.compact, hardCap);
           if (dWhole < best) best = dWhole;
           for (var wj = 0; wj < it.words.length && best > 0; wj++) {
             var w = it.words[wj];
-            if (Math.abs(w.length - compact.length) > md) continue;
-            var d = lev(compact, w, best - 1);
+            if (Math.abs(w.length - compact.length) > hardCap) continue;
+            var d = lev(compact, w, Math.min(best - 1, hardCap));
             if (d < best) best = d;
           }
-          if (best <= md) sc = 600 - best * 40;
+          if (best <= md) { sc = 600 - best * 40; tier = 'fuzzy'; }
+          else if (best <= hardCap) { sc = 300 - best * 10; tier = 'near'; }
         }
-        if (sc > 0) scored.push({ id: it.id, sc: sc, len: it.n.length });
+        if (sc > 0) scored.push({ id: it.id, sc: sc, len: it.n.length, tier: tier });
       }
       scored.sort(function (a, b) {
         if (b.sc !== a.sc) return b.sc - a.sc;
         return a.len - b.len;
       });
-      var primary = scored.filter(function (x) { return x.sc >= 600; });
-      var rest = scored.filter(function (x) { return x.sc < 600; });
+      var primary = scored.filter(function (x) { return x.tier === 'match' || x.tier === 'fuzzy'; });
+      var rest = scored.filter(function (x) { return x.tier === 'near'; });
       return {
         ids: primary.slice(0, 400).map(function (x) { return x.id; }),
         nearest: rest.slice(0, 5).map(function (x) { return x.id; })
