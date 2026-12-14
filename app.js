@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.5.1';
-  var APP_EDITS = 30;
+  var APP_VERSION = '2.6.0';
+  var APP_EDITS = 31;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -696,6 +696,7 @@
   }
 
   function saveWarehouse() {
+    state.searchCorpus = null;
     var r = state.review;
     if (!r.wh) return;
     var btn = document.getElementById('save-btn');
@@ -929,6 +930,147 @@
     });
   }
 
+  /* ---------- بحث تقريبي (fuzzy) عربي/إنجليزي ---------- */
+  var LEV_CACHE = {};
+  function lev(a, b, maxD) {
+    if (a === b) return 0;
+    var la = a.length, lb = b.length;
+    if (!la) return lb;
+    if (!lb) return la;
+    if (Math.abs(la - lb) > maxD) return maxD + 1;
+    var prev = new Array(lb + 1);
+    var cur = new Array(lb + 1);
+    for (var j = 0; j <= lb; j++) prev[j] = j;
+    for (var i = 1; i <= la; i++) {
+      cur[0] = i;
+      var best = cur[0];
+      for (var k = 1; k <= lb; k++) {
+        var cost = a.charCodeAt(i - 1) === b.charCodeAt(k - 1) ? 0 : 1;
+        var v = Math.min(prev[k] + 1, cur[k - 1] + 1, prev[k - 1] + cost);
+        cur[k] = v;
+        if (v < best) best = v;
+      }
+      if (best > maxD) return maxD + 1;
+      var tmp = prev; prev = cur; cur = tmp;
+    }
+    return prev[lb];
+  }
+
+  function maxDistFor(len) {
+    if (len <= 4) return 1;
+    if (len <= 7) return 2;
+    return 3;
+  }
+
+  /* بتحمّل كل أصناف المخازن المحفوظة مرة واحدة في الذاكرة عشان البحث التقريبي */
+  function loadSearchCorpus() {
+    if (state.searchCorpus) return Promise.resolve(state.searchCorpus);
+    if (state.searchCorpusLoading) return state.searchCorpusLoading;
+    var saved = state.warehouses.filter(function (w) { return w.status !== 'draft' && !w.__broken; });
+    var corpus = [];
+    state.searchCorpusLoading = saved.reduce(function (chain, w) {
+      return chain.then(function () {
+        function page(from) {
+          return DB.pageItems(w.id, { fromSeq: from, limit: 2000 }).then(function (rows) {
+            if (!rows || !rows.length) return;
+            rows.forEach(function (it) {
+              var nm = P.normalize(it.name);
+              if (!nm) return;
+              corpus.push({
+                id: it.id,
+                n: nm,
+                compact: nm.replace(/ /g, ''),
+                words: nm.split(' ').filter(function (x) { return x.length >= 3; })
+              });
+            });
+            if (rows.length < 2000) return;
+            return page(rows[rows.length - 1].seq + 1);
+          });
+        }
+        return page(0);
+      });
+    }, Promise.resolve()).then(function () {
+      state.searchCorpus = corpus;
+      state.searchCorpusLoading = null;
+      return corpus;
+    }).catch(function (e) {
+      state.searchCorpusLoading = null;
+      throw e;
+    });
+    return state.searchCorpusLoading;
+  }
+
+  /* كلمات البحث + مقابلها من القاموس (عربي ↔ إنجليزي) */
+  function expandTokens(tokens) {
+    var out = tokens.slice();
+    var seen = {};
+    out.forEach(function (t) { seen[t] = 1; });
+    tokens.forEach(function (t) {
+      var cands = [state.dict.byAr['b:' + t], state.dict.byEn['b:' + t]];
+      cands.forEach(function (e) {
+        if (!e) return;
+        [e.arKey, e.enKey].forEach(function (k) {
+          if (!k) return;
+          var v = String(k).replace(/^b:/, '');
+          if (v && !seen[v]) { seen[v] = 1; out.push(v); }
+        });
+      });
+    });
+    return out;
+  }
+
+  /* بيرجّع ids مرتبة بالأقرب */
+  function fuzzyIds(rawQuery) {
+    var q = P.normalize(rawQuery);
+    if (!q) return Promise.resolve([]);
+    var tokens = expandTokens(queryTokens(rawQuery));
+    var compact = q.replace(/ /g, '');
+    return loadSearchCorpus().then(function (corpus) {
+      var scored = [];
+      for (var i = 0; i < corpus.length; i++) {
+        var it = corpus[i];
+        var sc = 0;
+        if (it.n.indexOf(q) === 0) sc = 1000;
+        else if ((' ' + it.n).indexOf(' ' + q) >= 0) sc = 900;
+        else if (compact.length >= 3 && it.compact.indexOf(compact) >= 0) sc = 820;
+        else {
+          /* كل كلمة في البحث لازم تبدأ بكلمة من الاسم (أو تقرب منها) */
+          var allPrefix = tokens.length > 0;
+          for (var ti = 0; ti < tokens.length && allPrefix; ti++) {
+            var t = tokens[ti];
+            if (t.length < 2) continue;
+            var okTok = false;
+            if (it.n.indexOf(t) >= 0) { okTok = true; }
+            for (var wi = 0; wi < it.words.length && !okTok; wi++) {
+              if (it.words[wi].indexOf(t) === 0) okTok = true;
+            }
+            if (!okTok) allPrefix = false;
+          }
+          if (allPrefix) sc = 700;
+        }
+        if (!sc && compact.length >= 4) {
+          var md = maxDistFor(compact.length);
+          var best = md + 1;
+          var dWhole = lev(compact, it.compact, md);
+          if (dWhole < best) best = dWhole;
+          for (var wj = 0; wj < it.words.length && best > 0; wj++) {
+            var w = it.words[wj];
+            if (Math.abs(w.length - compact.length) > md) continue;
+            var d = lev(compact, w, best - 1);
+            if (d < best) best = d;
+          }
+          if (best <= md) sc = 600 - best * 40;
+        }
+        if (sc > 0) scored.push({ id: it.id, sc: sc, len: it.n.length });
+      }
+      scored.sort(function (a, b) {
+        if (b.sc !== a.sc) return b.sc - a.sc;
+        return a.len - b.len;
+      });
+      return scored.slice(0, 400).map(function (x) { return x.id; });
+    });
+  }
+
   function queryTokens(q) {
     var norm = P.normalize(q);
     if (!norm) return [];
@@ -966,7 +1108,7 @@
     }
 
     var tokens = queryTokens(raw);
-    if (!tokens.length) {
+    if (!tokens.length || P.normalize(raw).replace(/ /g, '').length < 2) {
       body.innerHTML = '<div class="empty">اكتب حرفين على الأقل من اسم الصنف.</div>';
       summary.textContent = '';
       return;
@@ -978,6 +1120,10 @@
       var loose = tokens.filter(function (t) { return !/^[0-9]+$/.test(t) && t.length > 2; });
       if (!loose.length || loose.length === tokens.length) return ids;
       return DB.searchIds(loose, 4000);
+    }).then(function (ids) {
+      if (ids && ids.length) return ids;
+      // تقريبي: غلطة حرفين/تلاتة + عربي وإنجليزي مع بعض
+      return fuzzyIds(raw);
     }).then(function (ids) {
       if (!ids || !ids.length) {
         summary.textContent = '';
