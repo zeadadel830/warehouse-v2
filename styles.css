@@ -362,3 +362,7 @@ table.ord .ord-nm { font-weight: 700; }
 /* أزرار صف المراجعة: تعديل + تمام */
 .rv-acts { display: flex; flex-direction: column; gap: 6px; align-items: stretch; }
 .link.ok { color: #0f6b5a; font-weight: 800; border: 1px solid #b7e4c7; background: #e8f7ee; border-radius: 10px; padding: 4px 10px; }
+
+/* راس قايمة المخازن + لينكات الحذف */
+.rows-head { display: flex; align-items: center; justify-content: space-between; margin: 18px 0 8px; font-size: 13px; font-weight: 800; color: #4a564f; }
+.danger-link { color: #b23a2f !important; font-weight: 800; }
