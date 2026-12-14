@@ -855,11 +855,16 @@
     if (!body) return;
 
     var whById = {};
-    state.warehouses.forEach(function (w) { whById[w.id] = w; });
+    // المسودات والسجلات المكسورة مش بتدخل المقارنة
+    state.warehouses.forEach(function (w) {
+      if (w.status === 'draft' || w.__broken) return;
+      whById[w.id] = w;
+    });
 
     var groups = {};
     var itemsById = {};
     items.forEach(function (it) {
+      if (!whById[it.wid]) return; // مسودة أو مخزن مكسور: مش داخل المقارنة
       itemsById[it.id] = it;
       var key = resolveKey(it);
       if (!key || key === 'n:') return;
@@ -889,7 +894,9 @@
     });
 
     var cols = {};
-    list.forEach(function (g) { Object.keys(g.byWh).forEach(function (wid) { cols[wid] = 1; }); });
+    list.forEach(function (g) {
+      Object.keys(g.byWh).forEach(function (wid) { if (whById[wid]) cols[wid] = 1; });
+    });
     var colIds = Object.keys(cols).sort(function (a, b) {
       var an = whById[a] ? whById[a].name : '';
       var bn = whById[b] ? whById[b].name : '';
