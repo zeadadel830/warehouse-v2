@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.2.4';
-  var APP_EDITS = 20;
+  var APP_VERSION = '2.3.1';
+  var APP_EDITS = 22;
   var PAGE_SIZE = 40;        // عدد الصفوف اللي بتترسم في المرة
   var COMPARE_PAGE = 30;     // عدد أصناف المقارنة اللي بتترسم في المرة
   var COMPARE_CAP = 1500;    // أقصى عدد صفوف بتتقري للمقارنة الواحدة
@@ -175,6 +175,13 @@
     state.view = view;
     homeBtn.hidden = (view === 'home');
     main.innerHTML = '';
+    if (view !== 'home') {
+      var bar = document.createElement('div');
+      bar.className = 'screen-top';
+      bar.innerHTML = '<button class="back-btn" id="back-btn" type="button">‹ رجوع</button>';
+      main.appendChild(bar);
+      bar.querySelector('#back-btn').addEventListener('click', function () { go('home'); });
+    }
     if (view === 'home') return renderHome();
     if (view === 'upload') return renderUpload();
     if (view === 'review') return renderReview(opts.wid);
@@ -183,6 +190,186 @@
     if (view === 'cart') return renderCart();
     if (view === 'dict') return renderDict();
     if (view === 'order') return renderOrder();
+    if (view === 'order-upload') return renderOrderUpload();
+    return renderHome();
+  }
+  homeBtn.addEventListener('click', function () { go('home'); });
+
+  function setTopChip(name, sub, off) {
+    if (!name) { topSlot.innerHTML = ''; return; }
+    topSlot.innerHTML = '<span class="chip' + (off ? ' off' : '') + '">' +
+      '<span class="chip-nm">' + esc(name) + '</span>' +
+      (sub ? '<span class="chip-sub">' + esc(sub) + '</span>' : '') +
+      '</span>';
+  }
+
+  /* تحذير ثابت لو التخزين في وضع القراءة فقط (شكل بيانات مش مفهوم / إصدار أحدث / ترحيل ناقص) */
+  function dbBanner() {
+    if (!state.db.readOnly) return '';
+    return '<div class="warn-banner"><b>الحفظ مقفول دلوقتي — بياناتك متلمستش</b>' +
+      '<p>' + esc(state.db.reason || 'التخزين في وضع القراءة فقط.') + '</p></div>';
+  }
+
+  /* ---------- الرئيسية ---------- */
+  var ICON_UPLOAD = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4"/><path d="M7 9l5-5 5 5"/><path d="M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>';
+  var ICON_SEARCH = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>';
+  var ICON_BOX = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8l9-5 9 5v8l-9 5-9-5z"/><path d="M3 8l9 5 9-5"/><path d="M12 13v8"/></svg>';
+
+  function renderHome() {
+    setTopChip('');
+    main.innerHTML =
+      '<div class="home-actions">' +
+      '<button class="card big" data-go="compare">' +
+      '<span class="icon">' + ICON_SEARCH + '</span>' +
+      '<h2>خصم صنف</h2>' +
+      '<p>اكتب اسم الصنف أو الباركود، تشوف سعره بعد الخصم في كل مخزن.</p></button>' +
+      '<button class="card big" data-go="order-upload">' +
+      '<span class="icon">' + ICON_UPLOAD + '</span>' +
+      '<h2>ارفع الطلبية</h2>' +
+      '<p>PDF أو صورة من الجهاز — نطلّع لك خصومات أصناف الطلبية.</p></button>' +
+      '<button class="card big" data-go="warehouses">' +
+      '<span class="icon">' + ICON_BOX + '</span>' +
+      '<h2>رفع الشيتات للمخازن</h2>' +
+      '<p id="home-counts">ارفع شيت كل مخزن، والمخازن المحفوظة تحت.</p></button>' +
+      '</div>' +
+      '<div class="btn-row home-extra">' +
+      '<button class="btn soft small" data-go="cart">السلة <span id="home-cart">(0)</span></button>' +
+      '<button class="btn soft small" data-go="dict">القاموس <span id="home-dict">(0)</span></button>' +
+      '</div>' +
+      '<p class="foot">كل حاجة بتتحصل جوه المتصفح على الجهاز ده. مفيش ملفات بتترفع على سيرفر، والمخازن اللي ترفعها بتفضل عندك انت بس.</p>';
+
+    main.querySelectorAll('[data-go]').forEach(function (b) {
+      b.addEventListener('click', function () { go(b.getAttribute('data-go')); });
+    });
+
+    DB.listWarehouses().then(function (list) {
+      state.warehouses = list;
+      var saved = list.filter(function (w) { return w.status !== 'draft' && !w.__broken; });
+      var items = saved.reduce(function (s, w) { return s + (typeof w.rowCount === 'number' ? w.rowCount : 0); }, 0);
+      var el = document.getElementById('home-counts');
+      if (el) {
+        el.textContent = saved.length
+          ? (fmtInt(saved.length) + ' مخزن محفوظ · ' + fmtInt(items) + ' صنف')
+          : 'لسه مفيش شيتات — ابدأ برفع شيت أول مخزن.';
+      }
+    }).catch(function (e) { reportFailure('قراءة قائمة المخازن', e); });
+    paintHomeCounters();
+  }
+
+  function paintHomeCounters() {
+    var c = document.getElementById('home-cart');
+    var d = document.getElementById('home-dict');
+    if (c) c.textContent = '(' + fmtInt(state.cart.length) + ')';
+    if (d) d.textContent = '(' + fmtInt(state.dict.entries.length) + ')';
+  }
+
+  /* ---------- تنبيهات وأخطاء ---------- */
+  var toastTimer = null;
+  function toast(msg, bad) {
+    toastEl.textContent = msg;
+    toastEl.className = 'toast' + (bad ? ' bad' : '');
+    toastEl.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { toastEl.hidden = true; }, 3200);
+  }
+
+  function showError(title, message, detail) {
+    state.lastErrorAt = Date.now();
+    var wrap = document.createElement('div');
+    wrap.className = 'sheet';
+    wrap.innerHTML =
+      '<div class="sheet-card" role="dialog" aria-modal="true">' +
+      '<div class="sheet-head"><div class="sheet-title">' + esc(title) + '</div>' +
+      '<button class="sheet-close" data-close>تمام</button></div>' +
+      '<p>' + esc(message) + '</p>' +
+      (detail ? '<div class="sheet-detail">' + esc(detail) + '</div>' : '') +
+      '<button class="btn soft small" data-close>اقفل</button>' +
+      '</div>';
+    modalRoot.appendChild(wrap);
+    function close() { if (wrap.parentNode) wrap.parentNode.removeChild(wrap); }
+    wrap.addEventListener('click', function (e) {
+      if (e.target === wrap || e.target.hasAttribute('data-close')) close();
+    });
+    return close;
+  }
+
+  /* رسالة فشل موحدة: عنوان + شرح عربي + التفاصيل التقنية */
+  function reportFailure(where, err) {
+    var msg = (err && err.message) ? err.message : 'حصل خطأ مش معروف.';
+    var detail = (err && err.detail) ? err.detail : (err && err.stack ? String(err.stack).split('\n').slice(0, 4).join('\n') : String(err));
+    showError('فشل: ' + where, msg, detail);
+  }
+
+  function confirmDialog(title, text, yesLabel, noLabel) {
+    return new Promise(function (resolve) {
+      var wrap = document.createElement('div');
+      wrap.className = 'sheet';
+      wrap.innerHTML =
+        '<div class="sheet-card" role="dialog" aria-modal="true">' +
+        '<div class="sheet-title">' + esc(title) + '</div>' +
+        (text ? '<p>' + esc(text) + '</p>' : '') +
+        '<div class="btn-row">' +
+        '<button class="btn" data-yes>' + esc(yesLabel || 'أيوه') + '</button>' +
+        '<button class="btn soft" data-no>' + esc(noLabel || 'لا') + '</button>' +
+        '</div></div>';
+      modalRoot.appendChild(wrap);
+      function done(v) {
+        if (wrap.parentNode) wrap.parentNode.removeChild(wrap);
+        resolve(v);
+      }
+      wrap.addEventListener('click', function (e) {
+        if (e.target.hasAttribute('data-yes')) done(true);
+        else if (e.target.hasAttribute('data-no') || e.target === wrap) done(false);
+      });
+    });
+  }
+
+  /* ---------- شاشة انتظار ---------- */
+  function showBusy(text) {
+    var wrap = document.createElement('div');
+    wrap.className = 'sheet';
+    wrap.id = 'busy';
+    wrap.innerHTML =
+      '<div class="sheet-card">' +
+      '<div class="sheet-title">لحظة…</div>' +
+      '<p id="busy-text">' + esc(text || '') + '</p>' +
+      '<div class="progress"><i id="busy-bar" style="width:6%"></i></div>' +
+      '</div>';
+    modalRoot.appendChild(wrap);
+  }
+  function setBusyStage(text, pct) {
+    var t = document.getElementById('busy-text');
+    var b = document.getElementById('busy-bar');
+    if (t && text) t.textContent = text;
+    if (b && typeof pct === 'number') b.style.width = Math.max(6, Math.min(100, pct)) + '%';
+  }
+  function hideBusy() {
+    var b = document.getElementById('busy');
+    if (b && b.parentNode) b.parentNode.removeChild(b);
+  }
+
+  /* ---------- التنقل ---------- */
+  function go(view, opts) {
+    opts = opts || {};
+    state.view = view;
+    homeBtn.hidden = (view === 'home');
+    main.innerHTML = '';
+    if (view !== 'home') {
+      var bar = document.createElement('div');
+      bar.className = 'screen-top';
+      bar.innerHTML = '<button class="back-btn" id="back-btn" type="button">‹ رجوع</button>';
+      main.appendChild(bar);
+      bar.querySelector('#back-btn').addEventListener('click', function () { go('home'); });
+    }
+    if (view === 'home') return renderHome();
+    if (view === 'upload') return renderUpload();
+    if (view === 'review') return renderReview(opts.wid);
+    if (view === 'compare') return renderCompare();
+    if (view === 'warehouses') return renderWarehouses();
+    if (view === 'cart') return renderCart();
+    if (view === 'dict') return renderDict();
+    if (view === 'order') return renderOrder();
+    if (view === 'order-upload') return renderOrderUpload();
     return renderHome();
   }
   homeBtn.addEventListener('click', function () { go('home'); });
@@ -684,8 +871,15 @@
       var saved = allSaved.filter(function (w) { return !w.__broken; });
       var drafts = list.filter(function (w) { return w.status === 'draft'; });
       var items = saved.reduce(function (s, w) { return s + (typeof w.rowCount === 'number' ? w.rowCount : 0); }, 0);
-    var html = dbBanner() + '<h1>المخازن المحفوظة</h1>' +
-      '<div class="facts"><div class="fact hi"><span class="k">مخازن</span><span class="v">' + fmtInt(saved.length) + '</span></div>' +
+    var html = dbBanner() + '<h1>رفع الشيتات للمخازن</h1>' +
+      '<label class="picker" id="wh-picker">' +
+      '<input type="file" id="wh-file" accept=".xlsx,.xls,.csv,.txt,.json" />' +
+      '<span class="picker-cta" id="wh-cta">اختار ملف الشيت</span>' +
+      '<span class="picker-hint" id="wh-hint">Excel (xlsx أو xls) · CSV · TXT · JSON</span></label>' +
+      '<div class="field"><span class="field-label">اسم المخزن</span>' +
+      '<input class="input plain" id="wh-name2" placeholder="مثال: كلاود" /></div>' +
+      '<button class="btn" id="wh-read" disabled>اقرا الشيت</button>' +
+      '<div class="facts"><div class="fact hi"><span class="k">مخازن محفوظة</span><span class="v">' + fmtInt(saved.length) + '</span></div>' +
       '<div class="fact"><span class="k">أصناف</span><span class="v">' + fmtInt(items) + '</span></div></div>';
 
       if (!list.length) {
@@ -734,7 +928,6 @@
         });
         html += '</div>';
       }
-      html += '<button class="btn" id="new-upload">ارفع شيت جديد</button>';
       html += '<div class="note" id="storage-note"></div>';
       main.innerHTML = html;
 
@@ -762,7 +955,7 @@
             });
         });
       });
-      document.getElementById('new-upload').addEventListener('click', function () { go('upload'); });
+      wireWarehouseUpload();
 
       DB.estimate().then(function (est) {
         var el = document.getElementById('storage-note');
@@ -776,6 +969,40 @@
     }).catch(function (e) { reportFailure('قراءة المخازن', e); });
   }
 
+  /* توصيل قسم رفع الشيت اللي فوق صفحة المخازن */
+  function wireWarehouseUpload() {
+    var input = document.getElementById('wh-file');
+    var picker = document.getElementById('wh-picker');
+    var nameInput = document.getElementById('wh-name2');
+    var readBtn = document.getElementById('wh-read');
+    if (!input || !readBtn) return;
+    var chosen = null;
+    input.addEventListener('change', function () {
+      var f = input.files && input.files[0];
+      if (!f) return;
+      chosen = f;
+      var fmt = P.detectFormat(f.name);
+      var kb = f.size / 1024;
+      document.getElementById('wh-cta').textContent = f.name;
+      document.getElementById('wh-hint').textContent = (fmt ? fmt.toUpperCase() : 'ملف') + ' · ' +
+        (kb >= 1024 ? (kb / 1024).toFixed(1) + ' م.ب' : Math.max(1, Math.round(kb)) + ' ك.ب');
+      picker.classList.add('has-file');
+      if (!nameInput.value.trim()) nameInput.value = f.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim();
+      readBtn.disabled = false;
+    });
+    readBtn.addEventListener('click', function () {
+      if (!chosen) { toast('اختار ملف الأول', true); return; }
+      var name = (nameInput.value || '').trim();
+      if (!name) { toast('اكتب اسم المخزن', true); nameInput.focus(); return; }
+      readBtn.disabled = true;
+      runImport(chosen, name).catch(function (e) {
+        hideBusy();
+        readBtn.disabled = false;
+        reportFailure('قراءة الشيت', e);
+      });
+    });
+  }
+
   /* ---------- المقارنة ---------- */
   function renderCompare() {
     setTopChip('');
@@ -784,6 +1011,7 @@
       '<p class="sub">اكتب اسم الصنف أو الباركود — الجدول بيوريك السعر النهائي بعد الخصم في كل مخزن، والأرخص بيتعلّم لوحده.</p>' +
       '<div class="searchbox">' + ICON_SEARCH +
       '<input id="q" type="search" placeholder="اسم الصنف أو الباركود" autocomplete="off" /></div>' +
+      '<div id="cmp-queue" class="chips" hidden></div>' +
       '<div id="cmp-query" class="cmp-query" hidden></div>' +
       '<div id="cmp-body"></div>' +
       '<div id="cmp-summary" class="muted small"></div>';
@@ -979,6 +1207,26 @@
     state.compare.shown = 0;
     state.compare.itemsById = itemsById;
 
+    var qWrap = document.getElementById('cmp-queue');
+    if (qWrap) {
+      var queue = state.compare.queue || [];
+      if (queue.length > 1) {
+        qWrap.hidden = false;
+        qWrap.innerHTML = queue.map(function (n) {
+          var on = P.normalize(n) === P.normalize(rawQuery) ? ' on' : '';
+          return '<button class="chip-q' + on + '" data-q="' + esc(n) + '">' + esc(n) + '</button>';
+        }).join('');
+        qWrap.querySelectorAll('[data-q]').forEach(function (b) {
+          b.addEventListener('click', function () {
+            var q = document.getElementById('q');
+            q.value = b.getAttribute('data-q');
+            q.dispatchEvent(new Event('input'));
+          });
+        });
+      } else {
+        qWrap.hidden = true;
+      }
+    }
     var qLine = document.getElementById('cmp-query');
     if (qLine) {
       if (rawQuery) { qLine.hidden = false; qLine.textContent = 'نتايج البحث عن: ' + rawQuery; }
@@ -1507,6 +1755,129 @@
         toast('اتنسخ الطلب — ابعته للمخزن زي ما هو');
       }).catch(fallback);
     } else fallback();
+  }
+
+  /* ================= رفع الطلبية (PDF / صورة / أي ملف) ================= */
+  function renderOrderUpload() {
+    setTopChip('');
+    main.insertAdjacentHTML('beforeend',
+      '<h1>ارفع الطلبية</h1>' +
+      '<p class="sub">اختار الطلبية من الجهاز. لو PDF فيه نص، الأصناف بتتقري على طول وبتدخل على شاشة «خصم صنف».</p>' +
+      '<div class="src-list">' +
+      '<label class="src-card"><input type="file" id="src-pdf" accept=".pdf,application/pdf" hidden />' +
+      '<b>PDF من الجهاز</b><span>أفضل حاجة — بيقرا الأصناف لوحده</span></label>' +
+      '<label class="src-card"><input type="file" id="src-img" accept="image/*" capture="environment" hidden />' +
+      '<b>صورة أو كاميرا</b><span>صوّر الطلبية من الموبايل</span></label>' +
+      '<label class="src-card"><input type="file" id="src-any" accept=".xlsx,.xls,.csv,.txt,.json,.pdf,image/*" hidden />' +
+      '<b>أي ملف</b><span>Excel · CSV · TXT · JSON · PDF · صورة</span></label>' +
+      '</div>' +
+      '<div id="ord-upload-note" class="note"></div>');
+
+    ['src-pdf', 'src-img', 'src-any'].forEach(function (id) {
+      var input = document.getElementById(id);
+      input.addEventListener('change', function () {
+        var f = input.files && input.files[0];
+        if (!f) return;
+        handleOrderFile(f);
+      });
+    });
+  }
+
+  function handleOrderFile(file) {
+    var note = document.getElementById('ord-upload-note');
+    var fmt = P.detectFormat(file.name);
+    if (/^image\//.test(file.type) || /\.(jpg|jpeg|png|heic|webp)$/i.test(file.name)) {
+      if (note) note.textContent = 'قراءة الصور (OCR) لسه متأجلة — ارفع الطلبية PDF فيه نص دلوقتي، أو Excel/CSV.';
+      toast('قراءة الصور لسه متأجلة — جرّب PDF', true);
+      return;
+    }
+    showBusy('بيقرا الطلبية…');
+    var job;
+    if (fmt === 'pdf') {
+      job = readPdfNames(file);
+    } else {
+      job = P.readFile(file, function (st) { setBusyStage(st, 40); }).then(function (res) {
+        var built = P.buildItems(res.rows);
+        return built.items.map(function (x) { return x.name; }).filter(Boolean);
+      });
+    }
+    job.then(function (names) {
+      hideBusy();
+      names = (names || []).filter(function (n) { return n && n.length > 2; }).slice(0, 40);
+      if (!names.length) {
+        showError('مفيش أصناف في الملف', 'مقدرتش أطلع أسماء أصناف من الملف ده. لو الطلبية صورة أو PDF مصوّر، محتاجين قراءة الصور (متأجلة).', '');
+        return;
+      }
+      state.compare.queue = names;
+      go('compare');
+      setTimeout(function () {
+        var q = document.getElementById('q');
+        if (q) { q.value = names[0]; q.dispatchEvent(new Event('input')); }
+      }, 120);
+    }).catch(function (e) {
+      hideBusy();
+      reportFailure('قراءة الطلبية', e);
+    });
+  }
+
+  /* قراءة أسماء الأصناف من PDF فيه نص (من غير OCR) */
+  function readPdfNames(file) {
+    function loadPdf() {
+      if (window.pdfjsLib) return Promise.resolve(window.pdfjsLib);
+      return new Promise(function (resolve, reject) {
+        var s = document.createElement('script');
+        s.src = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js';
+        s.onload = function () {
+          if (!window.pdfjsLib) { reject(new Error('مكتبة PDF محمّلتش')); return; }
+          window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js';
+          resolve(window.pdfjsLib);
+        };
+        s.onerror = function () { reject(new Error('مش قادر أحمل مكتبة قراءة PDF (محتاجة إنترنت)')); };
+        document.head.appendChild(s);
+      });
+    }
+    return loadPdf().then(function (lib) {
+      return new Promise(function (resolve, reject) {
+        var fr = new FileReader();
+        fr.onload = function () {
+          lib.getDocument({ data: new Uint8Array(fr.result) }).promise.then(function (doc) {
+            var pages = Math.min(doc.numPages, 6);
+            var out = [];
+            function step(n) {
+              if (n > pages) return resolve(out);
+              doc.getPage(n).then(function (page) {
+                return page.getTextContent().then(function (content) {
+                  var line = '';
+                  content.items.forEach(function (it) { line += it.str + ' '; });
+                  out.push(line);
+                  step(n + 1);
+                });
+              }).catch(reject);
+            }
+            step(1);
+          }).catch(reject);
+        };
+        fr.onerror = function () { reject(new Error('مش قادر أقرا الملف')); };
+        fr.readAsArrayBuffer(file);
+      });
+    }).then(function (pageTexts) {
+      var names = [];
+      var seen = {};
+      pageTexts.join('\n').split(/\n|\r/).forEach(function (raw) {
+        var t = String(raw).replace(/\s+/g, ' ').trim();
+        if (t.length < 4) return;
+        if (!/[\u0600-\u06FF]{3,}|[A-Za-z]{3,}/.test(t)) return;
+        if (/^(الصنف|الاسم|الكمية|السعر|الخصم|الاجمالي|الإجمالي|item|name|qty|price|total)/i.test(t)) return;
+        // بنشيل الأرقام الزايدة في آخر السطر (كميات/أسعار)
+        var cleaned = t.replace(/\s+[\d.,%٪]+\s*$/g, '').trim();
+        if (cleaned.length < 4) return;
+        var k = P.normalize(cleaned);
+        if (seen[k]) return;
+        seen[k] = 1;
+        names.push(cleaned);
+      });
+      return names;
+    });
   }
 
   /* ================= تنبيه تغيّر الخصم بين شيتين لنفس المخزن ================= */
