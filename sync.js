@@ -355,9 +355,15 @@
     var provider = new window.firebase.auth.GoogleAuthProvider();
     provider.setCustomParameters({ prompt: 'select_account' });
     setStatus('busy', 'بنسجّل الدخول…');
-    /* التحويل الكامل أضمن من النافذة المنبثقة — النافذة بتتقفل قبل ما النتيجة توصل
-       على سفاري وعلى المتصفحات اللي بتمنع popups. */
-    S.auth.signInWithRedirect(provider).catch(function (e) {
+    /* النافذة المنبثقة الأول (أسرع وبتشتغل على الديسكتوب والموبايل)، ولو المتصفح
+       منعها أو مش مدعومة بنروح لتحويل الصفحة الكامل. */
+    S.auth.signInWithPopup(provider).catch(function (e) {
+      var code = (e && e.code) || '';
+      if (code === 'auth/popup-blocked' || code === 'auth/operation-not-supported-in-this-environment' ||
+          code === 'auth/cancelled-popup-request' || code === 'auth/web-storage-unsupported') {
+        S.auth.signInWithRedirect(provider).catch(function (e2) { setStatus('err', msgOf(e2)); });
+        return;
+      }
       setStatus('err', msgOf(e));
     });
   }
