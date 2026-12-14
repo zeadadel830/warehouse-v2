@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.2.1';
-  var APP_EDITS = 17;
+  var APP_VERSION = '2.2.2';
+  var APP_EDITS = 18;
   var PAGE_SIZE = 40;        // عدد الصفوف اللي بتترسم في المرة
   var COMPARE_PAGE = 30;     // عدد أصناف المقارنة اللي بتترسم في المرة
   var COMPARE_CAP = 1500;    // أقصى عدد صفوف بتتقري للمقارنة الواحدة
@@ -17,6 +17,7 @@
     db: { readOnly: false, reason: '', schema: null },
     dict: { byAr: {}, byEn: {}, entries: [] },
     cart: [],
+    order: null,
     review: { wid: null, wh: null, tab: 'review', counts: { all: 0, review: 0 }, fromSeq: 0, busy: false, done: false, loading: false },
     compare: { q: '', groups: [], shown: 0, cols: [], ids: 0 },
     file: null,
@@ -181,6 +182,7 @@
     if (view === 'warehouses') return renderWarehouses();
     if (view === 'cart') return renderCart();
     if (view === 'dict') return renderDict();
+    if (view === 'order') return renderOrder();
     return renderHome();
   }
   homeBtn.addEventListener('click', function () { go('home'); });
@@ -1398,7 +1400,7 @@
     renderCart();
   }
 
-  /* صفحة طلب قابلة للطباعة/المشاركة لمخزن واحد */
+  /* صفحة طلب داخل التطبيق: قابلة للطباعة/حفظ PDF من غير نوافذ منبثقة */
   function exportOrder(wid, rows) {
     var wh = state.warehouses.filter(function (w) { return w.id === wid; })[0];
     var lines = [];
@@ -1407,40 +1409,72 @@
       lines.push({ name: r.best.item.name, qty: r.line.qty || 1, unit: r.best.f });
     });
     if (!lines.length) { toast('مفيش أصناف للمخزن ده في السلة', true); return; }
-    var total = lines.reduce(function (s, l) { return s + l.unit * l.qty; }, 0);
-    var today = fmtDate(Date.now());
-    var body = '';
-    lines.forEach(function (l, i) {
-      body += '<tr><td>' + (i + 1) + '</td><td class="nm">' + esc(l.name) + '</td><td>' + l.qty + '</td>' +
-        '<td>' + esc(fmtPrice(l.unit)) + '</td><td>' + esc(fmtPrice(l.unit * l.qty)) + '</td></tr>';
-    });
-    var htmlDoc = '<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">' +
-      '<meta name="viewport" content="width=device-width, initial-scale=1">' +
-      '<title>طلب ' + esc(wh ? wh.name : '') + '</title><style>' +
-      'body{font-family:Segoe UI,Tahoma,"Noto Sans Arabic",sans-serif;padding:18px;color:#16211c}' +
-      'h1{font-size:22px;margin:0 0 4px}.sub{color:#66716a;font-size:14px;margin-bottom:14px}' +
-      'table{width:100%;border-collapse:collapse;font-size:14px}' +
-      'th,td{border:1px solid #dfe5df;padding:8px;text-align:right}' +
-      'th{background:#f4f8f5;color:#0f6b5a}' +
-      '.nm{font-weight:700}.tot{margin-top:12px;font-size:16px;font-weight:800;color:#0f6b5a}' +
-      '@media print{button{display:none}}' +
-      '</style></head><body>' +
-      '<h1>طلب من ' + esc(wh ? wh.name : '') + '</h1>' +
-      '<div class="sub">' + esc(today) + ' · ' + lines.length + ' صنف</div>' +
-      '<table><thead><tr><th>#</th><th>الصنف</th><th>الكمية</th><th>سعر الوحدة</th><th>الإجمالي</th></tr></thead>' +
-      '<tbody>' + body + '</tbody></table>' +
-      '<div class="tot">الإجمالي: ' + esc(fmtPrice(total)) + '</div>' +
-      '<p style="color:#66716a;font-size:12px">الأسعار بعد الخصم حسب شيت المخزن المحفوظ عندك.</p>' +
-      '</body></html>';
+    state.order = { wid: wid, whName: wh ? wh.name : 'مخزن', lines: lines };
+    go('order');
+  }
 
-    var blob = new Blob([htmlDoc], { type: 'text/html;charset=utf-8' });
-    var url = URL.createObjectURL(blob);
-    var win = window.open(url, '_blank');
-    if (!win) {
-      showError('المتصفح منع فتح صفحة الطلب', 'اسمح بالنوافذ المنبثقة للتطبيق ده، أو استخدم «انسخ الطلب» وابعته زي ما هو.', '');
-    } else {
-      toast('صفحة الطلب اتفتحت — اطبعها أو احفظها PDF');
+  function renderOrder() {
+    setTopChip('');
+    var o = state.order;
+    if (!o) { go('cart'); return; }
+    var total = o.lines.reduce(function (s, l) { return s + l.unit * l.qty; }, 0);
+    var body = '';
+    o.lines.forEach(function (l, i) {
+      body += '<tr><td class="ord-n">' + (i + 1) + '</td>' +
+        '<td class="ord-nm">' + esc(l.name) + '</td>' +
+        '<td>' + fmtInt(l.qty) + '</td>' +
+        '<td>' + esc(fmtPrice(l.unit)) + '</td>' +
+        '<td>' + esc(fmtPrice(l.unit * l.qty)) + '</td></tr>';
+    });
+
+    main.innerHTML =
+      '<div class="no-print btn-row">' +
+      '<button class="btn small" id="ord-print">اطبع / احفظ PDF</button>' +
+      '<button class="btn soft small" id="ord-copy">انسخ الطلب</button>' +
+      '</div>' +
+      '<div id="order-sheet">' +
+      '<h1>طلب من ' + esc(o.whName) + '</h1>' +
+      '<p class="sub">' + esc(fmtDate(Date.now())) + ' · ' + fmtInt(o.lines.length) + ' صنف</p>' +
+      '<div class="mx-wrap"><table class="ord"><thead><tr>' +
+      '<th>#</th><th>الصنف</th><th>الكمية</th><th>سعر الوحدة</th><th>الإجمالي</th>' +
+      '</tr></thead><tbody>' + body + '</tbody></table></div>' +
+      '<div class="ord-total">الإجمالي: ' + esc(fmtPrice(total)) + '</div>' +
+      '<p class="small muted">الأسعار بعد الخصم حسب شيت المخزن المحفوظ عندك.</p>' +
+      '</div>' +
+      '<button class="btn soft small no-print" id="ord-back">ارجع للسلة</button>';
+
+    document.getElementById('ord-print').addEventListener('click', function () {
+      window.print();
+    });
+    document.getElementById('ord-copy').addEventListener('click', function () {
+      var text = 'طلب من ' + o.whName + ' — ' + fmtDate(Date.now()) + '\n';
+      o.lines.forEach(function (l, i) {
+        text += (i + 1) + ') ' + l.name + ' × ' + l.qty + ' = ' + fmtPrice(l.unit * l.qty) + '\n';
+      });
+      text += 'الإجمالي: ' + fmtPrice(total);
+      copyText(text);
+    });
+    document.getElementById('ord-back').addEventListener('click', function () { go('cart'); });
+  }
+
+  function copyText(text) {
+    function fallback() {
+      var ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      var ok = false;
+      try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+      document.body.removeChild(ta);
+      toast(ok ? 'اتنسخ الطلب — ابعته للمخزن زي ما هو' : 'مش قادر أنسخ تلقائيًا', !ok);
     }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(function () {
+        toast('اتنسخ الطلب — ابعته للمخزن زي ما هو');
+      }).catch(fallback);
+    } else fallback();
   }
 
   /* ================= تنبيه تغيّر الخصم بين شيتين لنفس المخزن ================= */
