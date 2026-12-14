@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.3.3';
-  var APP_EDITS = 24;
+  var APP_VERSION = '2.3.4';
+  var APP_EDITS = 25;
   var PAGE_SIZE = 40;        // عدد الصفوف اللي بتترسم في المرة
   var COMPARE_PAGE = 30;     // عدد أصناف المقارنة اللي بتترسم في المرة
   var COMPARE_CAP = 1500;    // أقصى عدد صفوف بتتقري للمقارنة الواحدة
@@ -185,13 +185,18 @@
     else if (view === 'order') renderOrder();
     else if (view === 'order-upload') renderOrderUpload();
     else renderHome();
-    /* شريط الرجوع بيتحط بعد ما الشاشة ترسم نفسها، عشان ما يتمسحش */
-    if (view !== 'home') {
-      var bar = document.createElement('div');
-      bar.className = 'screen-top';
-      bar.innerHTML = '<button class="back-btn" id="back-btn" type="button">‹ رجوع</button>';
-      main.insertBefore(bar, main.firstChild);
-      bar.querySelector('#back-btn').addEventListener('click', function () { go('home'); });
+    /* شريط الرجوع في سلوت بره main، عشان ما يتمسحش لما الشاشة ترسم نفسها */
+    paintBackBar(view !== 'home');
+  }
+
+  var barSlot = document.getElementById('bar-slot');
+  function paintBackBar(show) {
+    if (!barSlot) return;
+    barSlot.hidden = !show;
+    if (!show) { barSlot.innerHTML = ''; return; }
+    if (!barSlot.firstChild) {
+      barSlot.innerHTML = '<button class="back-btn" id="back-btn" type="button">‹ رجوع</button>';
+      barSlot.querySelector('#back-btn').addEventListener('click', function () { go('home'); });
     }
   }
   homeBtn.addEventListener('click', function () { go('home'); });
