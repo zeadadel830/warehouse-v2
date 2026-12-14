@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.2.2';
-  var APP_EDITS = 18;
+  var APP_VERSION = '2.2.3';
+  var APP_EDITS = 19;
   var PAGE_SIZE = 40;        // عدد الصفوف اللي بتترسم في المرة
   var COMPARE_PAGE = 30;     // عدد أصناف المقارنة اللي بتترسم في المرة
   var COMPARE_CAP = 1500;    // أقصى عدد صفوف بتتقري للمقارنة الواحدة
@@ -784,6 +784,7 @@
       '<p class="sub">اكتب اسم الصنف أو الباركود — الجدول بيوريك السعر النهائي بعد الخصم في كل مخزن، والأرخص بيتعلّم لوحده.</p>' +
       '<div class="searchbox">' + ICON_SEARCH +
       '<input id="q" type="search" placeholder="اسم الصنف أو الباركود" autocomplete="off" /></div>' +
+      '<div id="cmp-query" class="cmp-query" hidden></div>' +
       '<div id="cmp-body"></div>' +
       '<div id="cmp-summary" class="muted small"></div>';
 
@@ -896,6 +897,7 @@
   }
 
   function paintCompare(items, tokens, totalIds) {
+    var rawQuery = state.compare.rawQuery || '';
     var summary = document.getElementById('cmp-summary');
     var body = document.getElementById('cmp-body');
     if (!body) return;
@@ -977,8 +979,13 @@
     state.compare.shown = 0;
     state.compare.itemsById = itemsById;
 
+    var qLine = document.getElementById('cmp-query');
+    if (qLine) {
+      if (rawQuery) { qLine.hidden = false; qLine.textContent = 'نتايج البحث عن: ' + rawQuery; }
+      else { qLine.hidden = true; }
+    }
     summary.textContent = 'لقيت ' + fmtInt(list.length) + ' صنف' + (colIds.length ? ' في ' + fmtInt(colIds.length) + ' مخزن' : '') +
-      (totalIds > COMPARE_CAP ? ' · النتايج كتير، قرّب الاسم أكتر.' : '') + namesLine(list);
+      (totalIds > COMPARE_CAP ? ' · النتايج كتير، قرّب الاسم أكتر.' : '');
 
     if (!colIds.length) {
       body.innerHTML = '<div class="empty">الصنف موجود، بس مفيش مخزن محفوظ فيه خصمه.</div>';
@@ -1021,14 +1028,14 @@
     var html = '';
     for (var i = from; i < to; i++) {
       var g = list[i];
-      // عنوان الصف = نفس اللي المستخدم كتبه بالحرف (مش اسم من الملف)
-      html += '<tr><td class="mx-label">' + esc(rawQuery || g.name) + '</td>';
+      // عنوان الصف = اسم الصنف الحقيقي من الشيت
+      html += '<tr><td class="mx-label">' + esc(g.name) + '</td>';
       colIds.forEach(function (wid) {
         var it = g.byWh[wid];
         if (!it) { html += '<td class="mx-cell"><span class="mx-none">—</span></td>'; return; }
         var f = finalPriceOf(it);
         var isBest = f !== null && g.bestFinal !== null && Math.abs(f - g.bestFinal) < 0.005;
-        var showName = P.normalize(it.name) !== P.normalize(rawQuery || '');
+        var showName = P.normalize(it.name) !== P.normalize(g.name || '');
         html += '<td class="mx-cell' + (isBest ? ' best' : '') + '"><div class="mx-btn">' +
           '<span class="mx-final">' + esc(f === null ? fmtPrice(it.price) : fmtPrice(f)) + '</span>' +
           '<span class="mx-sub">خصم ' + esc(fmtPct(it.discount)) + ' · ' + esc(fmtPrice(it.price)) + '</span>' +
