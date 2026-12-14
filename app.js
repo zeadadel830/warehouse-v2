@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.7.0';
-  var APP_EDITS = 33;
+  var APP_VERSION = '2.8.1';
+  var APP_EDITS = 35;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -992,11 +992,14 @@
 
   /* بتحمّل كل أصناف المخازن المحفوظة مرة واحدة في الذاكرة عشان البحث التقريبي */
   function loadSearchCorpus() {
-    if (state.searchCorpus) return Promise.resolve(state.searchCorpus);
+    if (state.searchCorpus && state.searchCorpus.length) return Promise.resolve(state.searchCorpus);
     if (state.searchCorpusLoading) return state.searchCorpusLoading;
-    var saved = state.warehouses.filter(function (w) { return w.status !== 'draft' && !w.__broken; });
     var corpus = [];
-    state.searchCorpusLoading = saved.reduce(function (chain, w) {
+    state.searchCorpusLoading = DB.listWarehouses().then(function (list) {
+      state.warehouses = list;
+      return list.filter(function (w) { return w.status !== 'draft' && !w.__broken; });
+    }).then(function (saved) {
+      return saved.reduce(function (chain, w) {
       return chain.then(function () {
         function page(from) {
           return DB.pageItems(w.id, { fromSeq: from, limit: 2000 }).then(function (rows) {
@@ -1017,8 +1020,9 @@
         }
         return page(0);
       });
-    }, Promise.resolve()).then(function () {
-      state.searchCorpus = corpus;
+      }, Promise.resolve());
+    }).then(function () {
+      state.searchCorpus = corpus.length ? corpus : null;
       state.searchCorpusLoading = null;
       return corpus;
     }).catch(function (e) {
@@ -1255,7 +1259,7 @@
       var bestName = '';
       Object.keys(g.byWh).forEach(function (wid) {
         var parts = P.langParts(g.byWh[wid].name);
-        var ar = String((parts && parts.ar) || '').replace(/\s+/g, ' ').replace(/[\-–—]+\s*$/, '').trim();
+        var ar = P.canonName(String((parts && parts.ar) || ''));
         if (ar.length > bestName.length) bestName = ar;
       });
       g.displayName = bestName || String(g.name || '').trim();
@@ -1341,6 +1345,8 @@
       '<div class="sentinel" id="cmp-sentinel"></div>' +
       '<button class="btn soft small" id="cmp-more" hidden>زوّد أصناف</button>';
 
+    state.compare.whNames = {};
+    colIds.forEach(function (wid) { state.compare.whNames[wid] = whById[wid] ? whById[wid].name : 'مخزن'; });
     state.compare.copiedCols = {};
     paintCompareRows(COMPARE_PAGE);
     document.getElementById('cmp-more').addEventListener('click', function () { paintCompareRows(COMPARE_PAGE); });
@@ -1383,7 +1389,9 @@
         var isTop = d !== null && topD[wid] !== undefined && Math.abs(d - topD[wid]) < 0.005 && !copied[wid];
         if (isTop) copied[wid] = true;
         var cellCls = isTop ? ' mx-top' : ' mx-low';
+        var whNm = (state.compare.whNames && state.compare.whNames[wid]) || 'مخزن';
         html += '<td class="mx-cell' + cellCls + '"><div class="mx-btn">' +
+          '<span class="mx-wh">' + esc(whNm) + '</span>' +
           '<span class="mx-final">' + esc(f === null ? fmtPrice(it.price) : fmtPrice(f)) + '</span>' +
           '<span class="mx-sub">خصم ' + esc(fmtPct(it.discount)) + ' · ' + esc(fmtPrice(it.price)) + '</span>' +
           (showName ? '<span class="mx-old">' + esc(String(it.name).slice(0, 26)) + '</span>' : '') +
