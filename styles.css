@@ -440,3 +440,6 @@ table.ord .ord-nm { font-weight: 700; }
 .copy-bar { display: flex; align-items: center; gap: 6px; background: #fff; border: 1px solid #e6ece7; border-radius: 12px; padding: 6px 8px; }
 .copy-wh { font-size: 12px; font-weight: 800; color: #22302a; margin-left: 2px; }
 .copy-bar .mx-copy-h { width: auto; margin: 0; padding: 5px 9px; font-size: 11px; }
+
+/* قسم أقرب حاجة */
+.near-head { font-size: 14px; font-weight: 800; color: #b23a2f; margin: 14px 0 8px; }
