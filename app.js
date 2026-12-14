@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.3.4';
-  var APP_EDITS = 25;
+  var APP_VERSION = '2.3.5';
+  var APP_EDITS = 26;
   var PAGE_SIZE = 40;        // عدد الصفوف اللي بتترسم في المرة
   var COMPARE_PAGE = 30;     // عدد أصناف المقارنة اللي بتترسم في المرة
   var COMPARE_CAP = 1500;    // أقصى عدد صفوف بتتقري للمقارنة الواحدة
@@ -235,7 +235,7 @@
       '<p>PDF أو صورة من الجهاز — نطلّع لك خصومات أصناف الطلبية.</p></button>' +
       '<button class="card big" data-go="warehouses">' +
       '<span class="icon">' + ICON_BOX + '</span>' +
-      '<h2>رفع الشيتات للمخازن</h2>' +
+      '<h2>رفع شيتات المخازن</h2>' +
       '<p id="home-counts">ارفع شيت كل مخزن، والمخازن المحفوظة تحت.</p></button>' +
       '</div>' +
       '<div class="btn-row home-extra">' +
@@ -700,7 +700,7 @@
       var saved = allSaved.filter(function (w) { return !w.__broken; });
       var drafts = list.filter(function (w) { return w.status === 'draft'; });
       var items = saved.reduce(function (s, w) { return s + (typeof w.rowCount === 'number' ? w.rowCount : 0); }, 0);
-    var html = dbBanner() + '<h1>رفع الشيتات للمخازن</h1>' +
+    var html = dbBanner() + '<h1>رفع شيتات المخازن</h1>' +
       '<label class="picker" id="wh-picker">' +
       '<input type="file" id="wh-file" accept=".xlsx,.xls,.csv,.txt,.json" />' +
       '<span class="picker-cta" id="wh-cta">اختار ملف الشيت</span>' +
