@@ -253,3 +253,28 @@ p { margin: 0; line-height: 1.6; }
 .empty { text-align: center; color: #79837d; font-size: 15px; padding: 26px 10px; line-height: 1.7; }
 
 .foot { font-size: 12.5px; color: #8b948e; text-align: center; padding: 6px 4px 0; line-height: 1.6; }
+
+/* ---------- السعر النهائي + السلة + القاموس ---------- */
+.mx-final { font-size: 20px; font-weight: 800; color: #0f6b5a; line-height: 1.15; }
+.mx-sub { font-size: 11.5px; color: #3c4a43; font-weight: 700; }
+.mx-add {
+  margin-top: 4px; background: #fff; border: 1px solid #cfd8cf; border-radius: 9px;
+  padding: 3px 8px; font-size: 11px; font-weight: 800; color: #0f6b5a; font-family: inherit; cursor: pointer;
+}
+.mx-add:active { background: #e8f3f0; }
+.mx-cell { min-width: 116px; }
+
+.cart-row {
+  display: flex; align-items: center; gap: 8px; background: #fff; border: 1px solid #e6eae6;
+  border-radius: 15px; padding: 10px 12px;
+}
+.cart-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.cart-qty { display: flex; align-items: center; gap: 6px; }
+.qbtn {
+  width: 30px; height: 30px; border-radius: 9px; border: 1px solid #cfd8cf; background: #f7faf8;
+  font-size: 16px; font-weight: 800; color: #0f6b5a; font-family: inherit; cursor: pointer;
+}
+.cart-hint { color: #0f6b5a; font-weight: 700; font-size: 12px; }
+
+.chip-src { font-size: 11px; font-weight: 800; color: #5b6660; background: #eef2ee; border-radius: 999px; padding: 3px 8px; }
+.chip-src.man { background: #e8f3f0; color: #0f6b5a; }
