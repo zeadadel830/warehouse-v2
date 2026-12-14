@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.17.0';
-  var APP_EDITS = 59;
+  var APP_VERSION = '2.18.0';
+  var APP_EDITS = 60;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -2357,6 +2357,20 @@
   }
 
   /* بنطلّع من كل سطر اسم الصنف بس: بنشيل الأرقام اللي قبله وبنقف عند أول رقم عشري (عمود السعر) */
+  /* تنظيف اسم خارج من OCR: زوائد في الآخر + جرعة ملزوقة بالاسم */
+  function cleanOcrName(t) {
+    var s = String(t || '');
+    s = s.replace(/[\s,،;:.\-_/\\|]+$/g, '').replace(/^[\s,،;:.\-_/\\|]+/g, '');
+    /* حروف/رموز مفردة زايدة في الآخر (I · l · i · li · II · |) */
+    s = s.replace(/(\s+(?:I|l|i|li|II|\|)\s*)+$/g, '');
+    /* بعد شيل الحرف المفرد ممكن تفضل فاصلة في الآخر — بنشيلها تاني */
+    s = s.replace(/[\s,،;:.\-_/\\|]+$/g, '');
+    /* فصل الجرعة الملزوقة: DALACINC300MG10cAp -> DALACIN C 300 MG 10 c Ap */
+    s = s.replace(/([A-Za-z\u0600-\u06FF])([0-9])/g, '$1 $2').replace(/([0-9])([A-Za-z\u0600-\u06FF])/g, '$1 $2');
+    s = s.replace(/([0-9])\s*(MG|GM|ML|MCG|IU)\b/gi, '$1 $2');
+    return s.replace(/\s+/g, ' ').trim();
+  }
+
   function namesFromOcrText(text) {
     var lines = String(text || '').split(/\r?\n/);
     var out = [];
@@ -2373,6 +2387,8 @@
       t = t.replace(/[0-9]+:[0-9]+.*$/, '');
       // شيل أي أرقام خالصة في آخر السطر
       t = t.replace(/\s+[0-9.%]+\s*$/, '').trim();
+      // تنظيف الزوائد والجرعة الملزوقة قبل المطابقة
+      t = cleanOcrName(t);
       var letters = (t.match(/[\u0600-\u06FF]|[A-Za-z]/g) || []).length;
       if (letters < 4) return;
       if (t.length < 4 || t.length > 60) return;
