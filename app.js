@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.16.0';
-  var APP_EDITS = 58;
+  var APP_VERSION = '2.17.0';
+  var APP_EDITS = 59;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -2712,12 +2712,27 @@
     vbadge.title = 'إجمالي التعديلات على الأداة: ' + totalEdits();
   }
 
+  /* مقارنة أرقام النسخ: «2.10.0» أكبر من «2.9.0» (مش مقارنة نص) */
+  function versionParts(v) {
+    return String(v || '').split(/[^0-9]+/).filter(function (x) { return x !== ''; }).map(Number);
+  }
+  function versionNewer(remote, local) {
+    var a = versionParts(remote), b = versionParts(local);
+    for (var i = 0; i < Math.max(a.length, b.length); i++) {
+      var x = a[i] || 0, y = b[i] || 0;
+      if (x > y) return true;
+      if (x < y) return false;
+    }
+    return false;
+  }
+
   function checkVersion() {
+    /* النسخة اللي بنقارن بيها لازم تيجي من غير كاش، وبنفس الرقم اللي في الشارة */
     fetch('version.json?_=' + Date.now(), { cache: 'no-store' })
       .then(function (r) { return r.ok ? r.json() : null; })
       .then(function (v) {
         if (!v || !v.version) return;
-        var newer = String(v.version) !== APP_VERSION;
+        var newer = versionNewer(v.version, APP_VERSION);
         vrefresh.classList.toggle('red', newer);
         vrefresh.title = newer ? ('فيه تحديث ' + v.version + ' — اضغط للتحديث') : 'انت على آخر نسخة (' + APP_VERSION + ')';
       })
@@ -2736,6 +2751,7 @@
       });
     } else {
       toast('انت على آخر نسخة (v' + APP_VERSION + ')');
+      vrefresh.classList.remove('red');
       checkVersion();
     }
   });
