@@ -130,9 +130,13 @@
       el.innerHTML = '<div class="sync-bar">' +
         '<div class="grow"><div class="sync-title"><span class="dot off"></span>شيتاتك على الجهاز ده بس</div>' +
         '<div class="sync-sub">سجّل دخول بحساب جوجل عشان تفتح نفس الشيتات من أي جهاز.</div></div>' +
-        '<button class="sync-btn" id="sync-in" type="button">دخول بحساب جوجل</button></div>';
+        '<button class="sync-btn" id="sync-in" type="button">دخول بحساب جوجل</button>' +
+        (licPhone() === OWNER_PHONE ? '<button class="sync-btn ghost" id="lic-admin-btn" type="button">التراخيص</button>' : '') +
+        '</div>';
       var b = document.getElementById('sync-in');
       if (b) b.addEventListener('click', signIn);
+      var la2 = document.getElementById('lic-admin-btn');
+      if (la2) la2.addEventListener('click', openLicAdmin);
       return;
     }
     var pendCount = Object.keys(S.pending.push || {}).length + Object.keys(S.pending.del || {}).length;
