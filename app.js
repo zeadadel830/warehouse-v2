@@ -6,7 +6,7 @@
   var DB = window.WHDB;
 
   var APP_VERSION = '2.19.0';
-  var APP_EDITS = 79;
+  var APP_EDITS = 80;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -2662,8 +2662,37 @@
       lines.push(line);
     });
     if (!lines.length) { toast('مفيش أصناف للمخزن ده في السلة', true); return; }
-    state.order = { wid: wid, whName: wh ? wh.name : 'مخزن', lines: lines };
-    go('order');
+    /* صافي الفاتورة بعد الخصم في كل مخزن لنفس السلة */
+    Promise.all(rows.map(function (r) {
+      return alternativesFor(r.best.item).then(function (opts) { return { row: r, opts: opts }; })
+        .catch(function () { return { row: r, opts: [r.best.item] }; });
+    })).then(function (all) {
+      var perWh = {};
+      state.warehouses.forEach(function (w) {
+        if (w.status === 'draft' || w.__broken) return;
+        perWh[w.id] = { wid: w.id, name: w.name, total: 0, missing: 0 };
+      });
+      all.forEach(function (x) {
+        var qty = (x.row.line && x.row.line.qty) || 1;
+        var bestByWh = {};
+        x.opts.forEach(function (c) {
+          var f = finalPriceOf(c);
+          if (f === null) return;
+          if (bestByWh[c.wid] === undefined || f < bestByWh[c.wid]) bestByWh[c.wid] = f;
+        });
+        Object.keys(perWh).forEach(function (k) {
+          if (bestByWh[k] === undefined) perWh[k].missing++;
+          else perWh[k].total += bestByWh[k] * qty;
+        });
+      });
+      var list = Object.keys(perWh).map(function (k) { return perWh[k]; })
+        .sort(function (a, b) { return a.total - b.total; });
+      state.order = { wid: wid, whName: wh ? wh.name : 'مخزن', lines: lines, perWh: list };
+      go('order');
+    }).catch(function () {
+      state.order = { wid: wid, whName: wh ? wh.name : 'مخزن', lines: lines, perWh: [] };
+      go('order');
+    });
   }
 
   function renderOrder() {
@@ -2692,6 +2721,11 @@
       '<th>#</th><th>الصنف</th><th>الكمية</th><th>سعر الوحدة</th><th>الإجمالي</th>' +
       '</tr></thead><tbody>' + body + '</tbody></table></div>' +
       '<div class="ord-total">الإجمالي: ' + esc(fmtPrice(total)) + '</div>' +
+      (o.perWh && o.perWh.length ? '<div class="ord-whs"><b>صافي الفاتورة بعد الخصم في كل مخزن:</b><ul>' +
+        o.perWh.map(function (w) {
+          return '<li>' + esc(w.name) + ': ' + esc(fmtPrice(w.total)) +
+            (w.missing ? ' <span class="small muted">(ناقص ' + arNum(w.missing) + ' صنف)</span>' : '') + '</li>';
+        }).join('') + '</ul></div>' : '') +
       '<p class="small muted">الأسعار بعد الخصم حسب شيت المخزن المحفوظ عندك.</p>' +
       '</div>' +
       '<button class="btn soft small no-print" id="ord-back">ارجع للسلة</button>';
@@ -2702,9 +2736,16 @@
     document.getElementById('ord-copy').addEventListener('click', function () {
       var text = 'طلب من ' + o.whName + ' — ' + fmtDate(Date.now()) + '\n';
       o.lines.forEach(function (l, i) {
-        text += (i + 1) + ') ' + l.name + ' × ' + l.qty + ' = ' + fmtPrice(l.unit * l.qty) + '\n';
+        text += 'صنف ' + arNum(i + 1) + ': ' + l.name + ' × ' + arNum(l.qty) + ' = ' + fmtPrice(l.unit * l.qty) + '\n';
       });
       text += 'الإجمالي: ' + fmtPrice(total);
+      if (o.perWh && o.perWh.length) {
+        text += '\n\nصافي الفاتورة بعد الخصم في كل مخزن:\n';
+        o.perWh.forEach(function (w) {
+          text += w.name + ': ' + fmtPrice(w.total) +
+            (w.missing ? ' (ناقص ' + arNum(w.missing) + ' صنف)' : '') + '\n';
+        });
+      }
       copyText(text);
     });
     document.getElementById('ord-back').addEventListener('click', function () { go('cart'); });
