@@ -6,7 +6,7 @@
   var DB = window.WHDB;
 
   var APP_VERSION = '2.19.0';
-  var APP_EDITS = 65;
+  var APP_EDITS = 66;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -1191,6 +1191,35 @@
     return false;
   }
 
+  /* لو البحث فيه رقم: أي صنف اسمه فيه كلمات البحث وكل الأرقام دي يبقى مطابق */
+  function textNumberIds(rawQuery) {
+    var qp = queryParts(rawQuery);
+    if (!qp.nums.length) return Promise.resolve([]);
+    var words = [];
+    P.normalize(rawQuery).split(' ').forEach(function (w) {
+      if (w && w.length >= 2 && !/^[0-9.]+$/.test(w)) words.push(w);
+    });
+    if (!words.length) return Promise.resolve([]);
+    return loadSearchCorpus().then(function (corpus) {
+      var out = [];
+      for (var i = 0; i < corpus.length; i++) {
+        var it = corpus[i];
+        var okN = true;
+        for (var n = 0; n < qp.nums.length && okN; n++) {
+          if (it.nums.indexOf(qp.nums[n]) < 0) okN = false;
+        }
+        if (!okN) continue;
+        var okW = true;
+        for (var w2 = 0; w2 < words.length && okW; w2++) {
+          if (it.n.indexOf(words[w2]) < 0) okW = false;
+        }
+        if (okW) out.push(it.id);
+        if (out.length >= 500) break;
+      }
+      return out;
+    }).catch(function () { return []; });
+  }
+
   /* مطابقة صوتية مباشرة على كل المخازن (عربي ↔ إنجليزي) + فلتر الأرقام */
   function skeletonIds(rawQuery) {
     var qp = queryParts(rawQuery);
@@ -1417,7 +1446,10 @@
       return skeletonIds(raw).then(function (sk) {
         var out = (ids || []).slice();
         (sk || []).forEach(function (id) { if (out.indexOf(id) === -1) out.push(id); });
-        return filterByNumbers(out, raw);
+        return textNumberIds(raw).then(function (tn) {
+          (tn || []).forEach(function (id) { if (out.indexOf(id) === -1) out.push(id); });
+          return filterByNumbers(out, raw);
+        });
       });
     }).then(function (ids) {
       if (!ids || !ids.length) {
