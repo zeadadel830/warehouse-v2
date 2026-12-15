@@ -6,7 +6,7 @@
   var DB = window.WHDB;
 
   var APP_VERSION = '2.19.0';
-  var APP_EDITS = 80;
+  var APP_EDITS = 81;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -1183,16 +1183,11 @@
         b.addEventListener('click', function () {
           var id = b.getAttribute('data-del');
           var w = list.filter(function (x) { return x.id === id; })[0];
-          confirmDialog('متأكد إنك عايز تحذف؟',
-            'هيتحذف مخزن «' + (w ? w.name : '') + '» وكل أصنافه من التخزين على الجهاز. مش هينفع نرجّعه.',
-            'أه', 'لأ')
-            .then(function (yes) {
-              if (!yes) return;
-              DB.deleteWarehouse(id).then(function () {
-                toast('اتحذف المخزن');
-                renderWarehouses();
-              }).catch(function (e) { reportFailure('حذف المخزن', e); });
-            });
+          /* الحذف على طول من غير سؤال — وبالمزامنة بيتحذف من السحابة نهائي */
+          DB.deleteWarehouse(id).then(function () {
+            toast('اتحذف المخزن');
+            renderWarehouses();
+          }).catch(function (e) { reportFailure('حذف المخزن', e); });
         });
       });
 
