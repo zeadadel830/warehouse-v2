@@ -6,7 +6,7 @@
   var DB = window.WHDB;
 
   var APP_VERSION = '2.19.0';
-  var APP_EDITS = 89;
+  var APP_EDITS = 90;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -3149,7 +3149,7 @@
         var d = (c.disc === null || c.disc === undefined) ? null : Number(c.disc);
         return '<td>' + (d === null || isNaN(d) ? '—' : esc(fmtPct(d))) + '</td>';
       }).join('');
-      return '<tr><td class="mx-name"><span class="mx-seq">' + fmtInt(i + 1) + '</span> ' + esc(nm) + '</td>' + cells + '</tr>';
+      return '<tr><td class="mx-name" style="width:44%;white-space:normal;line-height:1.4"><span class="mx-seq">' + fmtInt(i + 1) + '</span> ' + esc(nm) + '</td>' + cells + '</tr>';
     }).join('');
     main.innerHTML = dbBanner() +
       '<h1>الطلبية خلصت</h1>' +
@@ -3157,7 +3157,7 @@
       '<div class="btn-row" style="margin-bottom:10px">' +
       '<button class="btn small" id="ord-copy-all" type="button">نسخ الطلبية كلها</button>' +
       '<button class="btn soft small" id="ord-copy-top" type="button">نسخ أعلى خصم</button></div>' +
-      '<div class="mx-wrap"><table class="mx"><thead>' + head + '</thead><tbody>' + body + '</tbody></table></div>' +
+      '<div class="mx-wrap"><table class="mx" style="table-layout:fixed;width:100%"><thead>' + head + '</thead><tbody>' + body + '</tbody></table></div>' +
       '<button class="btn soft small" id="ord-back" type="button" style="margin-top:12px">رجوع للأصناف</button>';
 
     function allText() {
