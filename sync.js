@@ -838,6 +838,13 @@
     try { localStorage.removeItem(LIC_KEY); } catch (e) { void e; }
   }
 
+  /* رابط واتساب مصمم التطبيق برسالة جاهزة */
+  function waHref(mail) {
+    var msg = 'التطبيق مش مفعّل عندي، عايز أفعّل حسابي';
+    if (mail) msg += ' — ' + mail;
+    return 'https://wa.me/201091555008?text=' + encodeURIComponent(msg);
+  }
+
   /* شاشة القفل: بتغطي التطبيق كله لما الحساب مش مفعّل */
   function licPaint(state, msg) {
     var el = document.getElementById('lic-gate');
@@ -854,6 +861,8 @@
       '<p>' + esc(msg || 'كلم صاحب الأداة عشان يفعّل حسابك.') + '</p>' +
       (mail ? '<p class="lic-mail">' + esc(mail) + '</p>' : '') +
       '<button class="lic-btn" id="lic-retry" type="button">حاول تاني</button>' +
+      '<a class="lic-btn wa" id="lic-wa" href="' + waHref(mail) + '" target="_blank" rel="noopener" ' +
+        'style="display:block;text-align:center;text-decoration:none;background:#25d366;color:#fff;line-height:1.6">تواصل مع مصمم التطبيق</a>' +
       '<button class="lic-btn ghost" id="lic-out" type="button">خروج من الحساب</button>' +
       '</div>';
     var r = document.getElementById('lic-retry');
