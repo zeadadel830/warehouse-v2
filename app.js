@@ -6,7 +6,7 @@
   var DB = window.WHDB;
 
   var APP_VERSION = '2.19.0';
-  var APP_EDITS = 95;
+  var APP_EDITS = 96;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -3079,12 +3079,21 @@
       /* لازم يبدأ بكود صنف رقمي */
       var firstNum = /^\D{0,4}(\d{1,4})\b/.test(full);
       if (!firstNum) return;
-      var inCol = r.words.filter(function (x) {
-        if (colL === null) return true;
-        var cx = (x.bbox.x0 + x.bbox.x1) / 2;
-        return cx >= colL && cx <= colR;
-      }).map(function (x) { return String(x.text || ''); }).join(' ');
-      var name = cleanOcrRow(inCol);
+      /* اسم الصنف: الكلمات اللي بعد كود الصنف لحد أول كلمة عربي أو رقم طويل */
+      var parts = [];
+      var started = false;
+      for (var wi = 0; wi < r.words.length; wi++) {
+        var wt = String(r.words[wi].text || '');
+        if (!started) {
+          if (/^\d{1,4}$/.test(wt)) { started = true; }
+          continue;
+        }
+        if (/^[\u0600-\u06FF]/.test(wt)) break;          /* دخلنا عمود عربي */
+        if (/^\d{3,}$/.test(wt)) break;                    /* رقم طويل = عمود تاني */
+        parts.push(wt);
+        if (parts.join(' ').length > 46) break;
+      }
+      var name = cleanOcrRow(parts.join(' '));
       name = name.replace(/^[\d\s.,\-|]+/, '');
       if (!/[A-Za-z]{3}/.test(name)) return;
       if (OCR_JUNK.test(name)) return;
