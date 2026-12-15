@@ -94,6 +94,9 @@
     if (/auth\/unauthorized-domain/i.test(m)) return 'الدومين مش مسموح في إعدادات جوجل (Authorized domains).';
     if (/auth\/redirect-cancelled|cancelled-popup-request/i.test(m)) return 'الدخول اتلغى قبل ما يكمّل. جرّب تاني.';
     if (/auth\/network-request-failed/i.test(m)) return 'النت فصل أثناء الدخول. جرّب تاني.';
+    if (/GIS_LOAD/i.test(m)) return 'مش قادر أحمّل صفحة دخول جوجل. اتأكد من النت وجرّب تاني.';
+    if (/GIS_NO_TOKEN|access_denied/i.test(m)) return 'دخول جوجل ماتمّش. جرّب تاني واختار حسابك.';
+    if (/origin_mismatch/i.test(m)) return 'إعدادات جوجل للمشروع ناقصة (الدومين مش مسجّل عند جوجل).';
     return m;
   }
 
@@ -660,33 +663,112 @@
     return false;
   }
 
-  function signIn() {
-    if (!S.auth) { paint(); return; }
+  /* ---------- جوجل: الدخول المباشر (Google Identity Services) ----------
+     الطريقة القديمة (نافذة أو تحويل Firebase) بتعتمد على تخزين على دومين
+     firebaseapp.com، والمتصفحات الحديثة بتعزله فالجلسة بتضيع. هنا جوجل بترجّع
+     التوكن لصفحتنا نفسها، وبعدها بنسجّل الدخول في Firebase بيه. */
+  var GIS_SRC = 'https://accounts.google.com/gsi/client';
+  /* نفس الـOAuth client بتاع مشروع Firebase */
+  var GIS_CLIENT_ID = '849050847120-qe2740o90dm77b79eu3e9843cksmpvcs.apps.googleusercontent.com';
+  var GIS_SCOPE = 'openid email profile';
+
+  function gisClientId() {
+    if (CFG && CFG.gisClientId) return CFG.gisClientId;
+    return GIS_CLIENT_ID;
+  }
+
+  function loadGis() {
+    if (window.google && window.google.accounts && window.google.accounts.oauth2) return Promise.resolve();
+    if (S.gisLoading) return S.gisLoading;
+    S.gisLoading = new Promise(function (resolve, reject) {
+      var sc = document.createElement('script');
+      sc.src = GIS_SRC;
+      sc.async = true;
+      sc.onload = function () { resolve(); };
+      sc.onerror = function () { reject(new Error('GIS_LOAD')); };
+      document.head.appendChild(sc);
+    });
+    return S.gisLoading;
+  }
+
+  /* تحويل توكن جوجل لتسجيل دخول في Firebase */
+  function signInWithGoogleToken(accessToken) {
+    var cred = window.firebase.auth.GoogleAuthProvider.credential(null, accessToken);
+    return S.auth.signInWithCredential(cred);
+  }
+
+  /* رجوع من تحويل جوجل: التوكن بيبقى في الجزء اللي بعد # في الرابط */
+  function takeTokenFromHash() {
+    var h = location.hash || '';
+    if (h.indexOf('access_token=') === -1 && h.indexOf('error=') === -1) return null;
+    var q = {};
+    h.replace(/^#/, '').split('&').forEach(function (kv) {
+      var i = kv.indexOf('=');
+      if (i > 0) q[decodeURIComponent(kv.slice(0, i))] = decodeURIComponent(kv.slice(i + 1));
+    });
+    try {
+      history.replaceState(null, '', location.pathname + location.search);
+    } catch (e) { void e; }
+    return q;
+  }
+
+  function gisSignIn() {
+    return loadGis().then(function () {
+      return new Promise(function (resolve, reject) {
+        var opts = {
+          client_id: gisClientId(),
+          scope: GIS_SCOPE,
+          ux_mode: isMobileLike() ? 'redirect' : 'popup',
+          callback: function (r) {
+            clearTimeout(to);
+            if (!r || !r.access_token) { reject(new Error('GIS_NO_TOKEN')); return; }
+            signInWithGoogleToken(r.access_token).then(resolve, reject);
+          }
+        };
+        if (isMobileLike()) opts.redirect_uri = location.origin + location.pathname;
+        /* لو نافذة جوجل علّقت (إعدادات ناقصة مثلًا) منستناش للأبد */
+        var to = setTimeout(function () { reject(new Error('GIS_NO_TOKEN')); }, 12000);
+        var tc = window.google.accounts.oauth2.initTokenClient(opts);
+        tc.requestAccessToken();
+      });
+    });
+  }
+
+  /* الطريقة القديمة — احتياطي لو جوجل المباشر مش متاح */
+  function legacySignIn() {
     var auth = S.auth;
     var provider = new window.firebase.auth.GoogleAuthProvider();
     provider.setCustomParameters({ prompt: 'select_account' });
-    setStatus('busy', 'بنسجّل الدخول…');
+    if (isMobileLike()) return auth.signInWithRedirect(provider);
+    return auth.signInWithPopup(provider).catch(function (e) {
+      var code = (e && e.code) || '';
+      if (/popup-blocked|operation-not-supported|cancelled-popup-request|web-storage-unsupported/i.test(code)) {
+        return auth.signInWithRedirect(provider);
+      }
+      throw e;
+    });
+  }
 
-    /* الجلسة تتخزن محليًا الأول — من غيرها التحويل بيرجع من غير تسجيل دخول */
-    var keep = auth.setPersistence
-      ? auth.setPersistence(window.firebase.auth.Auth.Persistence.LOCAL)
+  function signIn() {
+    if (!S.auth) { paint(); return; }
+    setStatus('busy', 'بنسجّل الدخول…');
+    paint();
+    var keep = S.auth.setPersistence
+      ? S.auth.setPersistence(window.firebase.auth.Auth.Persistence.LOCAL)
       : Promise.resolve();
 
     keep.catch(function () { /* لو المتصفح رفض، بنكمل عادي */ }).then(function () {
-      if (isMobileLike()) {
-        /* الموبايل: تحويل الصفحة الكامل (signInWithRedirect) — الطريقة الوحيدة الموثوقة */
-        return auth.signInWithRedirect(provider).catch(function (e) {
-          setStatus('err', msgOf(e));
-        });
-      }
-      /* الديسكتوب: نافذة منبثقة أسرع، ولو اتمنعت بنحوّل */
-      return auth.signInWithPopup(provider).catch(function (e) {
-        var code = (e && e.code) || '';
-        if (/popup-blocked|operation-not-supported|cancelled-popup-request|web-storage-unsupported/i.test(code)) {
-          return auth.signInWithRedirect(provider).catch(function (e2) { setStatus('err', msgOf(e2)); });
-        }
-        setStatus('err', msgOf(e));
+      return gisSignIn().catch(function (e) {
+        /* لو جوجل المباشر ما اشتغلش (زي origin مش مسجّل) بنروح للطريقة القديمة */
+        if (S.user) return null;
+        return legacySignIn().catch(function (e2) { throw e2 || e; });
       });
+    }).then(function () {
+      if (S.user) { setStatus('ok', 'تم تسجيل الدخول · دوس «اضغط للمزامنة»'); paint(); return; }
+      if (S.status === 'busy') { setStatus('err', 'الدخول مكملش. جرّب تاني.'); paint(); }
+    }).catch(function (e) {
+      setStatus('err', msgOf(e));
+      paint();
     });
   }
 
@@ -713,6 +795,16 @@
       setStatus('err', 'المزامنة مش اشتغلت: ' + msgOf(e));
       return;
     }
+    /* رجوع من تحويل جوجل المباشر: التوكن في الرابط */
+    var hashTok = takeTokenFromHash();
+    if (hashTok && hashTok.access_token) {
+      setStatus('busy', 'بنسجّل الدخول…');
+      signInWithGoogleToken(hashTok.access_token).then(function () {
+        setStatus('ok', 'تم تسجيل الدخول · دوس «اضغط للمزامنة»');
+        paint();
+      }).catch(function (e) { setStatus('err', msgOf(e)); paint(); });
+    }
+
     /* رجوع من التحويل (الموبايل): لازم يتقرا عند تحميل الصفحة عشان الجلسة تكمّل */
     S.auth.getRedirectResult().then(function (res) {
       if (res && res.user) {
