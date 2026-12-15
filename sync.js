@@ -91,7 +91,9 @@
     if (/unavailable|network|offline|failed to get document/i.test(m)) return 'مفيش اتصال بالإنترنت دلوقتي. تعديلاتك محفوظة على الجهاز.';
     if (/auth\/popup-closed/i.test(m)) return 'نافذة الدخول اتقفلت قبل ما تكمّل.';
     if (/auth\/popup-blocked/i.test(m)) return 'المتصفح منع نافذة الدخول. جرّب تاني.';
-    if (/auth\/unauthorized-domain/i.test(m)) return 'الدومين مش مسموح في إعدادات جوجل.';
+    if (/auth\/unauthorized-domain/i.test(m)) return 'الدومين مش مسموح في إعدادات جوجل (Authorized domains).';
+    if (/auth\/redirect-cancelled|cancelled-popup-request/i.test(m)) return 'الدخول اتلغى قبل ما يكمّل. جرّب تاني.';
+    if (/auth\/network-request-failed/i.test(m)) return 'النت فصل أثناء الدخول. جرّب تاني.';
     return m;
   }
 
@@ -649,21 +651,42 @@
   }
 
   /* ---------- الدخول والخروج ---------- */
+  /* موبايل؟ (سفاري وكروم على الموبايل بيقفلوا نافذة الدخول ويرجعوا من غير جلسة) */
+  function isMobileLike() {
+    var ua = navigator.userAgent || '';
+    if (/iPhone|iPad|iPod|Android|Mobile|Opera Mini|IEMobile|Windows Phone/i.test(ua)) return true;
+    /* آيباد سفاري بيكتب نفسه Macintosh */
+    if (/Macintosh/i.test(ua) && navigator.maxTouchPoints > 1) return true;
+    return false;
+  }
+
   function signIn() {
     if (!S.auth) { paint(); return; }
+    var auth = S.auth;
     var provider = new window.firebase.auth.GoogleAuthProvider();
     provider.setCustomParameters({ prompt: 'select_account' });
     setStatus('busy', 'بنسجّل الدخول…');
-    /* النافذة المنبثقة الأول (أسرع وبتشتغل على الديسكتوب والموبايل)، ولو المتصفح
-       منعها أو مش مدعومة بنروح لتحويل الصفحة الكامل. */
-    S.auth.signInWithPopup(provider).catch(function (e) {
-      var code = (e && e.code) || '';
-      if (code === 'auth/popup-blocked' || code === 'auth/operation-not-supported-in-this-environment' ||
-          code === 'auth/cancelled-popup-request' || code === 'auth/web-storage-unsupported') {
-        S.auth.signInWithRedirect(provider).catch(function (e2) { setStatus('err', msgOf(e2)); });
-        return;
+
+    /* الجلسة تتخزن محليًا الأول — من غيرها التحويل بيرجع من غير تسجيل دخول */
+    var keep = auth.setPersistence
+      ? auth.setPersistence(window.firebase.auth.Auth.Persistence.LOCAL)
+      : Promise.resolve();
+
+    keep.catch(function () { /* لو المتصفح رفض، بنكمل عادي */ }).then(function () {
+      if (isMobileLike()) {
+        /* الموبايل: تحويل الصفحة الكامل (signInWithRedirect) — الطريقة الوحيدة الموثوقة */
+        return auth.signInWithRedirect(provider).catch(function (e) {
+          setStatus('err', msgOf(e));
+        });
       }
-      setStatus('err', msgOf(e));
+      /* الديسكتوب: نافذة منبثقة أسرع، ولو اتمنعت بنحوّل */
+      return auth.signInWithPopup(provider).catch(function (e) {
+        var code = (e && e.code) || '';
+        if (/popup-blocked|operation-not-supported|cancelled-popup-request|web-storage-unsupported/i.test(code)) {
+          return auth.signInWithRedirect(provider).catch(function (e2) { setStatus('err', msgOf(e2)); });
+        }
+        setStatus('err', msgOf(e));
+      });
     });
   }
 
@@ -690,11 +713,16 @@
       setStatus('err', 'المزامنة مش اشتغلت: ' + msgOf(e));
       return;
     }
-    /* رجوع من التحويل: بنقرا النتيجة عشان لو حصل خطأ يبان بالعربي */
+    /* رجوع من التحويل (الموبايل): لازم يتقرا عند تحميل الصفحة عشان الجلسة تكمّل */
     S.auth.getRedirectResult().then(function (res) {
-      if (res && res.user) { S.user = res.user; setStatus('ok', 'دوس «اضغط للمزامنة»'); }
+      if (res && res.user) {
+        S.user = res.user;
+        setStatus('ok', 'تم تسجيل الدخول · دوس «اضغط للمزامنة»');
+        paint();
+      }
     }).catch(function (e) {
       setStatus('err', msgOf(e));
+      paint();
     });
 
     Promise.all([loadIndex(), loadPending()]).then(function () {
