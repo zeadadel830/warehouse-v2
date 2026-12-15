@@ -6,7 +6,7 @@
   var DB = window.WHDB;
 
   var APP_VERSION = '2.19.0';
-  var APP_EDITS = 98;
+  var APP_EDITS = 99;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -3164,7 +3164,7 @@
 
   function readOrderNamesLocal(file) {
     var prepped = null;
-    prepOrderImage(file).then(function (prep) {
+    return prepOrderImage(file).then(function (prep) {
       prepped = prep;
       setBusyStage('بحمّل محرك قراءة الصور…', 10);
       return loadTesseract();
