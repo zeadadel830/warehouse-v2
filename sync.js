@@ -871,12 +871,6 @@
           if (ch && ch.switched) reloadUi();
           return loadPending();
         }).then(function () {
-          setStatus('ok', 'بيزامن لوحده…');
-          /* أول ما يدخل: مزامنة تلقائية من غير ما يدوس حاجة */
-          if (!S.autoSynced) {
-            S.autoSynced = true;
-            return syncNow();
-          }
           setStatus('ok', 'دوس «اضغط للمزامنة» لما تحب تزامن');
         }).catch(function (e) {
           setStatus('err', msgOf(e));
