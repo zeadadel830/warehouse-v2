@@ -6,7 +6,7 @@
   var DB = window.WHDB;
 
   var APP_VERSION = '2.19.0';
-  var APP_EDITS = 99;
+  var APP_EDITS = 100;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -3124,9 +3124,10 @@
   function readOrderNames(file) {
     if (READ_API) {
       return imageToDataUrl(file).then(function (dataUrl) {
+        /* text/plain مقصود: Apps Script مش بيعمل preflight للطلبات البسيطة */
         return fetch(READ_API, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
           body: JSON.stringify({ image: dataUrl, kind: 'order' })
         });
       }).then(function (r) {
