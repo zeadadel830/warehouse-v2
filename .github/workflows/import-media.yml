@@ -1,0 +1,22 @@
+name: import-media
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download video
+        run: |
+          mkdir -p media
+          curl -sSL -o media/ajr_25_salaf.mp4 "https://github.com/zeadadel830/warehouse-v2/releases/download/media-ajr-25-salaf/4-ajr_25_salaf-404ca0bf.mp4"
+          ls -la media
+      - name: Commit
+        run: |
+          git config user.name "media-bot"
+          git config user.email "media-bot@users.noreply.github.com"
+          git add media/ajr_25_salaf.mp4
+          git commit -m "add video ajr_25_salaf" || echo "no changes"
+          git push
