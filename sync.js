@@ -781,6 +781,46 @@
     }).catch(function (e) { setStatus('err', msgOf(e)); });
   }
 
+  /* ---------- قاعدة بيانات كل حساب على حدة ---------- */
+  var UID_KEY = 'wh_last_uid_v1';
+
+  function lastUid() {
+    try { return localStorage.getItem(UID_KEY) || ''; } catch (e) { return ''; }
+  }
+  function setLastUid(uid) {
+    try { localStorage.setItem(UID_KEY, uid || ''); } catch (e) { void e; }
+  }
+
+  function reloadUi() {
+    if (typeof window.WHAppReload === 'function') {
+      try { window.WHAppReload(); } catch (e) { void e; }
+    }
+  }
+
+  /* بنبدّل قاعدة البيانات المحلية حسب الحساب، وبننقل بيانات الجهاز القديمة
+     لأول حساب يدخل عليه (مرة واحدة) — القاعدة القديمة بتفضل زي ما هي. */
+  function switchAccountDb(uid) {
+    if (!DB || !DB.useAccount) return Promise.resolve({ switched: false });
+    if (!uid) {
+      return DB.useAccount(null);
+    }
+    var prev = lastUid();
+    var adoptGuest = (!prev || prev === uid);
+    return DB.useAccount(uid).then(function (ch) {
+      setLastUid(uid);
+      if (!ch.switched) return ch;
+      if (!adoptGuest) return ch;
+      /* لو قاعدة الحساب فاضية والجهاز فيه بيانات قديمة: ننقلها مرة واحدة */
+      return DB.listWarehouses().then(function (list) {
+        if (list && list.length) return ch;
+        setStatus('busy', 'بننقل بيانات الجهاز لحسابك…');
+        return DB.copyFromGuest(function (pct) {
+          setStatus('busy', 'بننقل بيانات الجهاز لحسابك… ' + pct + '%');
+        }).then(function () { return ch; });
+      });
+    });
+  }
+
   /* ---------- تشغيل ---------- */
   function start() {
     if (S.started) return;
@@ -824,9 +864,23 @@
         if (!user) {
           if (S.unsub) { try { S.unsub(); } catch (e) { void e; } S.unsub = null; }
           setStatus('out', '');
+          switchAccountDb(null).then(function (ch) { if (ch && ch.switched) reloadUi(); });
           return;
         }
-        loadPending().then(function () { setStatus('ok', 'دوس «اضغط للمزامنة» لما تحب تزامن'); });
+        switchAccountDb(user.uid).then(function (ch) {
+          if (ch && ch.switched) reloadUi();
+          return loadPending();
+        }).then(function () {
+          setStatus('ok', 'بيزامن لوحده…');
+          /* أول ما يدخل: مزامنة تلقائية من غير ما يدوس حاجة */
+          if (!S.autoSynced) {
+            S.autoSynced = true;
+            return syncNow();
+          }
+          setStatus('ok', 'دوس «اضغط للمزامنة» لما تحب تزامن');
+        }).catch(function (e) {
+          setStatus('err', msgOf(e));
+        });
       });
     });
   }
