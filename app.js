@@ -6,7 +6,7 @@
   var DB = window.WHDB;
 
   var APP_VERSION = '2.19.0';
-  var APP_EDITS = 77;
+  var APP_EDITS = 78;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -3227,32 +3227,47 @@
     return false;
   }
 
+  /* حالة زرار التحديث: أخضر = مفيش تحديث · أحمر = فيه تحديث · برتقالي = بيرفع التحديث */
+  function paintRefresh(mode, ver) {
+    if (!vrefresh) return;
+    vrefresh.classList.toggle('red', mode === 'new');
+    vrefresh.classList.toggle('busy', mode === 'busy');
+    var t = document.getElementById('vrefresh-txt');
+    if (t) t.textContent = mode === 'busy' ? 'جاري رفع التحديث…' : (mode === 'new' ? 'يوجد تحديث جديد' : 'آخر نسخة');
+    vrefresh.title = mode === 'busy' ? 'بيجيب النسخة الجديدة…'
+      : (mode === 'new' ? ('فيه تحديث ' + (ver || '') + ' — اضغط للتحديث') : ('انت على آخر نسخة (v' + APP_VERSION + ')'));
+  }
+
   function checkVersion() {
     /* النسخة اللي بنقارن بيها لازم تيجي من غير كاش، وبنفس الرقم اللي في الشارة */
     fetch('version.json?_=' + Date.now(), { cache: 'no-store' })
       .then(function (r) { return r.ok ? r.json() : null; })
       .then(function (v) {
         if (!v || !v.version) return;
+        if (vrefresh.classList.contains('busy')) return;
         var newer = versionNewer(v.version, APP_VERSION);
-        vrefresh.classList.toggle('red', newer);
-        vrefresh.title = newer ? ('فيه تحديث ' + v.version + ' — اضغط للتحديث') : 'انت على آخر نسخة (' + APP_VERSION + ')';
+        paintRefresh(newer ? 'new' : 'ok', v.version);
       })
       .catch(function () { /* فحص التحديث مش حرج: بيسيب الزرار زي ما هو */ });
   }
 
   vrefresh.addEventListener('click', function () {
+    if (vrefresh.classList.contains('busy')) return;
     if (vrefresh.classList.contains('red')) {
       // بنجبر المتصفح يجيب ملفات النسخة الجديدة من السيرفر بدل الكاش
-      var files = ['index.html', 'styles.css', 'app.js', 'db.js', 'parse.js', 'version.json'];
+      var files = ['index.html', 'styles.css', 'app.js', 'db.js', 'parse.js', 'sync.js', 'version.json'];
+      paintRefresh('busy');
       toast('بيجيب النسخة الجديدة…');
       Promise.all(files.map(function (u) {
         return fetch(u, { cache: 'reload' }).catch(function () { return null; });
       })).then(function () {
         location.replace(location.pathname + '?v=' + Date.now());
+      }).catch(function () {
+        paintRefresh('new');
+        toast('التحديث مكمّلش. جرّب تاني.', true);
       });
     } else {
       toast('انت على آخر نسخة (v' + APP_VERSION + ')');
-      vrefresh.classList.remove('red');
       checkVersion();
     }
   });
@@ -3270,6 +3285,7 @@
   /* ---------- بدء ---------- */
   function init() {
     paintBadge();
+    paintRefresh('ok');
     recentMigrate();
     checkVersion();
     setInterval(checkVersion, 5 * 60 * 1000);
