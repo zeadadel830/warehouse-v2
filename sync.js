@@ -454,21 +454,16 @@
 
     return Promise.all(jobs).then(function () {
       if (!resurrect.length) return null;
-      return askResurrect(resurrect.length).then(function (answer) {
-        var sub = [];
-        resurrect.forEach(function (wid) {
-          if (answer === 'push') {
-            S.forcePush = true;
-            sub.push(pushWarehouse(wid).then(function () {
-              delete S.pending.push[wid];
-              savePending();
-            }));
-          } else {
-            sub.push(removeLocal(wid));
-          }
+      /* المسح جاي من السحابة يعني اتحذف نهائي: بنمسح النسخة المحلية على طول
+         من غير أي سؤال، والمخزن ما بيرجعش تاني على أي جهاز. */
+      return Promise.all(resurrect.map(function (wid) {
+        return removeLocal(wid).then(function () {
+          delete S.pending.push[wid];
+          delete S.index[wid];
+          savePending();
+          saveIndex();
         });
-        return Promise.all(sub);
-      });
+      })).then(function () { return null; });
     }).then(function () {
       if (!conflicts.length) {
         S.busy = false;
