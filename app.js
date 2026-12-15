@@ -6,7 +6,7 @@
   var DB = window.WHDB;
 
   var APP_VERSION = '2.19.0';
-  var APP_EDITS = 69;
+  var APP_EDITS = 71;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -293,12 +293,87 @@
       if (!f) return;
       var out = document.getElementById('sh-out');
       out.innerHTML = '<div class="note">بيقرا الملف…</div>';
-      P.readFile(f).then(function (res) {
-        return runShortages(res.rows || [], out);
-      }).catch(function (e) {
-        out.innerHTML = '<div class="empty">' + esc(e && e.message ? e.message : 'مش قادر أقرا الملف') + '</div>';
-      });
+      /* لحظة صغيرة عشان الملف يبقى جاهز للقراءة على كل الأجهزة */
+      setTimeout(function () {
+        P.readFile(f).then(function (res) {
+          return runShortages(res.rows || [], out);
+        }).catch(function (e) {
+          out.innerHTML = '<div class="empty">' + esc(e && e.message ? e.message : 'مش قادر أقرا الملف') + '</div>';
+        });
+      }, 120);
     });
+  }
+
+  /* ---------- نواقصي: تقطيع اسم تيتان ومطابقته ---------- */
+  var UNIT_TOKENS = { mg: 1, mcg: 1, ml: 1, gm: 1, g: 1, iu: 1 };
+
+  /* «75mg» => ['75','mg'] عشان الرقم والوحدة يتقارنوا مع «75 مجم» */
+  function splitNumUnit(tok) {
+    var m = String(tok).match(/^([0-9]+(?:[.][0-9]+)?)([a-z]+)$/);
+    return m ? [m[1], m[2]] : null;
+  }
+
+  /* اسم تيتان => كلمات (كل كلمة ببدائلها) + وحدات + أرقام + شكل الدواء */
+  function shortageParts(raw) {
+    var norm = P.normalize(raw);
+    var toks = [];
+    norm.split(' ').forEach(function (w) {
+      if (!w) return;
+      var su = splitNumUnit(w);
+      if (su) { toks.push(su[0]); toks.push(su[1]); } else toks.push(w);
+    });
+    var form = '', words = [], units = [], nums = [];
+    toks.forEach(function (w) {
+      if (/^[0-9.]+$/.test(w)) { nums.push(Number(w)); return; }
+      if (w.length < 2) return;
+      var f = (P.signatureOf(w) || {}).form || '';
+      if (f) { if (!form) form = f; return; }
+      if (UNIT_TOKENS[w]) { units.push(w); return; }
+      words.push(w);
+    });
+    var groups = [];
+    words.forEach(function (w) {
+      var qp = queryParts(w);
+      if (qp.words.length) groups.push(qp.words[0]);
+    });
+    var unitGroups = [];
+    units.forEach(function (w) {
+      var sk = P.translitSkeleton(w), sf = P.translitSoft(w);
+      if (sk) unitGroups.push([{ raw: w, sk: sk, soft: sf }]);
+    });
+    return { groups: groups, unitGroups: unitGroups, nums: nums, form: form };
+  }
+
+  /* درجة المطابقة: -1 يعني مش مطابق. كل ما الشكل والأرقام تتطابق أكتر، الدرجة أعلى. */
+  function scoreShortageItem(parts, it, tier) {
+    if (parts.nums.length && it.nums.indexOf(parts.nums[0]) < 0) return -1;
+    var groups = parts.groups.slice();
+    if (tier === 0) groups = groups.concat(parts.unitGroups);
+    if (tier === 2) groups = groups.slice(0, 1);
+    if (!groups.length) return -1;
+    var score = 0;
+    for (var i = 0; i < groups.length; i++) {
+      if (!anyFormMatches(groups[i], it)) return -1;
+      score += 2;
+    }
+    for (var j = 0; j < it.nums.length; j++) {
+      if (parts.nums.indexOf(it.nums[j]) >= 0) score += 1;
+    }
+    if (parts.form && it.form && parts.form === it.form) score += 3;
+    /* كلمات زيادة في اسم المخزن (اكسترا، ادفانس، ريڤو...) تنقّص الدرجة */
+    var extras = 0;
+    for (var w = 0; w < it.ws.length; w++) {
+      if (!it.ws[w].sk || it.ws[w].sk.length < 3) continue;
+      var hit = false;
+      for (var g = 0; g < groups.length && !hit; g++) {
+        for (var q = 0; q < groups[g].length && !hit; q++) {
+          if (wordMatches(groups[g][q], it.ws[w])) hit = true;
+        }
+      }
+      if (!hit) extras++;
+    }
+    score -= 1.5 * Math.min(extras, 4);
+    return score;
   }
 
   /* أسماء الأصناف من عمود B + أفضل مورد/خصم من تيتان لو موجودين */
@@ -336,56 +411,70 @@
         var cols = saved.slice().sort(function (a, b) { return String(a.name).localeCompare(String(b.name), 'ar'); });
 
         var work = list.map(function (t) {
-          var qp = queryParts(t.name);
+          var parts = shortageParts(t.name);
           var hits = [];
-          if (qp.words.length) {
-            for (var i = 0; i < corpus.length; i++) {
-              var it = corpus[i];
-              if (!whById[it.wid]) continue;
-              if (qp.nums.length && !qp.nums.every(function (x) { return it.nums.indexOf(x) >= 0; })) continue;
-              var ok = true;
-              for (var j = 0; j < qp.words.length && ok; j++) {
-                if (!anyFormMatches(qp.words[j], it)) ok = false;
-              }
-              if (ok) hits.push(it.id);
+          for (var i = 0; i < corpus.length; i++) {
+            var it = corpus[i];
+            if (!whById[it.wid]) continue;
+            if (parts.nums.length && it.nums.indexOf(parts.nums[0]) < 0) continue;
+            var bestSc = -1;
+            for (var tier = 0; tier < 3; tier++) {
+              var sc = scoreShortageItem(parts, it, tier);
+              if (sc > bestSc) bestSc = sc;
             }
+            if (bestSc >= 0) hits.push({ id: it.id, sc: bestSc });
           }
-          return { t: t, ids: hits.slice(0, 300) };
+          hits.sort(function (a, b) { return b.sc - a.sc; });
+          return { t: t, parts: parts, hits: hits.slice(0, 400) };
         });
 
         var allIds = [];
-        work.forEach(function (w) { w.ids.forEach(function (id) { if (allIds.indexOf(id) === -1) allIds.push(id); }); });
+        work.forEach(function (w) { w.hits.forEach(function (h) { if (allIds.indexOf(h.id) === -1) allIds.push(h.id); }); });
         return DB.getItems(allIds).then(function (items) {
           var byId = {};
           items.forEach(function (it) { byId[it.id] = it; });
           var rowsOut = [];
-          var same = 0, diff = 0, none = 0;
+          var same = 0, diff = 0, none = 0, wrongForm = 0;
           work.forEach(function (w) {
-            var perWh = {};
-            w.ids.forEach(function (id) {
-              var it = byId[id];
+            var perWh = {}, perWhSc = {};
+            w.hits.forEach(function (h) {
+              var it = byId[h.id];
               if (!it) return;
               var cur = perWh[it.wid];
+              if (!cur) { perWh[it.wid] = it; perWhSc[it.wid] = h.sc; return; }
+              var cs = perWhSc[it.wid];
               var d = (it.discount === null || it.discount === undefined) ? -1 : it.discount;
-              var cd = cur ? ((cur.discount === null || cur.discount === undefined) ? -1 : cur.discount) : -2;
-              var fp = finalPriceOf(it), cfp = cur ? finalPriceOf(cur) : null;
-              if (!cur || d > cd || (d === cd && fp !== null && (cfp === null || fp < cfp))) perWh[it.wid] = it;
+              var cd = (cur.discount === null || cur.discount === undefined) ? -1 : cur.discount;
+              var fp = finalPriceOf(it), cfp = finalPriceOf(cur);
+              if (h.sc > cs || (h.sc === cs && (d > cd || (d === cd && fp !== null && (cfp === null || fp < cfp))))) {
+                perWh[it.wid] = it;
+                perWhSc[it.wid] = h.sc;
+              }
             });
             var best = null, bestWh = null;
+            var topSc = -99;
+            Object.keys(perWhSc).forEach(function (wid) { if (perWhSc[wid] > topSc) topSc = perWhSc[wid]; });
             Object.keys(perWh).forEach(function (wid) {
               var it = perWh[wid];
               if (it.discount === null || it.discount === undefined) return;
+              if (perWhSc[wid] !== topSc) return;
               if (!best || it.discount > best.discount) { best = it; bestWh = wid; }
             });
+            var anyWrong = false;
+            Object.keys(perWh).forEach(function (wid) {
+              var itw = perWh[wid];
+              if (w.parts && w.parts.form && itw.form && itw.form !== w.parts.form) anyWrong = true;
+            });
+            if (anyWrong) wrongForm++;
             var flag = '';
             if (!best) { none++; flag = 'مش لاقيه في شيتاتك'; }
             else if (w.t.titanDisc !== null && w.t.titanDisc !== undefined) {
               if (Math.abs(w.t.titanDisc - best.discount) <= 0.5) { same++; flag = 'زي تيتان'; }
               else { diff++; flag = 'مختلف عن تيتان'; }
             } else { same++; }
-            rowsOut.push({ t: w.t, perWh: perWh, best: best, bestWh: bestWh, flag: flag });
+            rowsOut.push({ t: w.t, form: w.parts ? w.parts.form : '', perWh: perWh, best: best, bestWh: bestWh, flag: flag });
           });
-          paintShortages(out, cols, rowsOut, { same: same, diff: diff, none: none });
+          paintShortages(out, cols, rowsOut, { same: same, diff: diff, none: none, wrongForm: wrongForm });
         });
       });
     }).catch(function (e) {
@@ -404,7 +493,10 @@
         if (!it) return '<td class="sh-cell">—</td>';
         var d = (it.discount === null || it.discount === undefined) ? '—' : (Math.round(it.discount * 100) / 100) + '%';
         var f = finalPriceOf(it);
-        return '<td class="sh-cell"><b>' + d + '</b>' + (f !== null ? '<span class="sh-price">' + fmtPrice(f) + '</span>' : '') + '</td>';
+        var wrongForm = (r.form && it.form && r.form !== it.form);
+        var ttl = it.name + (wrongForm ? ' — شكل مختلف عن المطلوب' : '');
+        return '<td class="sh-cell" title="' + esc(ttl) + '"><b>' + d + (wrongForm ? '<sup>*</sup>' : '') + '</b>' +
+          (f !== null ? '<span class="sh-price">' + fmtPrice(f) + '</span>' : '') + '</td>';
       }).join('');
       var bestName = '';
       for (var ci = 0; ci < cols.length; ci++) { if (cols[ci].id === r.bestWh) bestName = cols[ci].name; }
@@ -419,7 +511,8 @@
     }).join('');
 
     out.innerHTML = '<p class="sub">' + arNum(rows.length) + ' صنف · زي تيتان ' + arNum(counts.same) +
-      ' · مختلف ' + arNum(counts.diff) + ' · مش لاقيه ' + arNum(counts.none) + '</p>' +
+      ' · مختلف ' + arNum(counts.diff) + ' · مش لاقيه ' + arNum(counts.none) +
+      (counts.wrongForm ? ' · <span class="sh-note">* الشكل مختلف عن المطلوب</span>' : '') + '</p>' +
       '<div class="mx-wrap"><table class="mx"><thead>' + head + '</thead><tbody>' + body + '</tbody></table></div>';
   }
 
@@ -1260,10 +1353,12 @@
               if (!nm) return;
               corpus.push({
                 id: it.id,
+                wid: it.wid,
                 n: nm,
                 compact: nm.replace(/ /g, ''),
                 words: nm.split(' ').filter(function (x) { return x.length >= 3; }),
                 sk: P.translitSkeleton(nm),
+                form: (P.signatureOf(nm) || {}).form || '',
                 nums: (nm.match(/[0-9]+(?:[.][0-9]+)?/g) || []).map(Number),
                 ws: nm.split(/[^\p{L}\p{N}]+/u).map(function (w) {
                   return { sk: P.translitSkeleton(w), soft: P.translitSoft(w) };
