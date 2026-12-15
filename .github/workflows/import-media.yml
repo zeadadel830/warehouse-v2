@@ -1,22 +1,60 @@
 name: import-media
+
 on:
   workflow_dispatch:
+    inputs:
+      url:
+        description: 'رابط الفيديو المباشر (Drive أو أي لينك مباشر)'
+        required: true
+      path:
+        description: 'مسار الملف في الريبو — مثال: media/aref_law.mp4'
+        required: true
+      message:
+        description: 'رسالة الكوميت'
+        required: false
+        default: 'add media'
+
 permissions:
   contents: write
+
 jobs:
   fetch:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Download video
+
+      - name: Download media
         run: |
-          mkdir -p media
-          curl -sSL -o media/ajr_25_salaf.mp4 "https://github.com/zeadadel830/warehouse-v2/releases/download/media-ajr-25-salaf/4-ajr_25_salaf-404ca0bf.mp4"
-          ls -la media
-      - name: Commit
+          set -euo pipefail
+          TARGET="${{ inputs.path }}"
+          mkdir -p "$(dirname "$TARGET")"
+          URL="${{ inputs.url }}"
+          echo "downloading: $URL"
+          curl -sSL --max-time 600 -o /tmp/media.bin "$URL"
+          SIZE=$(stat -c%s /tmp/media.bin)
+          echo "size=$SIZE"
+          TYPE=$(file -b /tmp/media.bin)
+          echo "type=$TYPE"
+          case "$TYPE" in
+            *HTML*|*ASCII*|*JSON*)
+              echo "الملف اللي نزل مش فيديو — غالبًا صفحة تحذير من درايف. جرّب اللينك مع &confirm=t"
+              head -c 400 /tmp/media.bin
+              exit 1
+              ;;
+          esac
+          if [ "$SIZE" -lt 50000 ]; then
+            echo "الملف صغير أوي — مش فيديو"
+            exit 1
+          fi
+          mv /tmp/media.bin "$TARGET"
+
+      - name: Commit media
         run: |
+          set -euo pipefail
+          TARGET="${{ inputs.path }}"
           git config user.name "media-bot"
           git config user.email "media-bot@users.noreply.github.com"
-          git add media/ajr_25_salaf.mp4
-          git commit -m "add video ajr_25_salaf" || echo "no changes"
+          git add "$TARGET"
+          git commit -m "${{ inputs.message }}" || echo "no changes"
           git push
+          ls -la "$TARGET"
