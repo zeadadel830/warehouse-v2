@@ -6,7 +6,7 @@
   var DB = window.WHDB;
 
   var APP_VERSION = '2.19.0';
-  var APP_EDITS = 67;
+  var APP_EDITS = 68;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -47,6 +47,12 @@
   function fmtInt(n) {
     if (n === null || n === undefined) return '—';
     return String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  }
+
+  /* أرقام عربية للعرض في الجمل */
+  function arNum(n) {
+    var s = fmtInt(n);
+    return String(s).replace(/[0-9]/g, function (d) { return '٠١٢٣٤٥٦٧٨٩'[d]; });
   }
   function fmtPct(v) {
     if (v === null || v === undefined) return '—';
@@ -1771,9 +1777,11 @@
       }, 900);
     }
     var cardsCount = (state.compare.cards || []).length || list.length;
-    summary.textContent = 'لقيت ' + fmtInt(cardsCount) + ' دواء' +
-      (list.length > cardsCount ? ' (' + fmtInt(list.length) + ' تركيز/شكل)' : '') +
-      (colIds.length ? ' في ' + fmtInt(colIds.length) + ' مخزن' : '') +
+    var drugPart = cardsCount === 1 ? 'صنف واحد' : (arNum(cardsCount) + ' أصناف');
+    var whPart = colIds.length === 1 ? 'مخزن واحد' : (arNum(colIds.length) + ' مخازن');
+    summary.textContent = 'لقيت ' + drugPart +
+      (list.length > cardsCount ? ' (' + arNum(list.length) + ' تركيز/شكل)' : '') +
+      (colIds.length ? ' في ' + whPart : '') +
       (totalIds > COMPARE_CAP ? ' · النتايج كتير، قرّب الاسم أكتر.' : '');
 
     if (!colIds.length) {
