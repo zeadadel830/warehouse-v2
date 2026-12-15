@@ -6,7 +6,7 @@
   var DB = window.WHDB;
 
   var APP_VERSION = '2.19.0';
-  var APP_EDITS = 66;
+  var APP_EDITS = 67;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -1244,13 +1244,15 @@
   function filterByNumbers(ids, rawQuery) {
     var qp = queryParts(rawQuery);
     if (!qp.nums.length || !ids || !ids.length) return Promise.resolve(ids || []);
-    return loadSearchCorpus().then(function (corpus) {
-      var keep = {};
-      for (var i = 0; i < corpus.length; i++) {
-        var it = corpus[i];
-        if (qp.nums.every(function (x) { return it.nums.indexOf(x) >= 0; })) keep[it.id] = 1;
-      }
-      return ids.filter(function (id) { return keep[id]; });
+    // بنقرا الأصناف نفسها من التخزين بدل ما نعتمد على الكاش
+    return DB.getItems(ids).then(function (items) {
+      var ok = {};
+      (items || []).forEach(function (it) {
+        var nm = P.normalize(it.name);
+        var ns = (nm.match(/[0-9]+(?:[.][0-9]+)?/g) || []).map(Number);
+        if (qp.nums.every(function (x) { return ns.indexOf(x) >= 0; })) ok[it.id] = 1;
+      });
+      return ids.filter(function (id) { return ok[id]; });
     }).catch(function () { return ids; });
   }
 
@@ -1572,8 +1574,8 @@
       if (!whById[it.wid]) return; // مسودة أو مخزن مكسور: مش داخل المقارنة
       itemsById[it.id] = it;
       var sig = P.signatureOf(it.name);
-      if (!sig.core || !sig.form) return;
-      var base = 's:' + canonBrand(sig.core) + '|' + sig.form;
+      if (!sig.core) return;
+      var base = 's:' + canonBrand(sig.core) + '|' + (sig.form || 'any');
       if (!byBase[base]) byBase[base] = [];
       byBase[base].push(it);
     });
