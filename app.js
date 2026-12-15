@@ -6,7 +6,7 @@
   var DB = window.WHDB;
 
   var APP_VERSION = '2.19.0';
-  var APP_EDITS = 91;
+  var APP_EDITS = 95;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -2924,21 +2924,208 @@
     return out;
   }
 
+  /* ---------- تجهيز صورة الطلبية قبل القراءة (كله على المتصفح) ---------- */
+  function prepOrderImage(file) {
+    return new Promise(function (resolve, reject) {
+      var img = new Image();
+      var url = URL.createObjectURL(file);
+      img.onload = function () {
+        try {
+          URL.revokeObjectURL(url);
+          var SCALE = 2;
+          var W = Math.max(1, Math.round(img.naturalWidth * SCALE));
+          var H = Math.max(1, Math.round(img.naturalHeight * SCALE));
+          var c = document.createElement('canvas');
+          c.width = W; c.height = H;
+          var ctx = c.getContext('2d');
+          ctx.imageSmoothingEnabled = true;
+          ctx.imageSmoothingQuality = 'high';
+          ctx.drawImage(img, 0, 0, W, H);
+
+          var d = ctx.getImageData(0, 0, W, H);
+          var px = d.data, n = W * H;
+          var hist = new Uint32Array(256);
+          var i, g;
+          for (i = 0; i < px.length; i += 4) {
+            g = (px[i] * 0.299 + px[i + 1] * 0.587 + px[i + 2] * 0.114) | 0;
+            px[i] = px[i + 1] = px[i + 2] = g;
+            hist[g]++;
+          }
+          /* نقطة 5% و95% للتباين */
+          var acc = 0, lo = 0, hi = 255, k5 = n * 0.05, k95 = n * 0.95;
+          for (var v = 0; v < 256; v++) { acc += hist[v]; if (acc >= k5) { lo = v; break; } }
+          acc = 0;
+          for (var v2 = 0; v2 < 256; v2++) { acc += hist[v2]; if (acc >= k95) { hi = v2; break; } }
+          if (hi - lo < 24) { lo = 0; hi = 255; }
+          var span = hi - lo;
+          var lut = new Uint8Array(256);
+          for (var v3 = 0; v3 < 256; v3++) {
+            var t = (v3 - lo) / span;
+            t = (t - 0.5) * 1.45 + 0.5;              /* تباين أعلى شوية */
+            t = t < 0 ? 0 : (t > 1 ? 1 : t);
+            lut[v3] = Math.round(t * 255);
+          }
+          for (i = 0; i < px.length; i += 4) {
+            var nv = lut[px[i]];
+            px[i] = px[i + 1] = px[i + 2] = nv;
+          }
+          ctx.putImageData(d, 0, 0);
+
+          /* تصحيح الميل: بنجرب زوايا صغيرة ونختار اللي خطوطه الأفقية أوضح */
+          var best = 0, bestScore = -1;
+          var sample = document.createElement('canvas');
+          var sw = Math.min(700, W), sh = Math.round(H * (sw / W));
+          sample.width = sw; sample.height = sh;
+          var sctx = sample.getContext('2d');
+          var angles = [-4, -3, -2, -1, 0, 1, 2, 3, 4];
+          for (var ai = 0; ai < angles.length; ai++) {
+            var a = angles[ai] * Math.PI / 180;
+            sctx.save();
+            sctx.fillStyle = '#fff';
+            sctx.fillRect(0, 0, sw, sh);
+            sctx.translate(sw / 2, sh / 2);
+            sctx.rotate(a);
+            sctx.drawImage(c, -sw / 2, -sh / 2, sw, sh);
+            sctx.restore();
+            var sd = sctx.getImageData(0, 0, sw, sh).data;
+            var rowSums = new Float64Array(sh);
+            for (var y = 0; y < sh; y++) {
+              var s = 0;
+              for (var x = 0; x < sw; x++) {
+                if (sd[(y * sw + x) * 4] < 128) s++;
+              }
+              rowSums[y] = s;
+            }
+            var mean = 0;
+            for (var r = 0; r < sh; r++) mean += rowSums[r];
+            mean /= sh;
+            var vari = 0;
+            for (var r2 = 0; r2 < sh; r2++) { var dd = rowSums[r2] - mean; vari += dd * dd; }
+            if (vari > bestScore) { bestScore = vari; best = angles[ai]; }
+          }
+          var out = c;
+          if (best !== 0) {
+            out = document.createElement('canvas');
+            out.width = W; out.height = H;
+            var octx = out.getContext('2d');
+            octx.fillStyle = '#fff';
+            octx.fillRect(0, 0, W, H);
+            octx.translate(W / 2, H / 2);
+            octx.rotate(best * Math.PI / 180);
+            octx.drawImage(c, -W / 2, -H / 2);
+          }
+          resolve({ dataUrl: out.toDataURL('image/jpeg', 0.95), angle: best, width: out.width, height: out.height });
+        } catch (e) { reject(e); }
+      };
+      img.onerror = function () { URL.revokeObjectURL(url); reject(new Error('الصورة مش بتتفتح')); };
+      img.src = url;
+    });
+  }
+
+  /* أسطر فيها رقم صنف في الأول + اسم لاتيني واضح */
+  var OCR_JUNK = /(drug\s*name|كشف|جدول|ادوات|أدوات|تحرير|ترتيب|نواقص|الطريقة|الالية|الآلية|شهرى|شهري|مطلوب|رصيد|سعر|خصم|صحة|مخزن|اجمالي|إجمالي|صنف|الكود|الكمية|سطر|صورة)/i;
+
+  function cleanOcrRow(s) {
+    var t = String(s || '');
+    t = t.replace(/[|_~^`\\]+/g, ' ');
+    t = t.replace(/[^\x20-\x7E\u0600-\u06FF]+/g, ' ');
+    t = t.replace(/\s+/g, ' ').trim();
+    return t;
+  }
+
+  /* بيعتمد على كلمات Tesseract: بياخد عمود Drug name بس، ويسيب الصفوف اللي فيها كود صنف */
+  function namesFromOcrWords(words, fallbackText) {
+    var out = [];
+    if (!words || !words.length) return namesFromOcrText(fallbackText || '');
+    var i, w;
+    /* حدود عمود الاسم من عنوان Drug name */
+    var colL = null, colR = null;
+    for (i = 0; i < words.length; i++) {
+      w = words[i];
+      var tx = String(w.text || '');
+      if (/^drug$/i.test(tx)) {
+        for (var j = 0; j < words.length; j++) {
+          var w2 = words[j];
+          if (/^name/i.test(String(w2.text || '')) && Math.abs((w2.bbox ? w2.bbox.y0 : 0) - (w.bbox ? w.bbox.y0 : 0)) < 40) {
+            colL = Math.min(w.bbox.x0, w2.bbox.x0) - 10;
+            colR = Math.max(w.bbox.x1, w2.bbox.x1) + 10;
+            break;
+          }
+        }
+        if (colL !== null) break;
+      }
+    }
+    /* تجميع الكلمات في سطور */
+    var rows = [];
+    var sorted = words.slice().sort(function (a, b) {
+      var ya = a.bbox ? (a.bbox.y0 + a.bbox.y1) / 2 : 0;
+      var yb = b.bbox ? (b.bbox.y0 + b.bbox.y1) / 2 : 0;
+      return ya - yb;
+    });
+    for (i = 0; i < sorted.length; i++) {
+      w = sorted[i];
+      if (!w.bbox) continue;
+      var cy = (w.bbox.y0 + w.bbox.y1) / 2;
+      var row = null;
+      for (var k = rows.length - 1; k >= 0 && k >= rows.length - 4; k--) {
+        if (Math.abs(rows[k].cy - cy) < Math.max(12, (w.bbox.y1 - w.bbox.y0) * 0.6)) { row = rows[k]; break; }
+      }
+      if (!row) { row = { cy: cy, words: [] }; rows.push(row); }
+      row.words.push(w);
+    }
+    rows.forEach(function (r) {
+      r.words.sort(function (a, b) { return a.bbox.x0 - b.bbox.x0; });
+      var full = r.words.map(function (x) { return String(x.text || ''); }).join(' ');
+      /* لازم يبدأ بكود صنف رقمي */
+      var firstNum = /^\D{0,4}(\d{1,4})\b/.test(full);
+      if (!firstNum) return;
+      var inCol = r.words.filter(function (x) {
+        if (colL === null) return true;
+        var cx = (x.bbox.x0 + x.bbox.x1) / 2;
+        return cx >= colL && cx <= colR;
+      }).map(function (x) { return String(x.text || ''); }).join(' ');
+      var name = cleanOcrRow(inCol);
+      name = name.replace(/^[\d\s.,\-|]+/, '');
+      if (!/[A-Za-z]{3}/.test(name)) return;
+      if (OCR_JUNK.test(name)) return;
+      if (name.length < 4) return;
+      out.push(name);
+    });
+    /* لو الطريقة دي ما طلعتش حاجة، نرجع للطريقة النصية القديمة */
+    return out.length ? out : namesFromOcrText(fallbackText || '');
+  }
+
   function runOrderOcr(file) {
     var note = document.getElementById('ord-upload-note');
-    showBusy('بحمّل محرك قراءة الصور…');
-    loadTesseract().then(function (T) {
-      setBusyStage('بيقرا الصورة… (ممكن تاخد شوية)', 15);
-      return T.recognize(file, 'eng+ara', {
+    showBusy('بنجهّز الصورة…');
+    var prepped = null;
+    prepOrderImage(file).then(function (prep) {
+      prepped = prep;
+      setBusyStage('بحمّل محرك قراءة الصور…', 10);
+      return loadTesseract();
+    }).then(function (T) {
+      setBusyStage('بيقرا الصورة… (ممكن تاخد شوية)', 20);
+      return T.recognize(prepped.dataUrl, 'eng', {
         logger: function (m) {
           if (m && m.status === 'recognizing text') {
-            setBusyStage('بيقرا الصورة… ' + Math.round((m.progress || 0) * 100) + '%', 15 + (m.progress || 0) * 70);
+            setBusyStage('بيقرا الصورة… ' + Math.round((m.progress || 0) * 100) + '%', 20 + (m.progress || 0) * 65);
           }
         }
       });
     }).then(function (res) {
       var text = (res && res.data && res.data.text) || '';
-      var names = namesFromOcrText(text);
+      var words = (res && res.data && (res.data.words || (res.data.blocks ? null : null))) || null;
+      if (!words && res && res.data && res.data.blocks) {
+        words = [];
+        res.data.blocks.forEach(function (b) {
+          (b.paragraphs || []).forEach(function (p) {
+            (p.lines || []).forEach(function (ln) {
+              (ln.words || []).forEach(function (wd) { words.push(wd); });
+            });
+          });
+        });
+      }
+      var names = namesFromOcrWords(words, text);
       hideBusy();
       if (!names.length) {
         showError('الصورة مش واضحة', 'مقدرتش أطلع أسماء أصناف من الصورة دي. صوّر أقرب أو أوضح، أو ارفع PDF فيه نص.', text.slice(0, 300));
