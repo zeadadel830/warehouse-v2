@@ -6,7 +6,7 @@
   var DB = window.WHDB;
 
   var APP_VERSION = '2.19.0';
-  var APP_EDITS = 71;
+  var APP_EDITS = 72;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -404,8 +404,10 @@
       return Promise.resolve();
     }
     return loadSearchCorpus().then(function (corpus) {
+      window.__shDbg = { corpusLen: corpus.length, corpus0: corpus[0] || null };
       return DB.listWarehouses().then(function (whs) {
         var saved = whs.filter(function (w) { return w.status !== 'draft' && !w.__broken; });
+        if (window.__shDbg) window.__shDbg.saved = saved.map(function (w) { return w.id + ':' + w.name; });
         var whById = {};
         saved.forEach(function (w) { whById[w.id] = w; });
         var cols = saved.slice().sort(function (a, b) { return String(a.name).localeCompare(String(b.name), 'ar'); });
@@ -425,6 +427,7 @@
             if (bestSc >= 0) hits.push({ id: it.id, sc: bestSc });
           }
           hits.sort(function (a, b) { return b.sc - a.sc; });
+          if (window.__shDbg) (window.__shDbg.work = window.__shDbg.work || []).push([t.name, hits.length]);
           return { t: t, parts: parts, hits: hits.slice(0, 400) };
         });
 
