@@ -6,7 +6,7 @@
   var DB = window.WHDB;
 
   var APP_VERSION = '2.19.0';
-  var APP_EDITS = 82;
+  var APP_EDITS = 83;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -1183,11 +1183,23 @@
         b.addEventListener('click', function () {
           var id = b.getAttribute('data-del');
           var w = list.filter(function (x) { return x.id === id; })[0];
-          /* الحذف على طول من غير سؤال — وبالمزامنة بيتحذف من السحابة نهائي */
-          DB.deleteWarehouse(id).then(function () {
-            toast('اتحذف المخزن');
-            renderWarehouses();
-          }).catch(function (e) { reportFailure('حذف المخزن', e); });
+          /* تأكيد على خطوتين: الأول حذف المخزن، وبعدين تحذير إنه بيتحذف من السحابة كمان */
+          confirmDialog('هل تريد حذف المخزن؟',
+            'هيتشال «' + (w ? w.name : 'المخزن') + '» وكل أصنافه من على الجهاز.',
+            'نعم', 'إلغاء')
+            .then(function (yes) {
+              if (!yes) return null;
+              return confirmDialog('خد بالك — الحذف نهائي',
+                'المخزن ده هيتحذف كمان من حسابك على السحابة، ومش هتقدر تعمل مزامنة له تاني.',
+                'موافق', 'إلغاء');
+            })
+            .then(function (ok) {
+              if (!ok) return;
+              DB.deleteWarehouse(id).then(function () {
+                toast('اتحذف المخزن');
+                renderWarehouses();
+              }).catch(function (e) { reportFailure('حذف المخزن', e); });
+            });
         });
       });
 
