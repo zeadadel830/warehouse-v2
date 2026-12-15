@@ -91,9 +91,10 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           gh release create "v${{ inputs.version_name }}" \
-            "warehouse-${{ inputs.version_name }}.apk" \
             --title "v${{ inputs.version_name }} — تحديث تلقائي" \
             --notes "نسخة ${{ inputs.version_name }} من ملفات الموقع" || true
+          gh release upload "v${{ inputs.version_name }}" \
+            "warehouse-${{ inputs.version_name }}.apk" --clobber
 
       - name: Update update.json + version.json
         if: ${{ inputs.publish_release == 'true' }}
