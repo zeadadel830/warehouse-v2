@@ -6,7 +6,7 @@
   var DB = window.WHDB;
 
   var APP_VERSION = '2.19.0';
-  var APP_EDITS = 81;
+  var APP_EDITS = 82;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -2099,7 +2099,8 @@
       var has = list.some(function (g) { return !!g.byWh[wid]; });
       var dis = has ? '' : ' disabled';
       return '<div class="copy-bar"><span class="copy-wh">' + nm2 + '</span>' +
-        '<button class="mx-copy-h" data-copytop="' + esc(wid) + '"' + dis + '>نسخ الأعلى خصم</button>' +
+        '<button class="mx-copy-h" data-copyord="' + esc(wid) + '"' + dis + '>نسخ الطلبية</button>' +
+        '<button class="mx-copy-h soft" data-copytop="' + esc(wid) + '"' + dis + '>نسخ الأعلى خصم</button>' +
         '<button class="mx-copy-h soft" data-copyall="' + esc(wid) + '"' + dis + '>نسخ كل النواقص</button></div>';
     }).join('') + '</div>';
 
@@ -2112,6 +2113,31 @@
     colIds.forEach(function (wid) { state.compare.whNames[wid] = whById[wid] ? whById[wid].name : 'مخزن'; });
     state.compare.copiedCols = {};
     /* نسخ من راس العمود: الأعلى خصم، أو كل أصناف المخزن */
+    /* نسخ الطلبية: صنف من كل نوع + صافي الفاتورة بعد الخصم للمخزن ده */
+    body.querySelectorAll('[data-copyord]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var wid = b.getAttribute('data-copyord');
+        var nm = (state.compare.whNames && state.compare.whNames[wid]) || 'مخزن';
+        var lines = [], sum = 0, n = 0;
+        (state.compare.groups || []).forEach(function (g) {
+          var it = g.byWh[wid];
+          if (!it) return;
+          var f = finalPriceOf(it);
+          if (f === null) return;
+          n++;
+          sum += f;
+          lines.push('صنف ' + arNum(n) + ': ' + P.canonName(it.name) + ' — ' + fmtPrice(f));
+        });
+        if (!lines.length) { toast('مفيش أصناف للمخزن ده في النتايج', true); return; }
+        var text = 'طلب من ' + nm + ' — ' + fmtDate(Date.now()) + '\n' + lines.join('\n') +
+          '\n\nصافي الفاتورة بعد الخصم: ' + fmtPrice(sum);
+        try {
+          copyText(text).then(function () { toast('اتنسخت الطلبية — ' + arNum(n) + ' صنف · ' + fmtPrice(sum)); })
+            .catch(function () { toast('مقدرتش أنسخ — جرّب تاني', true); });
+        } catch (e) { toast('مقدرتش أنسخ — جرّب تاني', true); }
+      });
+    });
+
     body.querySelectorAll('[data-copytop]').forEach(function (b) {
       b.addEventListener('click', function () {
         var wid = b.getAttribute('data-copytop');
