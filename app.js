@@ -6,7 +6,7 @@
   var DB = window.WHDB;
 
   var APP_VERSION = '2.19.0';
-  var APP_EDITS = 74;
+  var APP_EDITS = 75;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -306,6 +306,8 @@
 
   /* ---------- نواقصي: تقطيع اسم تيتان ومطابقته ---------- */
   var UNIT_TOKENS = { mg: 1, mcg: 1, ml: 1, gm: 1, g: 1, iu: 1 };
+  /* وحدات عربي كمان، عشان «مجم» و«مل» ما يتحسبوش كلمات زيادة */
+  var UNIT_WORDS = { mg: 1, mcg: 1, ml: 1, gm: 1, g: 1, iu: 1, 'مجم': 1, 'مج': 1, 'مل': 1, 'جم': 1, 'جرام': 1, 'مللي': 1, 'ميكروجرام': 1 };
 
   /* «75mg» => ['75','mg'] عشان الرقم والوحدة يتقارنوا مع «75 مجم» */
   function splitNumUnit(tok) {
@@ -376,6 +378,39 @@
     return score;
   }
 
+  /* كلمات زيادة في اسم المخزن: مش جرعة، مش وحدة، مش شكل، ومش جزء من اسم تيتان */
+  function itemExtras(parts, it) {
+    var n = 0;
+    for (var i = 0; i < it.ws.length; i++) {
+      var w = it.ws[i];
+      if (!w.sk || w.sk.length < 3) continue;
+      var nm = P.normalize(w.raw || '');
+      if (!nm || /^[0-9.]+$/.test(nm)) continue;
+      if (UNIT_WORDS[nm]) continue;
+      var bare = nm.replace(/[0-9.]+/g, '');
+      if (bare && UNIT_WORDS[bare]) continue;
+      if ((P.signatureOf(nm) || {}).form) continue;
+      var hit = false;
+      for (var g = 0; g < parts.groups.length && !hit; g++) {
+        for (var q = 0; q < parts.groups[g].length && !hit; q++) {
+          if (wordMatches(parts.groups[g][q], w)) hit = true;
+        }
+      }
+      if (!hit) n++;
+    }
+    return n;
+  }
+
+  /* مطابقة مؤكدة: نفس المنتج + نفس الجرعة + نفس العدد + نفس الشكل، ومفيش كلمات زيادة */
+  function shortageExact(parts, it) {
+    if (!parts.nums.length) return false;
+    if (it.nums.indexOf(parts.nums[0]) < 0) return false;
+    if (parts.nums.length > 1 && it.nums.indexOf(parts.nums[1]) < 0) return false;
+    if (parts.form && parts.form !== it.form) return false;
+    if (itemExtras(parts, it) > 0) return false;
+    return true;
+  }
+
   /* أسماء الأصناف من عمود B + أفضل مورد/خصم من تيتان لو موجودين */
   function titanRows(rows) {
     var start = 0;
@@ -422,7 +457,7 @@
               var sc = scoreShortageItem(parts, it, tier);
               if (sc > bestSc) bestSc = sc;
             }
-            if (bestSc >= 0) hits.push({ id: it.id, sc: bestSc });
+            if (bestSc >= 0) hits.push({ id: it.id, sc: bestSc, ex: shortageExact(parts, it) });
           }
           hits.sort(function (a, b) { return b.sc - a.sc; });
           return { t: t, parts: parts, hits: hits.slice(0, 400) };
@@ -434,24 +469,34 @@
           var byId = {};
           items.forEach(function (it) { byId[it.id] = it; });
           var rowsOut = [];
-          var same = 0, diff = 0, none = 0, wrongForm = 0;
-          work.forEach(function (w) {
-            var perWh = {}, perWhSc = {};
-            w.hits.forEach(function (h) {
+          var same = 0, diff = 0, none = 0, review = 0;
+
+          /* أفضل صنف لكل مخزن من مجموعة مطابقات (مؤكدة أو تقريبية) */
+          function pickPerWh(list) {
+            var bag = {};
+            list.forEach(function (h) {
               var it = byId[h.id];
               if (!it) return;
-              var cur = perWh[it.wid];
-              if (!cur) { perWh[it.wid] = it; perWhSc[it.wid] = h.sc; return; }
-              var cs = perWhSc[it.wid];
+              var cur = bag[it.wid];
               var d = (it.discount === null || it.discount === undefined) ? -1 : it.discount;
-              var cd = (cur.discount === null || cur.discount === undefined) ? -1 : cur.discount;
-              var fp = finalPriceOf(it), cfp = finalPriceOf(cur);
-              if (h.sc > cs || (h.sc === cs && (d > cd || (d === cd && fp !== null && (cfp === null || fp < cfp))))) {
-                perWh[it.wid] = it;
-                perWhSc[it.wid] = h.sc;
+              if (!cur) { bag[it.wid] = { it: it, sc: h.sc }; return; }
+              var cd = (cur.it.discount === null || cur.it.discount === undefined) ? -1 : cur.it.discount;
+              var fp = finalPriceOf(it), cfp = finalPriceOf(cur.it);
+              if (h.sc > cur.sc || (h.sc === cur.sc && (d > cd || (d === cd && fp !== null && (cfp === null || fp < cfp))))) {
+                bag[it.wid] = { it: it, sc: h.sc };
               }
             });
-            /* الأعلى = أعلى نسبة خصم فعليًا، ولو فيه تعادل الأرخص سعرًا */
+            return bag;
+          }
+
+          work.forEach(function (w) {
+            var exactBag = pickPerWh(w.hits.filter(function (h) { return h.ex; }));
+            var guessBag = pickPerWh(w.hits.filter(function (h) { return !h.ex; }));
+            var perWh = {}, guessWh = {};
+            Object.keys(exactBag).forEach(function (wid) { perWh[wid] = exactBag[wid].it; });
+            Object.keys(guessBag).forEach(function (wid) { if (!perWh[wid]) guessWh[wid] = guessBag[wid].it; });
+
+            /* الأعلى = أعلى خصم من المطابقات المؤكدة بس، ولو تعادل الأرخص سعرًا */
             var best = null, bestWh = null;
             Object.keys(perWh).forEach(function (wid) {
               var it = perWh[wid];
@@ -463,15 +508,12 @@
                 best = it; bestWh = wid;
               }
             });
-            var anyWrong = false;
-            Object.keys(perWh).forEach(function (wid) {
-              var itw = perWh[wid];
-              if (w.parts && w.parts.form && itw.form && itw.form !== w.parts.form) anyWrong = true;
-            });
-            if (anyWrong) wrongForm++;
+
             var flag = '';
-            if (!best) { none++; flag = 'مش لاقيه في شيتاتك'; }
-            else if (w.t.titanDisc !== null && w.t.titanDisc !== undefined) {
+            if (!best) {
+              if (w.hits.length) { review++; flag = 'محتاج مراجعة'; }
+              else { none++; flag = 'مش لاقيه في شيتاتك'; }
+            } else if (w.t.titanDisc !== null && w.t.titanDisc !== undefined) {
               if (Math.abs(w.t.titanDisc - best.discount) <= 0.5) { same++; flag = 'زي تيتان'; }
               else {
                 diff++;
@@ -481,9 +523,9 @@
                 flag = sameSup ? 'نفس المورد — رقم مختلف' : 'مختلف عن تيتان';
               }
             } else { same++; }
-            rowsOut.push({ t: w.t, form: w.parts ? w.parts.form : '', perWh: perWh, best: best, bestWh: bestWh, flag: flag });
+            rowsOut.push({ t: w.t, form: w.parts ? w.parts.form : '', perWh: perWh, guessWh: guessWh, best: best, bestWh: bestWh, flag: flag });
           });
-          paintShortages(out, cols, rowsOut, { same: same, diff: diff, none: none, wrongForm: wrongForm });
+          paintShortages(out, cols, rowsOut, { same: same, diff: diff, none: none, review: review });
         });
       });
     }).catch(function (e) {
@@ -498,20 +540,24 @@
 
     var body = rows.map(function (r) {
       var cells = cols.map(function (w) {
-        var it = r.perWh[w.id];
+        var it = r.perWh[w.id], guess = false;
+        if (!it) { it = r.guessWh[w.id]; guess = !!it; }
         if (!it) return '<td class="sh-cell">—</td>';
         var d = (it.discount === null || it.discount === undefined) ? '—' : (Math.round(it.discount * 100) / 100) + '%';
         var f = finalPriceOf(it);
-        var wrongForm = (r.form && it.form && r.form !== it.form);
-        var ttl = it.name + (wrongForm ? ' — شكل مختلف عن المطلوب' : '');
-        return '<td class="sh-cell" title="' + esc(ttl) + '"><b>' + d + (wrongForm ? '<sup>*</sup>' : '') + '</b>' +
+        if (guess) {
+          return '<td class="sh-cell sh-guess" title="' + esc('اقتراح (مش مؤكد): ' + it.name) + '">~' + d +
+            (f !== null ? '<span class="sh-price">' + fmtPrice(f) + '</span>' : '') + '</td>';
+        }
+        return '<td class="sh-cell" title="' + esc(it.name) + '"><b>' + d + '</b>' +
           (f !== null ? '<span class="sh-price">' + fmtPrice(f) + '</span>' : '') + '</td>';
       }).join('');
       var bestName = '';
       for (var ci = 0; ci < cols.length; ci++) { if (cols[ci].id === r.bestWh) bestName = cols[ci].name; }
       var bestTxt = r.best ? ((Math.round(r.best.discount * 100) / 100) + '% · ' + esc(bestName)) : '—';
-      var titanTxt = (r.t.titanDisc !== null && r.t.titanDisc !== undefined ? (Math.round(r.t.titanDisc * 100) / 100) + '%' : '—') +
-        (r.t.titanSup ? '<span class="sh-price">' + esc(r.t.titanSup) + '</span>' : '');
+      var titanTxt = (r.best && r.t.titanDisc !== null && r.t.titanDisc !== undefined
+        ? (Math.round(r.t.titanDisc * 100) / 100) + '%' : '—') +
+        (r.best && r.t.titanSup ? '<span class="sh-price">' + esc(r.t.titanSup) + '</span>' : '');
       var cls = r.flag === 'مش لاقيه في شيتاتك' ? 'sh-miss' : (r.flag && r.flag !== 'زي تيتان' ? 'sh-diff' : '');
       return '<tr class="' + cls + '"><td class="sh-name">' + esc(r.t.name) + '</td>' + cells +
         '<td class="sh-cell">' + bestTxt + '</td>' +
@@ -520,8 +566,9 @@
     }).join('');
 
     out.innerHTML = '<p class="sub">' + arNum(rows.length) + ' صنف · زي تيتان ' + arNum(counts.same) +
-      ' · مختلف ' + arNum(counts.diff) + ' · مش لاقيه ' + arNum(counts.none) +
-      (counts.wrongForm ? ' · <span class="sh-note">* الشكل مختلف عن المطلوب</span>' : '') + '</p>' +
+      ' · مختلف ' + arNum(counts.diff) + ' · محتاج مراجعة ' + arNum(counts.review || 0) +
+      ' · مش لاقيه ' + arNum(counts.none) +
+      (counts.review ? ' · <span class="sh-note">~ أرقام تقريبية للمراجعة بس، مش توصية</span>' : '') + '</p>' +
       '<div class="mx-wrap"><table class="mx"><thead>' + head + '</thead><tbody>' + body + '</tbody></table></div>';
   }
 
@@ -1370,7 +1417,7 @@
                 form: (P.signatureOf(nm) || {}).form || '',
                 nums: (nm.match(/[0-9]+(?:[.][0-9]+)?/g) || []).map(Number),
                 ws: nm.split(/[^\p{L}\p{N}]+/u).map(function (w) {
-                  return { sk: P.translitSkeleton(w), soft: P.translitSoft(w) };
+                  return { raw: w, sk: P.translitSkeleton(w), soft: P.translitSoft(w) };
                 }).filter(function (x) { return x.sk.length >= 3; })
               });
             });
