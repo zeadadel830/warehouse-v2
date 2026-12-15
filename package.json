@@ -1,0 +1,13 @@
+{
+  "name": "warehouse-discounts-app",
+  "version": "2.13.0",
+  "private": true,
+  "description": "Android wrapper for the warehouse discounts tool",
+  "dependencies": {
+    "@capacitor/android": "^6.2.4",
+    "@capacitor/cli": "^6.2.4",
+    "@capacitor/core": "^6.2.4",
+    "javascript-obfuscator": "^5.12.0",
+    "terser": "^5.51.4"
+  }
+}
