@@ -951,7 +951,7 @@
     var p = normPhone(phone);
     if (!p) { licPaint('ask'); return Promise.resolve(false); }
     if (isOwnerUser() || p === OWNER_PHONE) {
-      licCacheSet(p); licPaint('ok'); return Promise.resolve(true);
+      licCacheSet(p); licPaint('ok'); paint(); return Promise.resolve(true);
     }
     var dev = devId();
     return S.fs.collection('licenses').doc(p).get().then(function (snap) {
@@ -963,7 +963,7 @@
       if (bound && bound !== dev) {
         licPaint('other'); return false;
       }
-      licCacheSet(p); licPaint('ok');
+      licCacheSet(p); licPaint('ok'); paint();
       if (!bound) {
         S.fs.collection('licenses').doc(p).update({ deviceId: dev, lastSeen: Date.now() }).catch(function () { void 0; });
       } else {
