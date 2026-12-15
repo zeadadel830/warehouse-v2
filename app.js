@@ -6,7 +6,7 @@
   var DB = window.WHDB;
 
   var APP_VERSION = '2.19.0';
-  var APP_EDITS = 97;
+  var APP_EDITS = 98;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -3105,9 +3105,64 @@
     return out.length ? out : namesFromOcrText(fallbackText || '');
   }
 
+  /* ---------- قراءة أسماء الأصناف من صورة: نقطة واحدة ----------
+     READ_API = عنوان السيرفر الوسيط. أي مفتاح (Gemini أو غيره) يبقى على السيرفر،
+     ممنوع أي مفتاح جوه الصفحة. العقد: POST JSON {image: dataURL, kind:'order'}
+     ويرجّع {names:[ "...", ... ]} أو {items:[{name}]}.
+     لو READ_API فاضي: القراءة محليًا بمحرك المتصفح (tesseract). */
+  var READ_API = '';
+
+  function imageToDataUrl(file) {
+    return new Promise(function (resolve, reject) {
+      var fr = new FileReader();
+      fr.onload = function () { resolve(String(fr.result || '')); };
+      fr.onerror = function () { reject(new Error('مش قادر أقرا الملف')); };
+      fr.readAsDataURL(file);
+    });
+  }
+
+  function readOrderNames(file) {
+    if (READ_API) {
+      return imageToDataUrl(file).then(function (dataUrl) {
+        return fetch(READ_API, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ image: dataUrl, kind: 'order' })
+        });
+      }).then(function (r) {
+        if (!r.ok) throw new Error('سيرفر القراءة رجّع ' + r.status);
+        return r.json();
+      }).then(function (j) {
+        var list = (j && (j.names || j.items)) || [];
+        var names = list.map(function (x) { return typeof x === 'string' ? x : ((x && x.name) || ''); })
+          .filter(function (n) { return n && n.length > 2; });
+        if (!names.length) throw new Error('سيرفر القراءة مارجّعش أسماء');
+        return names;
+      });
+    }
+    return readOrderNamesLocal(file);
+  }
+
   function runOrderOcr(file) {
     var note = document.getElementById('ord-upload-note');
     showBusy('بنجهّز الصورة…');
+    readOrderNames(file).then(function (names) {
+      hideBusy();
+      if (!names.length) {
+        showError('الصورة مش واضحة', 'مقدرتش أطلع أسماء أصناف من الصورة دي. صوّر أقرب أو أوضح، أو ارفع PDF فيه نص.', '');
+        return;
+      }
+      return matchScannedNames(names).then(function (rows) {
+        state.orderScan = { rows: rows, text: '' };
+        go('order-scan');
+      });
+    }).catch(function (e) {
+      hideBusy();
+      reportFailure('قراءة صورة الطلبية', e);
+    });
+  }
+
+  function readOrderNamesLocal(file) {
     var prepped = null;
     prepOrderImage(file).then(function (prep) {
       prepped = prep;
@@ -3135,19 +3190,7 @@
           });
         });
       }
-      var names = namesFromOcrWords(words, text);
-      hideBusy();
-      if (!names.length) {
-        showError('الصورة مش واضحة', 'مقدرتش أطلع أسماء أصناف من الصورة دي. صوّر أقرب أو أوضح، أو ارفع PDF فيه نص.', text.slice(0, 300));
-        return;
-      }
-      return matchScannedNames(names).then(function (rows) {
-        state.orderScan = { rows: rows, text: text };
-        go('order-scan');
-      });
-    }).catch(function (e) {
-      hideBusy();
-      reportFailure('قراءة صورة الطلبية', e);
+      return namesFromOcrWords(words, text);
     });
   }
 
@@ -3221,13 +3264,30 @@
               if (y.final === null) return -1;
               return x.final - y.final;
             });
-            var strong = w.best.sc >= 700 || (w.best.sc >= 520 && cells.length > 0);
+            var strong = w.best.sc >= 700 && strictSameName(w.raw, bestItem.name);
             return { raw: w.raw, key: P.normalize(w.raw) || w.raw, item: bestItem, score: w.best.sc, cells: cells, review: !strong };
           });
           return rows;
         });
       });
     });
+  }
+
+  /* مطابقة متأكدة بس: نفس العلامة + نفس الشكل + نفس الأرقام — أي شك = مراجعة */
+  function strictSameName(qRaw, itemName) {
+    var a = P.signatureOf(qRaw || '');
+    var b = P.signatureOf(itemName || '');
+    if (!a || !b || !a.core || !b.core) return false;
+    if (canonBrand(a.core) !== canonBrand(b.core)) return false;
+    if (a.form && b.form && a.form !== b.form) return false;
+    var qn = (numsParts(qRaw || '').vals) || [];
+    var inN = (numsParts(itemName || '').vals) || [];
+    if (qn.length) {
+      for (var i = 0; i < qn.length; i++) {
+        if (inN.indexOf(qn[i]) === -1) return false;
+      }
+    }
+    return true;
   }
 
   function groupKeyOf(it) {
@@ -3263,7 +3323,7 @@
       }).join('');
       return '<div class="scan-row" data-row="' + key + '">' +
         '<div class="scan-raw">' + esc(r.raw) + '</div>' +
-        '<div class="scan-match">' + esc(P.canonName(r.item.name)) + '</div>' +
+        '<div class="scan-match">' + (r.review ? 'اقتراح (مش مؤكد): ' : '') + esc(P.canonName(r.item.name)) + '</div>' +
         '<div class="scan-prices">' + prices + '</div>' +
         '<button class="mx-copy" data-copy-scan="' + r.item.id + '">نسخ الصنف</button>' + btns +
         '</div>';
