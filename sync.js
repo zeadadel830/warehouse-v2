@@ -973,6 +973,18 @@
   }
 
   /* شاشة إدارة التراخيص — لصاحب الأداة بس */
+  function seenLabel(ts) {
+    if (!ts) return 'لسه ما فتحش';
+    var d = new Date(ts);
+    var now = new Date();
+    var hm = d.toLocaleTimeString('ar-EG', { hour: 'numeric', minute: '2-digit' });
+    var sameDay = d.toDateString() === now.toDateString();
+    var y = new Date(now.getTime() - 86400000);
+    if (sameDay) return 'النهاردة الساعة ' + hm;
+    if (d.toDateString() === y.toDateString()) return 'امبارح الساعة ' + hm;
+    return d.toLocaleDateString('ar-EG');
+  }
+
   function openLicAdmin() {
     var old = document.getElementById('lic-admin');
     if (old && old.parentNode) old.parentNode.removeChild(old);
@@ -980,13 +992,16 @@
     wrap.id = 'lic-admin';
     wrap.className = 'sheet';
     wrap.innerHTML = '<div class="sheet-card">' +
-      '<div class="sheet-head"><div class="sheet-title">تفعيل الأرقام</div>' +
+      '<div class="sheet-head"><div class="sheet-title">التراخيص</div>' +
       '<button class="lic-btn ghost" id="lic-x" type="button">إغلاق</button></div>' +
-      '<p class="small muted">اكتب رقم الموبايل واضغط تفعيل. «فك ربط الجهاز» بيفتح الرقم لموبايل جديد.</p>' +
-      '<input class="input plain" id="lic-phone2" inputmode="tel" placeholder="01xxxxxxxxx" autocomplete="off" />' +
-      '<div class="btn-row"><button class="btn small" id="lic-on" type="button">تفعيل</button>' +
-      '<button class="btn soft small" id="lic-off" type="button">إيقاف</button>' +
-      '<button class="btn soft small" id="lic-unbind" type="button">فك ربط الجهاز</button></div>' +
+      '<div id="lic-count" class="small muted" style="margin-bottom:8px">…</div>' +
+      '<button class="btn small" id="lic-add" type="button" style="width:100%">إضافة صيدلية جديدة</button>' +
+      '<div id="lic-form" style="display:none;margin-top:10px">' +
+        '<input class="input plain" id="lic-name" placeholder="اسم الصيدلية" autocomplete="off" />' +
+        '<input class="input plain" id="lic-phone2" inputmode="tel" placeholder="رقم الصيدلية — 01xxxxxxxxx" autocomplete="off" />' +
+        '<div class="btn-row"><button class="btn small" id="lic-save" type="button">حفظ وتفعيل</button>' +
+        '<button class="btn soft small" id="lic-cancel2" type="button">إلغاء</button></div>' +
+      '</div>' +
       '<div id="lic-res" class="small muted"></div>' +
       '<div id="lic-list" class="small"></div></div>';
     document.body.appendChild(wrap);
@@ -994,32 +1009,53 @@
     wrap.querySelector('#lic-x').addEventListener('click', closeIt);
     wrap.addEventListener('click', function (e) { if (e.target === wrap) closeIt(); });
     var res = wrap.querySelector('#lic-res');
+    var form = wrap.querySelector('#lic-form');
+    wrap.querySelector('#lic-add').addEventListener('click', function () {
+      form.style.display = form.style.display === 'none' ? 'block' : 'none';
+      try { wrap.querySelector('#lic-name').focus(); } catch (e) { void e; }
+    });
+    wrap.querySelector('#lic-cancel2').addEventListener('click', function () { form.style.display = 'none'; });
 
     function paintList() {
       var box = wrap.querySelector('#lic-list');
+      var cnt = wrap.querySelector('#lic-count');
       box.textContent = 'بنقرا الأرقام…';
       S.fs.collection('licenses').get().then(function (qs) {
         var rows = [];
         qs.forEach(function (doc) {
           var d = doc.data() || {};
-          rows.push({ phone: doc.id, active: d.active !== false, dev: d.deviceId || '', seen: d.lastSeen || 0 });
+          rows.push({ phone: doc.id, name: d.name || '', active: d.active !== false, dev: d.deviceId || '', seen: d.lastSeen || 0 });
         });
         rows.sort(function (a, b) { return b.seen - a.seen; });
-        if (!rows.length) { box.textContent = 'مفيش أرقام متسجلة.'; return; }
-        box.innerHTML = '<div style="margin-top:10px;border-top:1px solid #e6ece9"></div>' + rows.map(function (r) {
-          var when = r.seen ? new Date(r.seen).toLocaleDateString('ar-EG') : '—';
-          return '<div style="display:flex;gap:8px;align-items:center;justify-content:space-between;padding:8px 0;border-bottom:1px solid #f0f4f2">' +
-            '<div><b dir="ltr">' + esc(r.phone) + '</b>' +
-            '<div class="muted">' + (r.active ? 'مفعّل' : 'موقوف') + ' · آخر فتح: ' + esc(when) +
-            ' · جهاز: ' + esc(r.dev ? r.dev.slice(-6) : 'مش مربوط') + '</div></div>' +
-            '<button class="btn soft small" data-unbind="' + esc(r.phone) + '" type="button">فك الربط</button></div>';
+        cnt.textContent = rows.length + ' مستخدم' + (rows.length === 1 ? '' : 'ين');
+        if (!rows.length) { box.textContent = 'مفيش صيدليات متسجلة.'; return; }
+        box.innerHTML = rows.map(function (r) {
+          return '<div style="padding:10px 0;border-bottom:1px solid #f0f4f2">' +
+            '<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px">' +
+              '<div><b>' + esc(r.name || 'من غير اسم') + '</b>' +
+                '<div class="muted" dir="ltr" style="text-align:right">' + esc(r.phone) + '</div>' +
+                '<div class="muted">آخر ظهور: ' + esc(seenLabel(r.seen)) + '</div>' +
+                '<div class="muted">' + (r.active ? 'مفعّل' : 'موقوف') + ' · جهاز: ' + esc(r.dev ? r.dev.slice(-6) : 'مش مربوط') + '</div>' +
+              '</div>' +
+              '<div style="display:flex;flex-direction:column;gap:6px">' +
+                '<button class="btn soft small" data-act="toggle" data-p="' + esc(r.phone) + '" data-a="' + (r.active ? '0' : '1') + '" type="button">' + (r.active ? 'إيقاف' : 'تفعيل') + '</button>' +
+                '<button class="btn soft small" data-act="unbind" data-p="' + esc(r.phone) + '" type="button">فك ربط الجهاز</button>' +
+                '<button class="btn soft small" data-act="del" data-p="' + esc(r.phone) + '" type="button">حذف</button>' +
+              '</div>' +
+            '</div></div>';
         }).join('');
-        Array.prototype.forEach.call(box.querySelectorAll('[data-unbind]'), function (b) {
+        Array.prototype.forEach.call(box.querySelectorAll('[data-act]'), function (b) {
           b.addEventListener('click', function () {
-            var p = b.getAttribute('data-unbind');
-            res.textContent = 'بنفك الربط…';
-            S.fs.collection('licenses').doc(p).update({ deviceId: '' }).then(function () {
-              res.textContent = 'اتفك ربط الجهاز: ' + p;
+            var p = b.getAttribute('data-p');
+            var act = b.getAttribute('data-act');
+            if (act === 'del' && !window.confirm('تحذف ' + p + ' من التراخيص؟')) return;
+            res.textContent = 'بننفذ…';
+            var job;
+            if (act === 'unbind') job = S.fs.collection('licenses').doc(p).update({ deviceId: '' });
+            else if (act === 'toggle') job = S.fs.collection('licenses').doc(p).update({ active: b.getAttribute('data-a') === '1', updatedAt: Date.now() });
+            else job = S.fs.collection('licenses').doc(p).delete();
+            job.then(function () {
+              res.textContent = act === 'del' ? 'اتحذف: ' + p : (act === 'unbind' ? 'اتفك الربط: ' + p : 'اتغيّرت الحالة: ' + p);
               paintList();
             }).catch(function (e) { res.textContent = 'مش قادر: ' + msgOf(e); });
           });
@@ -1027,27 +1063,21 @@
       }).catch(function (e) { box.textContent = 'مش قادر أقرا الأرقام: ' + msgOf(e); });
     }
 
-    function apply(active) {
+    wrap.querySelector('#lic-save').addEventListener('click', function () {
+      var nm = String(wrap.querySelector('#lic-name').value || '').trim();
       var p = normPhone(wrap.querySelector('#lic-phone2').value);
+      if (!nm) { res.textContent = 'اكتب اسم الصيدلية.'; return; }
       if (!p || p.length < 9) { res.textContent = 'اكتب رقم صح.'; return; }
       res.textContent = 'بنحفظ…';
       S.fs.collection('licenses').doc(p).set({
-        phone: p, active: active, updatedAt: Date.now()
+        name: nm, phone: p, active: true, deviceId: '', updatedAt: Date.now()
       }, { merge: true }).then(function () {
-        res.textContent = (active ? 'اتفعّل: ' : 'اتوقف: ') + p;
+        res.textContent = 'اتضافت: ' + nm + ' — ' + p;
+        form.style.display = 'none';
+        wrap.querySelector('#lic-name').value = '';
+        wrap.querySelector('#lic-phone2').value = '';
         paintList();
       }).catch(function (e) { res.textContent = 'مش قادر أحفظ: ' + msgOf(e); });
-    }
-    wrap.querySelector('#lic-on').addEventListener('click', function () { apply(true); });
-    wrap.querySelector('#lic-off').addEventListener('click', function () { apply(false); });
-    wrap.querySelector('#lic-unbind').addEventListener('click', function () {
-      var p = normPhone(wrap.querySelector('#lic-phone2').value);
-      if (!p) { res.textContent = 'اكتب الرقم الأول.'; return; }
-      res.textContent = 'بنفك الربط…';
-      S.fs.collection('licenses').doc(p).update({ deviceId: '' }).then(function () {
-        res.textContent = 'اتفك ربط الجهاز: ' + p;
-        paintList();
-      }).catch(function (e) { res.textContent = 'مش قادر: ' + msgOf(e); });
     });
     paintList();
   }
