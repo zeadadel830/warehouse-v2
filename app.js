@@ -6,7 +6,7 @@
   var DB = window.WHDB;
 
   var APP_VERSION = '2.19.0';
-  var APP_EDITS = 90;
+  var APP_EDITS = 91;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -3149,7 +3149,9 @@
         var d = (c.disc === null || c.disc === undefined) ? null : Number(c.disc);
         return '<td>' + (d === null || isNaN(d) ? '—' : esc(fmtPct(d))) + '</td>';
       }).join('');
-      return '<tr><td class="mx-name" style="width:44%;white-space:normal;line-height:1.4"><span class="mx-seq">' + fmtInt(i + 1) + '</span> ' + esc(nm) + '</td>' + cells + '</tr>';
+      return '<tr><td class="mx-name" style="width:44%;line-height:1.35">' +
+        '<span class="mx-seq">' + fmtInt(i + 1) + '</span> ' +
+        '<span title="' + esc(nm) + '" style="display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden">' + esc(nm) + '</span></td>' + cells + '</tr>';
     }).join('');
     main.innerHTML = dbBanner() +
       '<h1>الطلبية خلصت</h1>' +
