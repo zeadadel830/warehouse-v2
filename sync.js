@@ -860,6 +860,9 @@
     try { localStorage.removeItem(LIC_KEY); } catch (e) { void e; }
   }
   function licPhone() { var c = licCacheGet(); return c ? c.phone : ''; }
+  function isOwnerUser() {
+    return !!(S.user && String(S.user.email || '').toLowerCase() === OWNER_EMAIL);
+  }
 
   /* رابط واتساب مصمم التطبيق برسالة جاهزة */
   function waHref(phone) {
@@ -939,7 +942,7 @@
   function licCheck(phone) {
     var p = normPhone(phone);
     if (!p) { licPaint('ask'); return Promise.resolve(false); }
-    if (S.user && String(S.user.email || '').toLowerCase() === OWNER_EMAIL) {
+    if (isOwnerUser()) {
       licCacheSet(p); licPaint('ok'); return Promise.resolve(true);
     }
     var dev = devId();
@@ -1120,7 +1123,7 @@
 
     Promise.all([loadIndex(), loadPending()]).then(function () {
       paint();
-      if (!licPhone()) licPaint('ask');
+      if (!licPhone() && !isOwnerUser()) licPaint('ask');
       S.auth.onAuthStateChanged(function (user) {
         S.user = user || null;
         if (!user) {
