@@ -727,7 +727,7 @@
         };
         if (isMobileLike()) opts.redirect_uri = location.origin + location.pathname;
         /* لو نافذة جوجل علّقت (إعدادات ناقصة مثلًا) منستناش للأبد */
-        var to = setTimeout(function () { reject(new Error('GIS_NO_TOKEN')); }, 12000);
+        var to = setTimeout(function () { reject(new Error('GIS_NO_TOKEN')); }, 6000);
         var tc = window.google.accounts.oauth2.initTokenClient(opts);
         tc.requestAccessToken();
       });
