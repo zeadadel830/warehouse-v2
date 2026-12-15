@@ -820,86 +820,154 @@
     });
   }
 
-  /* ---------- الترخيص (تفعيل الحساب) ---------- */
+  /* ---------- الترخيص (تفعيل برقم الموبايل) ---------- */
   var OWNER_EMAIL = 'zeadadel830@gmail.com';
   var LIC_KEY = 'lic_v1';
+  var DEV_KEY = 'dev_id_v1';
   var LIC_DAYS = 7;
+
+  function devId() {
+    try {
+      var d = localStorage.getItem(DEV_KEY);
+      if (!d) {
+        d = 'd' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+        localStorage.setItem(DEV_KEY, d);
+      }
+      return d;
+    } catch (e) { return 'd0'; }
+  }
+
+  /* توحيد شكل الرقم: 01xxxxxxxxx */
+  function normPhone(p) {
+    var s = String(p || '').replace(/[^\d+]/g, '');
+    if (s.indexOf('+20') === 0) s = '0' + s.slice(3);
+    else if (s.indexOf('0020') === 0) s = '0' + s.slice(4);
+    else if (s.indexOf('20') === 0 && s.length === 12) s = '0' + s.slice(2);
+    else if (s.length === 10 && s.charAt(0) === '1') s = '0' + s;
+    return s;
+  }
 
   function licCacheGet() {
     try {
       var o = JSON.parse(localStorage.getItem(LIC_KEY) || 'null');
-      return o && o.email ? o : null;
+      return o && o.phone ? o : null;
     } catch (e) { return null; }
   }
-  function licCacheSet(email) {
-    try { localStorage.setItem(LIC_KEY, JSON.stringify({ email: email, ts: Date.now() })); } catch (e) { void e; }
+  function licCacheSet(phone) {
+    try { localStorage.setItem(LIC_KEY, JSON.stringify({ phone: phone, ts: Date.now() })); } catch (e) { void e; }
   }
   function licCacheClear() {
     try { localStorage.removeItem(LIC_KEY); } catch (e) { void e; }
   }
+  function licPhone() { var c = licCacheGet(); return c ? c.phone : ''; }
 
   /* رابط واتساب مصمم التطبيق برسالة جاهزة */
-  function waHref(mail) {
+  function waHref(phone) {
     var msg = 'التطبيق مش مفعّل عندي، عايز أفعّل حسابي';
-    if (mail) msg += ' — ' + mail;
+    if (phone) msg += ' — رقمي: ' + phone;
     return 'https://wa.me/201091555008?text=' + encodeURIComponent(msg);
   }
 
-  /* شاشة القفل: بتغطي التطبيق كله لما الحساب مش مفعّل */
-  function licPaint(state, msg) {
+  function licCard(html) {
     var el = document.getElementById('lic-gate');
-    if (state === 'ok') { if (el && el.parentNode) el.parentNode.removeChild(el); return; }
     if (!el) {
       el = document.createElement('div');
       el.id = 'lic-gate';
       document.body.appendChild(el);
     }
-    var mail = (S.user && S.user.email) ? S.user.email : '';
-    el.innerHTML = '<div class="lic-card">' +
-      '<div class="lic-ico">🔒</div>' +
-      '<h2>التطبيق مش مفعّل</h2>' +
-      '<p>' + esc(msg || 'كلم صاحب الأداة عشان يفعّل حسابك.') + '</p>' +
-      (mail ? '<p class="lic-mail">' + esc(mail) + '</p>' : '') +
-      '<button class="lic-btn" id="lic-retry" type="button">حاول تاني</button>' +
-      '<a class="lic-btn wa" id="lic-wa" href="' + waHref(mail) + '" target="_blank" rel="noopener" ' +
-        'style="display:block;text-align:center;text-decoration:none;background:#25d366;color:#fff;line-height:1.6">تواصل مع مصمم التطبيق</a>' +
-      '<button class="lic-btn ghost" id="lic-out" type="button">خروج من الحساب</button>' +
-      '</div>';
-    var r = document.getElementById('lic-retry');
-    if (r) r.addEventListener('click', function () {
-      if (!S.user) return;
-      setStatus('busy', 'بنراجع التفعيل…');
-      checkLicense(S.user);
-    });
-    var o = document.getElementById('lic-out');
-    if (o) o.addEventListener('click', function () { signOut(); });
+    el.innerHTML = '<div class="lic-card">' + html + '</div>';
+    return el;
   }
 
-  /* بيقرا مستند واحد بس: licenses/{email} — زي ما القواعد بتسمح */
-  function checkLicense(user) {
-    var email = String((user && user.email) || '').toLowerCase();
-    if (!email) { licPaint('locked', 'الحساب ده مش فيه إيميل.'); return Promise.resolve(false); }
-    if (email === OWNER_EMAIL) { licCacheSet(email); licPaint('ok'); return Promise.resolve(true); }
-    return S.fs.collection('licenses').doc(email).get().then(function (snap) {
-      var d = snap && snap.exists ? (snap.data() || {}) : null;
-      var okDoc = !!(d && d.active !== false && String(d.email || '').toLowerCase() === email);
-      if (okDoc) { licCacheSet(email); licPaint('ok'); return true; }
+  /* شاشة إدخال الرقم / شاشة القفل */
+  function licPaint(state, msg) {
+    if (state === 'ok') {
+      var old = document.getElementById('lic-gate');
+      if (old && old.parentNode) old.parentNode.removeChild(old);
+      return;
+    }
+    var ph = licPhone();
+
+    if (state === 'ask') {
+      licCard('<div class="lic-ico">📱</div>' +
+        '<h2>ادخل برقم موبايلك</h2>' +
+        '<p>اكتب رقم الموبايل اللي مفعّل عند صاحب الأداة.</p>' +
+        '<input class="input plain" id="lic-phone" inputmode="tel" placeholder="01xxxxxxxxx" autocomplete="off" />' +
+        '<div id="lic-res" class="small muted" style="min-height:18px"></div>' +
+        '<button class="lic-btn" id="lic-go" type="button">دخول</button>' +
+        '<a class="lic-btn wa" id="lic-wa" href="' + waHref(ph) + '" target="_blank" rel="noopener" ' +
+          'style="display:block;text-align:center;text-decoration:none;background:#25d366;color:#fff;line-height:1.6">تواصل مع مصمم التطبيق</a>');
+      var inp = document.getElementById('lic-phone');
+      var res = document.getElementById('lic-res');
+      function go() {
+        var v = normPhone(inp.value);
+        if (v.length < 9) { res.textContent = 'اكتب رقم صح.'; return; }
+        res.textContent = 'بنتأكد من الرقم…';
+        licCheck(v);
+      }
+      document.getElementById('lic-go').addEventListener('click', go);
+      inp.addEventListener('keydown', function (e) { if (e.key === 'Enter') go(); });
+      try { inp.focus(); } catch (e) { void e; }
+      return;
+    }
+
+    var title = state === 'other' ? 'الرقم مربوط بجهاز تاني' : 'الرقم ده مش مفعّل';
+    var body = msg || (state === 'other'
+      ? 'الرقم ده متسجل على موبايل تاني. كلم صاحب التطبيق عشان يفك الربط.'
+      : 'كلم صاحب الأداة عشان يفعّل الرقم.');
+    licCard('<div class="lic-ico">🔒</div>' +
+      '<h2>' + esc(title) + '</h2>' +
+      '<p>' + esc(body) + '</p>' +
+      (ph ? '<p class="lic-mail">' + esc(ph) + '</p>' : '') +
+      '<button class="lic-btn" id="lic-retry" type="button">حاول تاني</button>' +
+      '<a class="lic-btn wa" id="lic-wa" href="' + waHref(ph) + '" target="_blank" rel="noopener" ' +
+        'style="display:block;text-align:center;text-decoration:none;background:#25d366;color:#fff;line-height:1.6">تواصل مع مصمم التطبيق</a>' +
+      '<button class="lic-btn ghost" id="lic-out" type="button">خروج من الحساب</button>');
+    var r = document.getElementById('lic-retry');
+    if (r) r.addEventListener('click', function () {
+      setStatus('busy', 'بنراجع التفعيل…');
+      licCheck(licPhone());
+    });
+    var o = document.getElementById('lic-out');
+    if (o) o.addEventListener('click', function () {
       licCacheClear();
-      licPaint('locked');
-      return false;
+      licPaint('ask');
+    });
+  }
+
+  /* بيقرا مستند واحد بس: licenses/{phone} */
+  function licCheck(phone) {
+    var p = normPhone(phone);
+    if (!p) { licPaint('ask'); return Promise.resolve(false); }
+    if (S.user && String(S.user.email || '').toLowerCase() === OWNER_EMAIL) {
+      licCacheSet(p); licPaint('ok'); return Promise.resolve(true);
+    }
+    var dev = devId();
+    return S.fs.collection('licenses').doc(p).get().then(function (snap) {
+      var d = snap && snap.exists ? (snap.data() || {}) : null;
+      if (!d || d.active === false) {
+        licCacheClear(); licPaint('locked'); return false;
+      }
+      var bound = String(d.deviceId || '');
+      if (bound && bound !== dev) {
+        licPaint('other'); return false;
+      }
+      licCacheSet(p); licPaint('ok');
+      if (!bound) {
+        S.fs.collection('licenses').doc(p).update({ deviceId: dev, lastSeen: Date.now() }).catch(function () { void 0; });
+      } else {
+        S.fs.collection('licenses').doc(p).update({ lastSeen: Date.now() }).catch(function () { void 0; });
+      }
+      return true;
     }).catch(function (e) {
-      /* القواعد بترفض قراءة مستند مش موجود = الحساب مش مفعّل (مش أوفلاين) */
       var code = String((e && (e.code || e.message)) || '');
       if (/permission-denied|insufficient/i.test(code)) {
-        licCacheClear();
-        licPaint('locked');
-        return false;
+        licCacheClear(); licPaint('locked'); return false;
       }
-      /* مفيش نت: بنشتغل بالتفعيل المحفوظ 7 أيام */
       var c = licCacheGet();
-      var fresh = c && c.email === email && (Date.now() - (c.ts || 0)) < LIC_DAYS * 86400000;
+      var fresh = c && c.phone === p && (Date.now() - (c.ts || 0)) < LIC_DAYS * 86400000;
       if (fresh) { licPaint('ok'); return true; }
-      licPaint('offline', 'محتاج نت عشان نتأكد من التفعيل. جرّب تاني لما النت يرجع.');
+      licPaint('locked', 'محتاج نت عشان نتأكد من التفعيل. جرّب تاني لما النت يرجع.');
       return false;
     });
   }
@@ -912,32 +980,76 @@
     wrap.id = 'lic-admin';
     wrap.className = 'sheet';
     wrap.innerHTML = '<div class="sheet-card">' +
-      '<div class="sheet-head"><div class="sheet-title">تفعيل الحسابات</div>' +
+      '<div class="sheet-head"><div class="sheet-title">تفعيل الأرقام</div>' +
       '<button class="lic-btn ghost" id="lic-x" type="button">إغلاق</button></div>' +
-      '<p class="small muted">اكتب إيميل الصيدلي زي ما هو، واضغط تفعيل. الإيقاف بيقفل التطبيق عليه.</p>' +
-      '<input class="input plain" id="lic-email" placeholder="name@example.com" autocomplete="off" />' +
+      '<p class="small muted">اكتب رقم الموبايل واضغط تفعيل. «فك ربط الجهاز» بيفتح الرقم لموبايل جديد.</p>' +
+      '<input class="input plain" id="lic-phone2" inputmode="tel" placeholder="01xxxxxxxxx" autocomplete="off" />' +
       '<div class="btn-row"><button class="btn small" id="lic-on" type="button">تفعيل</button>' +
-      '<button class="btn soft small" id="lic-off" type="button">إيقاف</button></div>' +
-      '<div id="lic-res" class="small muted"></div></div>';
+      '<button class="btn soft small" id="lic-off" type="button">إيقاف</button>' +
+      '<button class="btn soft small" id="lic-unbind" type="button">فك ربط الجهاز</button></div>' +
+      '<div id="lic-res" class="small muted"></div>' +
+      '<div id="lic-list" class="small"></div></div>';
     document.body.appendChild(wrap);
     function closeIt() { if (wrap.parentNode) wrap.parentNode.removeChild(wrap); }
     wrap.querySelector('#lic-x').addEventListener('click', closeIt);
     wrap.addEventListener('click', function (e) { if (e.target === wrap) closeIt(); });
+    var res = wrap.querySelector('#lic-res');
+
+    function paintList() {
+      var box = wrap.querySelector('#lic-list');
+      box.textContent = 'بنقرا الأرقام…';
+      S.fs.collection('licenses').get().then(function (qs) {
+        var rows = [];
+        qs.forEach(function (doc) {
+          var d = doc.data() || {};
+          rows.push({ phone: doc.id, active: d.active !== false, dev: d.deviceId || '', seen: d.lastSeen || 0 });
+        });
+        rows.sort(function (a, b) { return b.seen - a.seen; });
+        if (!rows.length) { box.textContent = 'مفيش أرقام متسجلة.'; return; }
+        box.innerHTML = '<div style="margin-top:10px;border-top:1px solid #e6ece9"></div>' + rows.map(function (r) {
+          var when = r.seen ? new Date(r.seen).toLocaleDateString('ar-EG') : '—';
+          return '<div style="display:flex;gap:8px;align-items:center;justify-content:space-between;padding:8px 0;border-bottom:1px solid #f0f4f2">' +
+            '<div><b dir="ltr">' + esc(r.phone) + '</b>' +
+            '<div class="muted">' + (r.active ? 'مفعّل' : 'موقوف') + ' · آخر فتح: ' + esc(when) +
+            ' · جهاز: ' + esc(r.dev ? r.dev.slice(-6) : 'مش مربوط') + '</div></div>' +
+            '<button class="btn soft small" data-unbind="' + esc(r.phone) + '" type="button">فك الربط</button></div>';
+        }).join('');
+        Array.prototype.forEach.call(box.querySelectorAll('[data-unbind]'), function (b) {
+          b.addEventListener('click', function () {
+            var p = b.getAttribute('data-unbind');
+            res.textContent = 'بنفك الربط…';
+            S.fs.collection('licenses').doc(p).update({ deviceId: '' }).then(function () {
+              res.textContent = 'اتفك ربط الجهاز: ' + p;
+              paintList();
+            }).catch(function (e) { res.textContent = 'مش قادر: ' + msgOf(e); });
+          });
+        });
+      }).catch(function (e) { box.textContent = 'مش قادر أقرا الأرقام: ' + msgOf(e); });
+    }
+
     function apply(active) {
-      var em = String((wrap.querySelector('#lic-email').value || '')).trim().toLowerCase();
-      var res = wrap.querySelector('#lic-res');
-      if (!em || em.indexOf('@') < 1) { res.textContent = 'اكتب إيميل صح.'; return; }
+      var p = normPhone(wrap.querySelector('#lic-phone2').value);
+      if (!p || p.length < 9) { res.textContent = 'اكتب رقم صح.'; return; }
       res.textContent = 'بنحفظ…';
-      S.fs.collection('licenses').doc(em).set({
-        email: em, active: active, updatedAt: Date.now()
+      S.fs.collection('licenses').doc(p).set({
+        phone: p, active: active, updatedAt: Date.now()
       }, { merge: true }).then(function () {
-        res.textContent = (active ? 'اتفعّل: ' : 'اتوقف: ') + em;
-      }).catch(function (e) {
-        res.textContent = 'مش قادر أحفظ: ' + msgOf(e);
-      });
+        res.textContent = (active ? 'اتفعّل: ' : 'اتوقف: ') + p;
+        paintList();
+      }).catch(function (e) { res.textContent = 'مش قادر أحفظ: ' + msgOf(e); });
     }
     wrap.querySelector('#lic-on').addEventListener('click', function () { apply(true); });
     wrap.querySelector('#lic-off').addEventListener('click', function () { apply(false); });
+    wrap.querySelector('#lic-unbind').addEventListener('click', function () {
+      var p = normPhone(wrap.querySelector('#lic-phone2').value);
+      if (!p) { res.textContent = 'اكتب الرقم الأول.'; return; }
+      res.textContent = 'بنفك الربط…';
+      S.fs.collection('licenses').doc(p).update({ deviceId: '' }).then(function () {
+        res.textContent = 'اتفك ربط الجهاز: ' + p;
+        paintList();
+      }).catch(function (e) { res.textContent = 'مش قادر: ' + msgOf(e); });
+    });
+    paintList();
   }
 
   /* ---------- تشغيل ---------- */
@@ -978,21 +1090,23 @@
 
     Promise.all([loadIndex(), loadPending()]).then(function () {
       paint();
+      if (!licPhone()) licPaint('ask');
       S.auth.onAuthStateChanged(function (user) {
         S.user = user || null;
         if (!user) {
           if (S.unsub) { try { S.unsub(); } catch (e) { void e; } S.unsub = null; }
           setStatus('out', '');
           switchAccountDb(null).then(function (ch) { if (ch && ch.switched) reloadUi(); });
+          licCheck(licPhone());
           return;
         }
         switchAccountDb(user.uid).then(function (ch) {
           if (ch && ch.switched) reloadUi();
           return loadPending();
         }).then(function () {
-          return checkLicense(user);
+          return licCheck(licPhone());
         }).then(function (licensed) {
-          if (!licensed) { setStatus('err', 'الحساب مش مفعّل'); return; }
+          if (!licensed) { return; }
           setStatus('ok', 'دوس «اضغط للمزامنة» لما تحب تزامن');
         }).catch(function (e) {
           setStatus('err', msgOf(e));
