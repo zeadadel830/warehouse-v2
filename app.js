@@ -6,7 +6,7 @@
   var DB = window.WHDB;
 
   var APP_VERSION = '2.19.0';
-  var APP_EDITS = 88;
+  var APP_EDITS = 89;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -3044,10 +3044,12 @@
     setTopChip('');
     var data = state.orderScan || { rows: [] };
     var rows = data.rows || [];
-    var ok = rows.filter(function (r) { return !r.review; });
-    var rev = rows.filter(function (r) { return r.review; });
+    var live = rows.filter(function (r) { return !r.done; });
+    var ok = live.filter(function (r) { return !r.review; });
+    var rev = live.filter(function (r) { return r.review; });
+    if (rows.length && !live.length) { renderOrderDone(rows); return; }
     var html = dbBanner() + '<h1>أصناف الطلبية</h1>' +
-      '<p class="sub">قريت ' + fmtInt(rows.length) + ' سطر من الصورة · ' + fmtInt(ok.length) + ' اتطابق مع الشيتات · ' + fmtInt(rev.length) + ' محتاج مراجعة.</p>';
+      '<p class="sub">قريت ' + fmtInt(rows.length) + ' سطر من الصورة · ' + fmtInt(ok.length) + ' اتطابق مع الشيتات · ' + fmtInt(rev.length) + ' محتاج مراجعة · فاضل ' + fmtInt(live.length) + '.</p>';
     if (!rows.length) {
       html += '<div class="empty">مفيش أصناف.</div>';
       main.innerHTML = html;
@@ -3066,7 +3068,7 @@
         '<div class="scan-raw">' + esc(r.raw) + '</div>' +
         '<div class="scan-match">' + esc(P.canonName(r.item.name)) + '</div>' +
         '<div class="scan-prices">' + prices + '</div>' +
-        '<button class="mx-copy" data-copy-scan="' + r.item.id + '">نسخ</button>' + btns +
+        '<button class="mx-copy" data-copy-scan="' + r.item.id + '">نسخ الصنف</button>' + btns +
         '</div>';
     }
     if (ok.length) {
@@ -3083,22 +3085,22 @@
         var k = b.getAttribute('data-ok');
         var row = rows.filter(function (x) { return String(x.key || x.raw) === k; })[0];
         if (!row) return;
+        row.done = 'ok';
         row.review = false;
         row.confirmed = true;
         go('order-scan');
-        toast('تم تأكيد الصنف');
+        toast('اتعتمد: ' + P.canonName((row.item && row.item.name) || row.raw));
       });
     });
     main.querySelectorAll('[data-del-scan]').forEach(function (b) {
       b.addEventListener('click', function () {
         var k = b.getAttribute('data-del-scan');
-        var before = rows.length;
-        rows = rows.filter(function (x) { return String(x.key || x.raw) !== k; });
-        if (rows.length !== before) {
-          state.orderScan.rows = rows;
-          go('order-scan');
-          toast('اتشال من الطلبية (' + fmtInt(rows.length) + ' صنف)');
-        }
+        var row = rows.filter(function (x) { return String(x.key || x.raw) === k; })[0];
+        if (!row) return;
+        row.done = 'del';
+        var left = rows.filter(function (x) { return !x.done; }).length;
+        go('order-scan');
+        toast('اتشال من الطلبية · فاضل ' + fmtInt(left));
       });
     });
     main.querySelectorAll('[data-copy-scan]').forEach(function (b) {
@@ -3111,6 +3113,87 @@
             .catch(function () { toast('مقدرتش أنسخ — جرّب تاني', true); });
         } catch (e) { toast('مقدرتش أنسخ — جرّب تاني', true); }
       });
+    });
+  }
+
+  /* شاشة نهاية الطلبية: جدول عمود لكل مخزن + نسبة الخصم، وزرارين نسخ */
+  function renderOrderDone(rows) {
+    setTopChip('');
+    var doneRows = rows.filter(function (r) { return r.done === 'ok'; });
+    var whs = [];
+    doneRows.forEach(function (r) {
+      (r.cells || []).forEach(function (c) { if (whs.indexOf(c.wh) === -1) whs.push(c.wh); });
+    });
+    function cellOf(r, wh) {
+      var c = (r.cells || []).filter(function (x) { return x.wh === wh; })[0];
+      if (!c) return null;
+      return c;
+    }
+    function bestOf(r) {
+      var best = null;
+      (r.cells || []).forEach(function (c) {
+        var d = (c.disc === null || c.disc === undefined) ? null : Number(c.disc);
+        if (d === null || isNaN(d)) return;
+        if (!best || d > best.disc) best = { disc: d, wh: c.wh };
+      });
+      return best;
+    }
+    var head = '<tr><th class="mx-label">الصنف</th>' + whs.map(function (wh) {
+      return '<th class="mx-store"><span class="mx-wh-name">' + esc(wh) + '</span></th>';
+    }).join('') + '</tr>';
+    var body = doneRows.map(function (r, i) {
+      var nm = P.canonName((r.item && r.item.name) || r.raw);
+      var cells = whs.map(function (wh) {
+        var c = cellOf(r, wh);
+        if (!c) return '<td class="mx-none">—</td>';
+        var d = (c.disc === null || c.disc === undefined) ? null : Number(c.disc);
+        return '<td>' + (d === null || isNaN(d) ? '—' : esc(fmtPct(d))) + '</td>';
+      }).join('');
+      return '<tr><td class="mx-name"><span class="mx-seq">' + fmtInt(i + 1) + '</span> ' + esc(nm) + '</td>' + cells + '</tr>';
+    }).join('');
+    main.innerHTML = dbBanner() +
+      '<h1>الطلبية خلصت</h1>' +
+      '<p class="sub">' + fmtInt(doneRows.length) + ' صنف اتعتمد · ' + fmtInt(rows.filter(function (r) { return r.done === 'del'; }).length) + ' اتشال.</p>' +
+      '<div class="btn-row" style="margin-bottom:10px">' +
+      '<button class="btn small" id="ord-copy-all" type="button">نسخ الطلبية كلها</button>' +
+      '<button class="btn soft small" id="ord-copy-top" type="button">نسخ أعلى خصم</button></div>' +
+      '<div class="mx-wrap"><table class="mx"><thead>' + head + '</thead><tbody>' + body + '</tbody></table></div>' +
+      '<button class="btn soft small" id="ord-back" type="button" style="margin-top:12px">رجوع للأصناف</button>';
+
+    function allText() {
+      var lines = ['الطلبية — ' + fmtInt(doneRows.length) + ' صنف'];
+      doneRows.forEach(function (r, i) {
+        var nm = P.canonName((r.item && r.item.name) || r.raw);
+        var parts = whs.map(function (wh) {
+          var c = cellOf(r, wh);
+          if (!c) return null;
+          var d = (c.disc === null || c.disc === undefined) ? null : Number(c.disc);
+          return d === null || isNaN(d) ? null : (wh + ': ' + fmtPct(d));
+        }).filter(Boolean);
+        lines.push(fmtInt(i + 1) + ') ' + nm + (parts.length ? ' — ' + parts.join(' · ') : ''));
+      });
+      return lines.join('\n');
+    }
+    function topText() {
+      var lines = ['أعلى خصم — ' + fmtInt(doneRows.length) + ' صنف'];
+      doneRows.forEach(function (r, i) {
+        var nm = P.canonName((r.item && r.item.name) || r.raw);
+        var b = bestOf(r);
+        lines.push(fmtInt(i + 1) + ') ' + nm + (b ? ' — ' + b.wh + ': ' + fmtPct(b.disc) : ''));
+      });
+      return lines.join('\n');
+    }
+    function doCopy(fn, label) {
+      try {
+        copyText(fn()).then(function () { toast('اتنسخ: ' + label); })
+          .catch(function () { toast('مقدرتش أنسخ — جرّب تاني', true); });
+      } catch (e) { toast('مقدرتش أنسخ — جرّب تاني', true); }
+    }
+    document.getElementById('ord-copy-all').addEventListener('click', function () { doCopy(allText, 'الطلبية كلها'); });
+    document.getElementById('ord-copy-top').addEventListener('click', function () { doCopy(topText, 'أعلى خصم'); });
+    document.getElementById('ord-back').addEventListener('click', function () {
+      rows.forEach(function (r) { r.done = null; });
+      go('order-scan');
     });
   }
 
