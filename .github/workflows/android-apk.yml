@@ -40,7 +40,8 @@ jobs:
 
       - name: Unpack android project (committed as base64)
         run: |
-          base64 -d android-src.tar.gz.b64 > /tmp/android-src.tgz
+          cat android-src.part1.b64 android-src.part2.b64 android-src.part3.b64 android-src.part4.b64 | base64 -d > /tmp/android-src.tgz
+          wc -c /tmp/android-src.tgz
           tar xzf /tmp/android-src.tgz
           ls -la android | head
 
