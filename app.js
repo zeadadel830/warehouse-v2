@@ -6,7 +6,7 @@
   var DB = window.WHDB;
 
   var APP_VERSION = '2.19.0';
-  var APP_EDITS = 100;
+  var APP_EDITS = 101;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -3110,7 +3110,7 @@
      ممنوع أي مفتاح جوه الصفحة. العقد: POST JSON {image: dataURL, kind:'order'}
      ويرجّع {names:[ "...", ... ]} أو {items:[{name}]}.
      لو READ_API فاضي: القراءة محليًا بمحرك المتصفح (tesseract). */
-  var READ_API = '';
+  var READ_API = 'https://script.google.com/macros/s/AKfycby_lKtfhSDAImkhUtAGOJhILML80p5E-XU6GtidFTQEwS8VEY_6Rc65hHpmY7Ee-OfmNQ/exec';
 
   function imageToDataUrl(file) {
     return new Promise(function (resolve, reject) {
