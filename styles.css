@@ -524,3 +524,4 @@ table.ord .ord-nm { font-weight: 700; }
 .mx .sh-price { display: block; font-size: 12px; color: #6b7280; margin-top: 2px; }
 .mx tr.sh-diff td { background: #fff5f5; }
 .mx tr.sh-miss td { background: #f7f7f7; color: #6b7280; }
+.sub .sh-note { color: #b45309; font-weight: 600; }
