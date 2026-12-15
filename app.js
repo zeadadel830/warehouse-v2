@@ -6,7 +6,7 @@
   var DB = window.WHDB;
 
   var APP_VERSION = '2.19.0';
-  var APP_EDITS = 72;
+  var APP_EDITS = 74;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -404,10 +404,8 @@
       return Promise.resolve();
     }
     return loadSearchCorpus().then(function (corpus) {
-      window.__shDbg = { corpusLen: corpus.length, corpus0: corpus[0] || null };
       return DB.listWarehouses().then(function (whs) {
         var saved = whs.filter(function (w) { return w.status !== 'draft' && !w.__broken; });
-        if (window.__shDbg) window.__shDbg.saved = saved.map(function (w) { return w.id + ':' + w.name; });
         var whById = {};
         saved.forEach(function (w) { whById[w.id] = w; });
         var cols = saved.slice().sort(function (a, b) { return String(a.name).localeCompare(String(b.name), 'ar'); });
@@ -427,7 +425,6 @@
             if (bestSc >= 0) hits.push({ id: it.id, sc: bestSc });
           }
           hits.sort(function (a, b) { return b.sc - a.sc; });
-          if (window.__shDbg) (window.__shDbg.work = window.__shDbg.work || []).push([t.name, hits.length]);
           return { t: t, parts: parts, hits: hits.slice(0, 400) };
         });
 
@@ -454,14 +451,17 @@
                 perWhSc[it.wid] = h.sc;
               }
             });
+            /* الأعلى = أعلى نسبة خصم فعليًا، ولو فيه تعادل الأرخص سعرًا */
             var best = null, bestWh = null;
-            var topSc = -99;
-            Object.keys(perWhSc).forEach(function (wid) { if (perWhSc[wid] > topSc) topSc = perWhSc[wid]; });
             Object.keys(perWh).forEach(function (wid) {
               var it = perWh[wid];
               if (it.discount === null || it.discount === undefined) return;
-              if (perWhSc[wid] !== topSc) return;
-              if (!best || it.discount > best.discount) { best = it; bestWh = wid; }
+              if (!best) { best = it; bestWh = wid; return; }
+              var fp = finalPriceOf(it), cfp = finalPriceOf(best);
+              if (it.discount > best.discount ||
+                (it.discount === best.discount && fp !== null && (cfp === null || fp < cfp))) {
+                best = it; bestWh = wid;
+              }
             });
             var anyWrong = false;
             Object.keys(perWh).forEach(function (wid) {
@@ -473,7 +473,13 @@
             if (!best) { none++; flag = 'مش لاقيه في شيتاتك'; }
             else if (w.t.titanDisc !== null && w.t.titanDisc !== undefined) {
               if (Math.abs(w.t.titanDisc - best.discount) <= 0.5) { same++; flag = 'زي تيتان'; }
-              else { diff++; flag = 'مختلف عن تيتان'; }
+              else {
+                diff++;
+                var tsup = P.normalize(w.t.titanSup || '');
+                var bname = whById[bestWh] ? P.normalize(whById[bestWh].name) : '';
+                var sameSup = !!(tsup && bname && (tsup === bname || tsup.indexOf(bname) >= 0 || bname.indexOf(tsup) >= 0));
+                flag = sameSup ? 'نفس المورد — رقم مختلف' : 'مختلف عن تيتان';
+              }
             } else { same++; }
             rowsOut.push({ t: w.t, form: w.parts ? w.parts.form : '', perWh: perWh, best: best, bestWh: bestWh, flag: flag });
           });
@@ -506,7 +512,7 @@
       var bestTxt = r.best ? ((Math.round(r.best.discount * 100) / 100) + '% · ' + esc(bestName)) : '—';
       var titanTxt = (r.t.titanDisc !== null && r.t.titanDisc !== undefined ? (Math.round(r.t.titanDisc * 100) / 100) + '%' : '—') +
         (r.t.titanSup ? '<span class="sh-price">' + esc(r.t.titanSup) + '</span>' : '');
-      var cls = r.flag === 'مختلف عن تيتان' ? 'sh-diff' : (r.flag === 'مش لاقيه في شيتاتك' ? 'sh-miss' : '');
+      var cls = r.flag === 'مش لاقيه في شيتاتك' ? 'sh-miss' : (r.flag && r.flag !== 'زي تيتان' ? 'sh-diff' : '');
       return '<tr class="' + cls + '"><td class="sh-name">' + esc(r.t.name) + '</td>' + cells +
         '<td class="sh-cell">' + bestTxt + '</td>' +
         '<td class="sh-cell">' + titanTxt + '</td>' +
