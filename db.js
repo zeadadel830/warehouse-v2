@@ -151,6 +151,34 @@
     });
   }
 
+  /* اسم قاعدة البيانات بيتغيّر حسب الحساب: كل حساب له قاعدة لوحده على نفس الجهاز */
+  var dbName = DB_NAME;
+
+  function currentName() { return dbName; }
+
+  function guestName() { return DB_NAME; }
+
+  function nameFor(uid) { return uid ? (DB_NAME + '__' + String(uid).replace(/[^A-Za-z0-9_-]/g, '')) : DB_NAME; }
+
+  /* فتح قاعدة حساب: بيقفل المفتوحة، بينضّف الحالة، وبيفتح الجديدة */
+  function useAccount(uid) {
+    var target = nameFor(uid);
+    if (target === dbName && dbPromise) return Promise.resolve({ switched: false, name: dbName });
+    var prev = dbPromise;
+    dbName = target;
+    dbPromise = null;
+    dbState.schemaVersion = 0;
+    dbState.readOnly = false;
+    dbState.reason = '';
+    dbState.shapeOk = true;
+    var closePrev = prev ? prev.then(function (db) {
+      try { db.close(); } catch (e) { void e; }
+    }).catch(function () { /* لو فشل الفتح الأولاني مش مشكلة */ }) : Promise.resolve();
+    return closePrev.then(function () { return open(); }).then(function () {
+      return { switched: true, name: dbName };
+    });
+  }
+
   function open() {
     if (dbPromise) return dbPromise;
     dbPromise = new Promise(function (resolve, reject) {
@@ -160,7 +188,7 @@
         reject(e);
         return;
       }
-      var req = window.indexedDB.open(DB_NAME, DB_VERSION);
+      var req = window.indexedDB.open(dbName, DB_VERSION);
       req.onupgradeneeded = function () {
         // بنعمل الـstores بس لو مش موجودة — مفيش مسح ولا إعادة إنشاء
         var db = req.result;
@@ -498,6 +526,55 @@
     return Promise.resolve(null);
   }
 
+  /* نقل بيانات القاعدة القديمة (اللي قبل فصل الحسابات) لقاعدة الحساب — مرة واحدة.
+     القاعدة القديمة ما بتتمسحش ولا بتتعدل، بتفضل نسخة احتياطية. */
+  function copyFromGuest(onProgress) {
+    var target = dbName;
+    if (target === DB_NAME) return Promise.resolve({ copied: 0, skipped: 'same-db' });
+    return new Promise(function (resolve, reject) {
+      var req = window.indexedDB.open(DB_NAME, DB_VERSION);
+      req.onerror = function () { resolve({ copied: 0, skipped: 'no-guest' }); };
+      req.onupgradeneeded = function () { resolve({ copied: 0, skipped: 'no-guest' }); };
+      req.onsuccess = function () {
+        var gdb = req.result;
+        try {
+          if (!gdb.objectStoreNames.contains('warehouses')) { gdb.close(); resolve({ copied: 0, skipped: 'no-guest' }); return; }
+        } catch (e) { try { gdb.close(); } catch (e2) { void e2; } resolve({ copied: 0, skipped: 'no-guest' }); return; }
+        var gt = gdb.transaction(['warehouses', 'items'], 'readonly');
+        var whReq = gt.objectStore('warehouses').getAll();
+        var itemReq = gt.objectStore('items').getAll();
+        gt.oncomplete = function () {
+          var whs = whReq.result || [];
+          var items = itemReq.result || [];
+          try { gdb.close(); } catch (e) { void e; }
+          if (!whs.length) { resolve({ copied: 0, skipped: 'empty-guest' }); return; }
+          /* بنكتب في قاعدة الحساب: المخازن الأول، وبعدها الأصناف على دفعات */
+          var i = 0;
+          var CHUNK = 1500;
+          function step() {
+            if (i >= items.length) return Promise.resolve();
+            var slice = items.slice(i, i + CHUNK);
+            i += CHUNK;
+            return run(['items'], 'readwrite', function (t) {
+              var st = t.objectStore('items');
+              slice.forEach(function (it) { st.put(it); });
+            }).then(function () {
+              if (onProgress) onProgress(Math.min(100, Math.round(i / items.length * 100)));
+              return step();
+            });
+          }
+          run(['warehouses'], 'readwrite', function (t) {
+            var st = t.objectStore('warehouses');
+            whs.forEach(function (w) { st.put(w); });
+          }).then(step).then(function () {
+            resolve({ copied: whs.length, items: items.length });
+          }).catch(reject);
+        };
+        gt.onerror = function () { try { gdb.close(); } catch (e) { void e; } resolve({ copied: 0, skipped: 'guest-read-error' }); };
+      };
+    });
+  }
+
   function state() {
     return {
       schemaVersion: dbState.schemaVersion,
@@ -548,6 +625,11 @@
     dictDelete: dictDelete,
     findByCode: findByCode,
     open: open,
+    useAccount: useAccount,
+    nameFor: nameFor,
+    currentName: currentName,
+    guestName: guestName,
+    copyFromGuest: copyFromGuest,
     state: state,
     schemaVersion: SCHEMA_VERSION,
     putWarehouse: putWarehouse,
