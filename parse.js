@@ -734,8 +734,30 @@
     'جل': 'gel', 'gel': 'gel',
     'فوار': 'eff', 'eff': 'eff',
     'بخاخ': 'spray', 'spray': 'spray',
-    'لبوسه': 'supp'
+    'لبوسه': 'supp',
+    /* اختصارات شايعة في شيتات المخازن */
+    'ق': 'tab', 'قر': 'tab', 'اقر': 'tab', 'ت': 'tab',
+    'ك': 'cap', 'كب': 'cap',
+    'ش': 'syr', 'شر': 'syr',
+    'امب': 'amp', 'امبوله': 'amp',
+    'لب': 'supp',
+    'قط': 'drop',
+    'م': 'oint', 'مر': 'oint',
+    'كري': 'cream', 'كر': 'cream',
+    'فواره': 'eff', 'اكياس': 'eff', 'كيس': 'eff'
   };
+
+  /* شكل الصنف من كلمة ممكن يكون ملزوق فيها رقم: «30قرص» أو «10كيس» */
+  function formOfToken(tok) {
+    if (!tok) return '';
+    if (FORM_MAP[tok]) return FORM_MAP[tok];
+    var stripped = String(tok).replace(/[0-9٠-٩.]+/g, '');
+    if (stripped && stripped !== tok && FORM_MAP[stripped]) return FORM_MAP[stripped];
+    /* كلمة ملزوقة في آخرها الشكل: «30قرص» / «10كيس» */
+    var m = String(tok).match(/[0-9٠-٩.]+([\u0600-\u06FFA-Za-z]+)$/);
+    if (m && FORM_MAP[m[1]]) return FORM_MAP[m[1]];
+    return '';
+  }
 
   function unitNorm(u) {
     if (!u) return '';
@@ -773,13 +795,16 @@
     var coreWords = [];
     for (var i = 0; i < tokens.length; i++) {
       var t = tokens[i];
-      if (/[0-9]/.test(t) || FORM_MAP[t]) break;
+      if (/[0-9]/.test(t) || formOfToken(t)) break;
       if (t.length >= 2) coreWords.push(t);
       if (coreWords.length >= 4) break;
     }
     var core = coreWords.join(' ');
     var forms = {};
-    tokens.forEach(function (t) { if (FORM_MAP[t]) forms[FORM_MAP[t]] = 1; });
+    tokens.forEach(function (t) {
+      var f = formOfToken(t);
+      if (f) forms[f] = 1;
+    });
     var formKeys = Object.keys(forms);
     var form = formKeys.length === 1 ? formKeys[0] : '';
     return { core: core, brand: coreWords[0] || '', form: form, nums: numbersSignature(norm), forms: formKeys };
