@@ -6,7 +6,7 @@
   var DB = window.WHDB;
 
   var APP_VERSION = '2.19.0';
-  var APP_EDITS = 78;
+  var APP_EDITS = 79;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -3283,6 +3283,19 @@
   });
 
   /* ---------- بدء ---------- */
+  /* بيندا من المزامنة لما يتغيّر الحساب: بنعيد تحميل المخازن ونرجع للرئيسية */
+  window.WHAppReload = function () {
+    state.searchCorpus = null;
+    state.searchCorpusLoading = null;
+    state.warehouses = [];
+    DB.listWarehouses().then(function (list) {
+      state.warehouses = list;
+      var s = DB.state();
+      state.db = { readOnly: s.readOnly, reason: s.reason, schema: s.schemaVersion };
+      go('home');
+    }).catch(function () { go('home'); });
+  };
+
   function init() {
     paintBadge();
     paintRefresh('ok');
