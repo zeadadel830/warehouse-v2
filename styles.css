@@ -208,11 +208,16 @@ p { margin: 0; line-height: 1.6; }
 }
 .vrefresh {
   position: fixed; bottom: 10px; right: 10px; z-index: 70;
-  width: 42px; height: 42px; border-radius: 999px; border: 0; cursor: pointer;
-  background: #0f6b5a; color: #fff; font-size: 19px; line-height: 1;
+  display: inline-flex; align-items: center; gap: 6px;
+  min-height: 42px; padding: 0 14px; border-radius: 999px; border: 0; cursor: pointer;
+  background: #0f6b5a; color: #fff; font-size: 13px; font-weight: 800; line-height: 1;
   box-shadow: 0 2px 8px rgba(15,107,90,.28); font-family: inherit;
 }
+.vrefresh .vr-ico { font-size: 17px; line-height: 1; display: inline-block; }
 .vrefresh.red { background: #b4392b; box-shadow: 0 2px 8px rgba(180,57,43,.35); }
+.vrefresh.busy { background: #b45309; box-shadow: 0 2px 8px rgba(180,83,9,.3); cursor: progress; }
+.vrefresh.busy .vr-ico { animation: vr-spin 1s linear infinite; }
+@keyframes vr-spin { to { transform: rotate(360deg); } }
 .vrefresh:active { transform: scale(.96); }
 
 /* ---------- شيت / مودال ---------- */
