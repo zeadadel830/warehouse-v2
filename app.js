@@ -6,7 +6,7 @@
   var DB = window.WHDB;
 
   var APP_VERSION = '2.19.0';
-  var APP_EDITS = 64;
+  var APP_EDITS = 65;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -1156,14 +1156,28 @@
     norm.split(' ').forEach(function (w) {
       if (!w || w.length < 2 || /^[0-9.]+$/.test(w)) return;
       var forms = [w].concat(P.aliasForms(w));
+      var group = [];
       forms.forEach(function (f) {
         var sk = P.translitSkeleton(f);
         var sf = P.translitSoft(f);
         if (sk.length < 3) return;
-        words.push({ raw: f, sk: sk, soft: sf });
+        group.push({ raw: f, sk: sk, soft: sf });
       });
+      if (group.length) words.push(group);
     });
     return { words: words, nums: nums };
+  }
+
+  /* الكلمة بتطابق لو أي شكل من أشكالها (نفسها أو مرادفها) طابق */
+  function anyFormMatches(group, it) {
+    for (var g = 0; g < group.length; g++) {
+      var qw = group[g];
+      if (it.n.indexOf(qw.raw) >= 0) return true;
+      for (var w = 0; w < it.ws.length; w++) {
+        if (wordMatches(qw, it.ws[w])) return true;
+      }
+    }
+    return false;
   }
 
   /* مقارنة كلمة بكلمة: الجذر الصوتي متساوي + الحركات قريبة أوي */
@@ -1188,12 +1202,7 @@
         if (qp.nums.length && !qp.nums.every(function (x) { return it.nums.indexOf(x) >= 0; })) continue;
         var ok = true;
         for (var j = 0; j < qp.words.length && ok; j++) {
-          var qw = qp.words[j];
-          var hit = it.n.indexOf(qw.raw) >= 0;
-          for (var w = 0; w < it.ws.length && !hit; w++) {
-            if (wordMatches(qw, it.ws[w])) hit = true;
-          }
-          if (!hit) ok = false;
+          if (!anyFormMatches(qp.words[j], it)) ok = false;
         }
         if (ok) out.push(it.id);
         if (out.length >= 500) break;
@@ -1252,12 +1261,7 @@
           if (qp0.words.length && (!qp0.nums.length || qp0.nums.every(function (x) { return it.nums.indexOf(x) >= 0; }))) {
             var allSk = true;
             for (var si = 0; si < qp0.words.length && allSk; si++) {
-              var qw0 = qp0.words[si];
-              var hitSk = it.n.indexOf(qw0.raw) >= 0;
-              for (var wi2 = 0; wi2 < it.ws.length && !hitSk; wi2++) {
-                if (wordMatches(qw0, it.ws[wi2])) hitSk = true;
-              }
-              if (!hitSk) allSk = false;
+              if (!anyFormMatches(qp0.words[si], it)) allSk = false;
             }
             if (allSk) { sc = 680; tier = 'match'; }
           }
@@ -2563,12 +2567,7 @@
               if (qp2.words.length && (!qp2.nums.length || qp2.nums.every(function (x) { return it.nums.indexOf(x) >= 0; }))) {
                 var allSk2 = true;
                 for (var s2 = 0; s2 < qp2.words.length && allSk2; s2++) {
-                  var qw2 = qp2.words[s2];
-                  var hit2 = it.n.indexOf(qw2.raw) >= 0;
-                  for (var w2 = 0; w2 < it.ws.length && !hit2; w2++) {
-                    if (wordMatches(qw2, it.ws[w2])) hit2 = true;
-                  }
-                  if (!hit2) allSk2 = false;
+                  if (!anyFormMatches(qp2.words[s2], it)) allSk2 = false;
                 }
                 if (allSk2) sc = 650;
               }
