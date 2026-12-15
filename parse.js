@@ -631,6 +631,11 @@
   var LAT_FIX = { p: 'b', v: 'f', c: 'k', q: 'k', j: 'g', x: 'ks', z: 's', y: 'i', w: 'u' };
 
   function translitSkeleton(s) {
+    return translitSoft(s).replace(/[aeiou]/g, '');
+  }
+
+  /* نسخة بتحتفظ بالحركات — بتستخدم عشان نضيّق المطابقة الصوتية */
+  function translitSoft(s) {
     if (!s) return '';
     var t = String(s).toLowerCase();
     t = t.replace(/[\u0600-\u06FF]/g, function (ch) {
@@ -639,8 +644,37 @@
     t = t.replace(/[^a-z]/g, '');
     t = t.replace(/[a-z]/g, function (ch) { return LAT_FIX[ch] || ch; });
     t = t.replace(/(.)\1+/g, '$1');
-    t = t.replace(/[aeiou]/g, '');
     return t;
+  }
+
+  /* أسماء شائعة مكتوبة عربي وإنجليزي — مطابقة مضمونة بدون تخمين صوتي */
+  var ALIAS_PAIRS = [
+    ['بروفين', 'brufen'], ['بنادول', 'panadol'], ['كتافاست', 'catafast'],
+    ['كتافست', 'catafast'], ['اوجمنتين', 'augmentin'], ['فولتارين', 'voltaren'],
+    ['كونجستال', 'congestal'], ['انتينال', 'antinal'], ['فلاجيل', 'flagyl'],
+    ['اموكسيل', 'amoxil'], ['زيثروماكس', 'zithromax'], ['تافانيك', 'tavanic'],
+    ['سيبروكسين', 'ciproxin'], ['نيكسيوم', 'nexium'], ['كونترولوك', 'controloc'],
+    ['موتيليوم', 'motilium'], ['دوجماتيل', 'dogmatil'], ['كتافلام', 'cataflam'],
+    ['بروفين فلو', 'brufen flu'], ['بانادول اكسترا', 'panadol extra'],
+    ['كلاريتين', 'claritine'], ['زيرتك', 'zyrtec'], ['فنتولين', 'ventolin'],
+    ['لوسك', 'losec'], ['انتودين', 'antodine'], ['سبازمو', 'spasmo'],
+    ['ديكلوفين', 'diclofen'], ['سيفوتاكس', 'cefotax'], ['اموكسان', 'amoxan']
+  ];
+  var ALIAS_AR2EN = {};
+  var ALIAS_EN2AR = {};
+  ALIAS_PAIRS.forEach(function (p) {
+    ALIAS_AR2EN[p[0]] = p[1];
+    if (!ALIAS_EN2AR[p[1]]) ALIAS_EN2AR[p[1]] = p[0];
+  });
+
+  /* بدائل الكلمة: نفسها + المرادف في اللغة التانية */
+  function aliasForms(word) {
+    var w = normalize(word);
+    if (!w) return [];
+    var out = [];
+    if (ALIAS_AR2EN[w]) out.push(ALIAS_AR2EN[w]);
+    if (ALIAS_EN2AR[w]) out.push(ALIAS_EN2AR[w]);
+    return out;
   }
 
   /* مفتاح عربي: «بروفين 1 جم أقراص» → «بروفين1جماقراص» */
@@ -663,6 +697,7 @@
     'قراص': 'قرص', 'اقراصه': 'اقراص', 'اقراص': 'اقراص',
     'كبسوله': 'كبسول', 'كبسولات': 'كبسول',
     'ملجم': 'مجم', 'ملليجرام': 'مجم', 'مليجرام': 'مجم', 'ميلليجرام': 'مجم',
+    'مج': 'مجم',
     'مجم': 'مجم', 'mg': 'مجم',
     'جرام': 'جم', 'جم': 'جم', 'gm': 'جم',
     'مللي': 'مل', 'مل': 'مل', 'ml': 'مل',
@@ -758,6 +793,8 @@
     enKeyOf: enKeyOf,
     normalize: normalize,
     translitSkeleton: translitSkeleton,
+    translitSoft: translitSoft,
+    aliasForms: aliasForms,
     searchKeys: searchKeys,
     toNumber: toNumber,
     toDiscount: toDiscount,
