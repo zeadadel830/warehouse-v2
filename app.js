@@ -6,7 +6,7 @@
   var DB = window.WHDB;
 
   var APP_VERSION = '2.19.0';
-  var APP_EDITS = 68;
+  var APP_EDITS = 69;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -184,6 +184,7 @@
     else if (view === 'review') renderReview(opts.wid);
     else if (view === 'compare') renderCompare();
     else if (view === 'warehouses') renderWarehouses();
+    else if (view === 'shortages') renderShortages();
     else if (view === 'order') renderOrder();
     else if (view === 'order-upload') renderOrderUpload();
     else if (view === 'order-scan') renderOrderScan();
@@ -240,6 +241,10 @@
       '<span class="icon">' + ICON_BOX + '</span>' +
       '<h2>رفع شيتات المخازن</h2>' +
       '<p id="home-counts">ارفع شيت كل مخزن، والمخازن المحفوظة تحت.</p></button>' +
+      '<button class="card big" data-go="shortages">' +
+      '<span class="icon">' + ICON_BOX + '</span>' +
+      '<h2>نواقصي</h2>' +
+      '<p>ارفع ملف نواقص النهاردة من تيتان، وتشوف خصم كل صنف في مخازنك.</p></button>' +
       '</div>' +
       '<p class="home-total" id="home-total"></p>' +
       '<p class="foot">كل حاجة بتتحصل جوه المتصفح على الجهاز ده. مفيش ملفات بتترفع على سيرفر، والمخازن اللي ترفعها بتفضل عندك انت بس.</p>';
@@ -268,6 +273,155 @@
     paintHomeCounters();
   }
 
+
+  /* ================= نواقصي: ملف نواقص النهاردة من تيتان ================= */
+  function renderShortages() {
+    setTopChip('');
+    main.innerHTML =
+      '<h1>نواقصي</h1>' +
+      '<p class="sub">ارفع ملف «نواقص النهاردة» من تيتان. بنقرا عمود اسم الصنف بس، وندوّر عليه في شيتات المخازن المحفوظة.</p>' +
+      '<label class="picker" id="picker">' +
+      '<input type="file" id="file-input" accept=".xlsx,.xls,.csv,.txt" />' +
+      '<span class="picker-cta">اختار ملف النواقص</span>' +
+      '<span class="picker-hint">Excel · CSV</span>' +
+      '</label>' +
+      '<div id="sh-out"></div>';
+
+    var input = document.getElementById('file-input');
+    input.addEventListener('change', function () {
+      var f = input.files && input.files[0];
+      if (!f) return;
+      var out = document.getElementById('sh-out');
+      out.innerHTML = '<div class="note">بيقرا الملف…</div>';
+      P.readFile(f).then(function (res) {
+        return runShortages(res.rows || [], out);
+      }).catch(function (e) {
+        out.innerHTML = '<div class="empty">' + esc(e && e.message ? e.message : 'مش قادر أقرا الملف') + '</div>';
+      });
+    });
+  }
+
+  /* أسماء الأصناف من عمود B + أفضل مورد/خصم من تيتان لو موجودين */
+  function titanRows(rows) {
+    var start = 0;
+    for (var i = 0; i < Math.min(rows.length, 8); i++) {
+      var line = (rows[i] || []).join(' ').toLowerCase();
+      if (/drug|item|اسم|صنف/.test(line)) { start = i + 1; break; }
+    }
+    var out = [];
+    for (var r = start; r < rows.length; r++) {
+      var row = rows[r] || [];
+      var raw = row[1];
+      var name = String(raw === undefined || raw === null ? '' : raw).replace(/\s+/g, ' ').trim();
+      if (!name) continue;
+      if (/^(total|الاجمالي|الإجمالي)/i.test(name)) continue;
+      var td = row[7] === undefined || row[7] === null || row[7] === '' ? null : P.toDiscount(row[7]);
+      var sup = String(row[8] === undefined || row[8] === null ? '' : row[8]).trim();
+      out.push({ name: name, titanDisc: td, titanSup: sup });
+    }
+    return out;
+  }
+
+  function runShortages(rows, out) {
+    var list = titanRows(rows);
+    if (!list.length) {
+      out.innerHTML = '<div class="empty">مفيش أسماء أصناف في العمود B من الملف ده.</div>';
+      return Promise.resolve();
+    }
+    return loadSearchCorpus().then(function (corpus) {
+      return DB.listWarehouses().then(function (whs) {
+        var saved = whs.filter(function (w) { return w.status !== 'draft' && !w.__broken; });
+        var whById = {};
+        saved.forEach(function (w) { whById[w.id] = w; });
+        var cols = saved.slice().sort(function (a, b) { return String(a.name).localeCompare(String(b.name), 'ar'); });
+
+        var work = list.map(function (t) {
+          var qp = queryParts(t.name);
+          var hits = [];
+          if (qp.words.length) {
+            for (var i = 0; i < corpus.length; i++) {
+              var it = corpus[i];
+              if (!whById[it.wid]) continue;
+              if (qp.nums.length && !qp.nums.every(function (x) { return it.nums.indexOf(x) >= 0; })) continue;
+              var ok = true;
+              for (var j = 0; j < qp.words.length && ok; j++) {
+                if (!anyFormMatches(qp.words[j], it)) ok = false;
+              }
+              if (ok) hits.push(it.id);
+            }
+          }
+          return { t: t, ids: hits.slice(0, 300) };
+        });
+
+        var allIds = [];
+        work.forEach(function (w) { w.ids.forEach(function (id) { if (allIds.indexOf(id) === -1) allIds.push(id); }); });
+        return DB.getItems(allIds).then(function (items) {
+          var byId = {};
+          items.forEach(function (it) { byId[it.id] = it; });
+          var rowsOut = [];
+          var same = 0, diff = 0, none = 0;
+          work.forEach(function (w) {
+            var perWh = {};
+            w.ids.forEach(function (id) {
+              var it = byId[id];
+              if (!it) return;
+              var cur = perWh[it.wid];
+              var d = (it.discount === null || it.discount === undefined) ? -1 : it.discount;
+              var cd = cur ? ((cur.discount === null || cur.discount === undefined) ? -1 : cur.discount) : -2;
+              var fp = finalPriceOf(it), cfp = cur ? finalPriceOf(cur) : null;
+              if (!cur || d > cd || (d === cd && fp !== null && (cfp === null || fp < cfp))) perWh[it.wid] = it;
+            });
+            var best = null, bestWh = null;
+            Object.keys(perWh).forEach(function (wid) {
+              var it = perWh[wid];
+              if (it.discount === null || it.discount === undefined) return;
+              if (!best || it.discount > best.discount) { best = it; bestWh = wid; }
+            });
+            var flag = '';
+            if (!best) { none++; flag = 'مش لاقيه في شيتاتك'; }
+            else if (w.t.titanDisc !== null && w.t.titanDisc !== undefined) {
+              if (Math.abs(w.t.titanDisc - best.discount) <= 0.5) { same++; flag = 'زي تيتان'; }
+              else { diff++; flag = 'مختلف عن تيتان'; }
+            } else { same++; }
+            rowsOut.push({ t: w.t, perWh: perWh, best: best, bestWh: bestWh, flag: flag });
+          });
+          paintShortages(out, cols, rowsOut, { same: same, diff: diff, none: none });
+        });
+      });
+    }).catch(function (e) {
+      out.innerHTML = '<div class="empty">' + esc(e && e.message ? e.message : 'حصلت مشكلة') + '</div>';
+    });
+  }
+
+  function paintShortages(out, cols, rows, counts) {
+    var head = '<tr><th class="mx-label">الصنف</th>' + cols.map(function (w) {
+      return '<th class="mx-store">' + esc(w.name) + '</th>';
+    }).join('') + '<th class="mx-store">الأعلى</th><th class="mx-store">تيتان</th><th class="mx-store">ملاحظة</th></tr>';
+
+    var body = rows.map(function (r) {
+      var cells = cols.map(function (w) {
+        var it = r.perWh[w.id];
+        if (!it) return '<td class="sh-cell">—</td>';
+        var d = (it.discount === null || it.discount === undefined) ? '—' : (Math.round(it.discount * 100) / 100) + '%';
+        var f = finalPriceOf(it);
+        return '<td class="sh-cell"><b>' + d + '</b>' + (f !== null ? '<span class="sh-price">' + fmtPrice(f) + '</span>' : '') + '</td>';
+      }).join('');
+      var bestName = '';
+      for (var ci = 0; ci < cols.length; ci++) { if (cols[ci].id === r.bestWh) bestName = cols[ci].name; }
+      var bestTxt = r.best ? ((Math.round(r.best.discount * 100) / 100) + '% · ' + esc(bestName)) : '—';
+      var titanTxt = (r.t.titanDisc !== null && r.t.titanDisc !== undefined ? (Math.round(r.t.titanDisc * 100) / 100) + '%' : '—') +
+        (r.t.titanSup ? '<span class="sh-price">' + esc(r.t.titanSup) + '</span>' : '');
+      var cls = r.flag === 'مختلف عن تيتان' ? 'sh-diff' : (r.flag === 'مش لاقيه في شيتاتك' ? 'sh-miss' : '');
+      return '<tr class="' + cls + '"><td class="sh-name">' + esc(r.t.name) + '</td>' + cells +
+        '<td class="sh-cell">' + bestTxt + '</td>' +
+        '<td class="sh-cell">' + titanTxt + '</td>' +
+        '<td class="sh-cell">' + esc(r.flag) + '</td></tr>';
+    }).join('');
+
+    out.innerHTML = '<p class="sub">' + arNum(rows.length) + ' صنف · زي تيتان ' + arNum(counts.same) +
+      ' · مختلف ' + arNum(counts.diff) + ' · مش لاقيه ' + arNum(counts.none) + '</p>' +
+      '<div class="mx-wrap"><table class="mx"><thead>' + head + '</thead><tbody>' + body + '</tbody></table></div>';
+  }
 
   /* ---------- رفع شيت ---------- */
   function renderUpload() {
