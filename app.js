@@ -6,7 +6,7 @@
   var DB = window.WHDB;
 
   var APP_VERSION = '2.19.0';
-  var APP_EDITS = 63;
+  var APP_EDITS = 64;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -1104,7 +1104,10 @@
                 compact: nm.replace(/ /g, ''),
                 words: nm.split(' ').filter(function (x) { return x.length >= 3; }),
                 sk: P.translitSkeleton(nm),
-                ws: nm.split(/[^\p{L}\p{N}]+/u).map(function (w) { return P.translitSkeleton(w); }).filter(function (x) { return x.length >= 3; })
+                nums: (nm.match(/[0-9]+(?:[.][0-9]+)?/g) || []).map(Number),
+                ws: nm.split(/[^\p{L}\p{N}]+/u).map(function (w) {
+                  return { sk: P.translitSkeleton(w), soft: P.translitSoft(w) };
+                }).filter(function (x) { return x.sk.length >= 3; })
               });
             });
             if (rows.length < 2000) return;
@@ -1144,42 +1147,52 @@
     return out;
   }
 
-  /* مفاتيح صوتية لكلمات البحث (عربي أو إنجليزي) — أقصر من ٣ حروف بتتجاهل */
-  function querySkeletons(rawQuery) {
+  /* كلمات البحث الصوتية + أرقامه (التركيز/الجرعة) */
+  function queryParts(rawQuery) {
     var norm = P.normalize(rawQuery);
-    if (!norm) return [];
-    var out = [];
-    var seen = {};
+    if (!norm) return { words: [], nums: [] };
+    var nums = (norm.match(/[0-9]+(?:[.][0-9]+)?/g) || []).map(Number);
+    var words = [];
     norm.split(' ').forEach(function (w) {
-      if (!w || w.length < 2) return;
-      var sk = P.translitSkeleton(w);
-      if (sk.length < 3 || seen[sk]) return;
-      seen[sk] = 1;
-      out.push(sk);
+      if (!w || w.length < 2 || /^[0-9.]+$/.test(w)) return;
+      var forms = [w].concat(P.aliasForms(w));
+      forms.forEach(function (f) {
+        var sk = P.translitSkeleton(f);
+        var sf = P.translitSoft(f);
+        if (sk.length < 3) return;
+        words.push({ raw: f, sk: sk, soft: sf });
+      });
     });
-    if (!out.length) {
-      var whole = P.translitSkeleton(norm.replace(/ /g, ''));
-      if (whole.length >= 3) out.push(whole);
-    }
-    return out;
+    return { words: words, nums: nums };
   }
 
-  /* مطابقة صوتية مباشرة على كل المخازن (عربي ↔ إنجليزي) */
+  /* مقارنة كلمة بكلمة: الجذر الصوتي متساوي + الحركات قريبة أوي */
+  function wordMatches(qw, w) {
+    if (!w || !w.sk) return false;
+    if (w.sk.indexOf(qw.sk) !== 0) return false;
+    if (w.soft.charAt(0) !== qw.soft.charAt(0)) return false;
+    var d = lev(w.soft, qw.soft, 3);
+    if (d <= 1) return true;
+    if (d === 2 && w.soft.length === qw.soft.length) return true;
+    return false;
+  }
+
+  /* مطابقة صوتية مباشرة على كل المخازن (عربي ↔ إنجليزي) + فلتر الأرقام */
   function skeletonIds(rawQuery) {
-    var qsk = querySkeletons(rawQuery);
-    if (!qsk.length) return Promise.resolve([]);
+    var qp = queryParts(rawQuery);
+    if (!qp.words.length) return Promise.resolve([]);
     return loadSearchCorpus().then(function (corpus) {
       var out = [];
       for (var i = 0; i < corpus.length; i++) {
         var it = corpus[i];
+        if (qp.nums.length && !qp.nums.every(function (x) { return it.nums.indexOf(x) >= 0; })) continue;
         var ok = true;
-        for (var j = 0; j < qsk.length && ok; j++) {
-          var sk = qsk[j];
-          var hit = false;
+        for (var j = 0; j < qp.words.length && ok; j++) {
+          var qw = qp.words[j];
+          var hit = it.n.indexOf(qw.raw) >= 0;
           for (var w = 0; w < it.ws.length && !hit; w++) {
-            if (it.ws[w].indexOf(sk) === 0) hit = true;
+            if (wordMatches(qw, it.ws[w])) hit = true;
           }
-          if (!hit && it.sk.indexOf(sk) === 0) hit = true;
           if (!hit) ok = false;
         }
         if (ok) out.push(it.id);
@@ -1187,6 +1200,20 @@
       }
       return out;
     }).catch(function () { return []; });
+  }
+
+  /* لو البحث فيه أرقام، النتيجة مالهاش معنى من غيرها */
+  function filterByNumbers(ids, rawQuery) {
+    var qp = queryParts(rawQuery);
+    if (!qp.nums.length || !ids || !ids.length) return Promise.resolve(ids || []);
+    return loadSearchCorpus().then(function (corpus) {
+      var keep = {};
+      for (var i = 0; i < corpus.length; i++) {
+        var it = corpus[i];
+        if (qp.nums.every(function (x) { return it.nums.indexOf(x) >= 0; })) keep[it.id] = 1;
+      }
+      return ids.filter(function (id) { return keep[id]; });
+    }).catch(function () { return ids; });
   }
 
   /* بيرجّع ids مرتبة بالأقرب */
@@ -1221,16 +1248,15 @@
         var tier = sc > 0 ? 'match' : '';
         /* مطابقة عربي ↔ إنجليزي بالمفتاح الصوتي: «بروفين» = «Brufen» */
         if (!sc) {
-          var qsk = querySkeletons(rawQuery);
-          if (qsk.length) {
+          var qp0 = queryParts(rawQuery);
+          if (qp0.words.length && (!qp0.nums.length || qp0.nums.every(function (x) { return it.nums.indexOf(x) >= 0; }))) {
             var allSk = true;
-            for (var si = 0; si < qsk.length && allSk; si++) {
-              var sk = qsk[si];
-              var hitSk = false;
+            for (var si = 0; si < qp0.words.length && allSk; si++) {
+              var qw0 = qp0.words[si];
+              var hitSk = it.n.indexOf(qw0.raw) >= 0;
               for (var wi2 = 0; wi2 < it.ws.length && !hitSk; wi2++) {
-                if (it.ws[wi2].indexOf(sk) === 0) hitSk = true;
+                if (wordMatches(qw0, it.ws[wi2])) hitSk = true;
               }
-              if (!hitSk && it.sk.indexOf(sk) === 0) hitSk = true;
               if (!hitSk) allSk = false;
             }
             if (allSk) { sc = 680; tier = 'match'; }
@@ -1385,12 +1411,9 @@
     }).then(function (ids) {
       // ضم نتايج المطابقة الصوتية (عربي ↔ إنجليزي) عشان مش تختفي ورا نتيجة واحدة
       return skeletonIds(raw).then(function (sk) {
-        if (!sk || !sk.length) return ids || [];
         var out = (ids || []).slice();
-        for (var si = 0; si < sk.length; si++) {
-          if (out.indexOf(sk[si]) === -1) out.push(sk[si]);
-        }
-        return out;
+        (sk || []).forEach(function (id) { if (out.indexOf(id) === -1) out.push(id); });
+        return filterByNumbers(out, raw);
       });
     }).then(function (ids) {
       if (!ids || !ids.length) {
@@ -2536,16 +2559,15 @@
               if (d <= md) sc = 600 - d * 40;
             }
             if (!sc) {
-              var qsk2 = querySkeletons(n);
-              if (qsk2.length) {
+              var qp2 = queryParts(n);
+              if (qp2.words.length && (!qp2.nums.length || qp2.nums.every(function (x) { return it.nums.indexOf(x) >= 0; }))) {
                 var allSk2 = true;
-                for (var s2 = 0; s2 < qsk2.length && allSk2; s2++) {
-                  var sk2 = qsk2[s2];
-                  var hit2 = false;
+                for (var s2 = 0; s2 < qp2.words.length && allSk2; s2++) {
+                  var qw2 = qp2.words[s2];
+                  var hit2 = it.n.indexOf(qw2.raw) >= 0;
                   for (var w2 = 0; w2 < it.ws.length && !hit2; w2++) {
-                    if (it.ws[w2].indexOf(sk2) === 0) hit2 = true;
+                    if (wordMatches(qw2, it.ws[w2])) hit2 = true;
                   }
-                  if (!hit2 && it.sk.indexOf(sk2) === 0) hit2 = true;
                   if (!hit2) allSk2 = false;
                 }
                 if (allSk2) sc = 650;
