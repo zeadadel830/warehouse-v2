@@ -145,7 +145,7 @@
       '<div class="grow"><div class="sync-title"><span class="dot ' + dot + '"></span>' + title + '</div>' +
       '<div class="sync-sub' + cls + '">' + esc(S.user.email || '') + ' · ' + esc(sub) + '</div></div>' +
       '<button class="sync-btn" id="sync-now" type="button">اضغط للمزامنة</button>' +
-      (String(S.user.email || '').toLowerCase() === OWNER_EMAIL
+      ((String(S.user.email || '').toLowerCase() === OWNER_EMAIL || licPhone() === OWNER_PHONE)
         ? '<button class="sync-btn ghost" id="lic-admin-btn" type="button">التراخيص</button>' : '') +
       '<button class="sync-btn ghost" id="sync-out" type="button">خروج</button></div>';
     var o = document.getElementById('sync-out');
@@ -822,6 +822,7 @@
 
   /* ---------- الترخيص (تفعيل برقم الموبايل) ---------- */
   var OWNER_EMAIL = 'zeadadel830@gmail.com';
+  var OWNER_PHONE = '01091555008';
   var LIC_KEY = 'lic_v1';
   var DEV_KEY = 'dev_id_v1';
   var LIC_DAYS = 7;
@@ -898,6 +899,7 @@
         '<input class="input plain" id="lic-phone" inputmode="tel" placeholder="01xxxxxxxxx" autocomplete="off" />' +
         '<div id="lic-res" class="small muted" style="min-height:18px"></div>' +
         '<button class="lic-btn" id="lic-go" type="button">دخول</button>' +
+        '<button class="lic-btn ghost" id="lic-owner" type="button">دخول صاحب الأداة بحساب جوجل</button>' +
         '<a class="lic-btn wa" id="lic-wa" href="' + waHref(ph) + '" target="_blank" rel="noopener" ' +
           'style="display:block;text-align:center;text-decoration:none;background:#25d366;color:#fff;line-height:1.6">تواصل مع مصمم التطبيق</a>');
       var inp = document.getElementById('lic-phone');
@@ -909,6 +911,8 @@
         licCheck(v);
       }
       document.getElementById('lic-go').addEventListener('click', go);
+      var ob = document.getElementById('lic-owner');
+      if (ob) ob.addEventListener('click', function () { signIn(); });
       inp.addEventListener('keydown', function (e) { if (e.key === 'Enter') go(); });
       try { inp.focus(); } catch (e) { void e; }
       return;
@@ -942,7 +946,7 @@
   function licCheck(phone) {
     var p = normPhone(phone);
     if (!p) { licPaint('ask'); return Promise.resolve(false); }
-    if (isOwnerUser()) {
+    if (isOwnerUser() || p === OWNER_PHONE) {
       licCacheSet(p); licPaint('ok'); return Promise.resolve(true);
     }
     var dev = devId();
@@ -1137,6 +1141,7 @@
           if (ch && ch.switched) reloadUi();
           return loadPending();
         }).then(function () {
+          if (isOwnerUser()) { licPaint('ok'); return true; }
           return licCheck(licPhone());
         }).then(function (licensed) {
           if (!licensed) { return; }
