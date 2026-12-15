@@ -878,7 +878,14 @@
       licCacheClear();
       licPaint('locked');
       return false;
-    }).catch(function () {
+    }).catch(function (e) {
+      /* القواعد بترفض قراءة مستند مش موجود = الحساب مش مفعّل (مش أوفلاين) */
+      var code = String((e && (e.code || e.message)) || '');
+      if (/permission-denied|insufficient/i.test(code)) {
+        licCacheClear();
+        licPaint('locked');
+        return false;
+      }
       /* مفيش نت: بنشتغل بالتفعيل المحفوظ 7 أيام */
       var c = licCacheGet();
       var fresh = c && c.email === email && (Date.now() - (c.ts || 0)) < LIC_DAYS * 86400000;
