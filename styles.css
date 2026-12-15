@@ -535,3 +535,14 @@ table.ord .ord-nm { font-weight: 700; }
 .ord-whs { margin-top: 10px; padding: 10px 12px; border: 1px solid #dfe5df; border-radius: 12px; background: #f8fbfa; font-size: 13.5px; }
 .ord-whs ul { margin: 6px 0 0; padding-inline-start: 18px; }
 .ord-whs li { margin: 2px 0; }
+
+/* ---------- شاشة التفعيل ---------- */
+#lic-gate { position: fixed; inset: 0; z-index: 9999; background: #0f2b25; display: flex; align-items: center; justify-content: center; padding: 20px; }
+#lic-gate .lic-card { background: #fff; border-radius: 20px; padding: 24px 20px; max-width: 380px; width: 100%; text-align: center; box-shadow: 0 10px 40px rgba(0,0,0,.35); }
+#lic-gate .lic-ico { font-size: 34px; line-height: 1; margin-bottom: 8px; }
+#lic-gate h2 { margin: 0 0 8px; font-size: 19px; color: #0f6b5a; }
+#lic-gate p { margin: 0 0 10px; font-size: 14px; color: #4b5550; line-height: 1.7; }
+#lic-gate .lic-mail { font-weight: 800; color: #111; direction: ltr; font-size: 13px; }
+.lic-btn { display: block; width: 100%; margin-top: 8px; padding: 11px; border: 0; border-radius: 12px; background: #0f6b5a; color: #fff; font-weight: 800; font-size: 14px; font-family: inherit; cursor: pointer; }
+.lic-btn.ghost { background: #eef3f1; color: #0f6b5a; }
+#lic-admin.sheet { z-index: 9500; }
