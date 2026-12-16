@@ -6,7 +6,7 @@
   var DB = window.WHDB;
 
   var APP_VERSION = '2.19.0';
-  var APP_EDITS = 101;
+  var APP_EDITS = 102;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -3662,22 +3662,49 @@
       .then(function (v) {
         if (!v || !v.version) return;
         if (vrefresh.classList.contains('busy')) return;
-        var newer = versionNewer(v.version, APP_VERSION);
-        paintRefresh(newer ? 'new' : 'ok', v.version);
+        /* المقارنة برقم تعديلات الموقع نفسه — مش برقم نسخة الـAPK */
+        var newer = (typeof v.edits === 'number') ? (v.edits > APP_EDITS) : versionNewer(v.version, APP_VERSION);
+        paintRefresh(newer ? 'new' : 'ok', (typeof v.edits === 'number') ? ('V.' + (V1_EDITS + v.edits)) : v.version);
       })
       .catch(function () { /* فحص التحديث مش حرج: بيسيب الزرار زي ما هو */ });
+  }
+
+  /* جوه تطبيق الأندرويد بس (Capacitor) — على الويب مفيش تنزيل ملفات */
+  function isNativeApp() {
+    return !!(window.Capacitor && typeof window.Capacitor.isNativePlatform === 'function' && window.Capacitor.isNativePlatform());
   }
 
   vrefresh.addEventListener('click', function () {
     if (vrefresh.classList.contains('busy')) return;
     if (vrefresh.classList.contains('red')) {
-      // بنجبر المتصفح يجيب ملفات النسخة الجديدة من السيرفر بدل الكاش
+      if (isNativeApp()) {
+        /* جوه الـAPK: نجيب لينك آخر نسخة ونفتحه */
+        paintRefresh('busy');
+        toast('بنجيب آخر نسخة…');
+        fetch('update.json?_=' + Date.now(), { cache: 'no-store' })
+          .then(function (r) { return r.ok ? r.json() : null; })
+          .then(function (u) {
+            if (u && u.apkUrl) { window.location.href = u.apkUrl; return; }
+            paintRefresh('new');
+            toast('مفيش لينك نسخة جديدة دلوقتي.', true);
+          })
+          .catch(function () { paintRefresh('new'); toast('التحديث مكمّلش. جرّب تاني.', true); });
+        return;
+      }
+      /* على الويب: نحدّث الملفات من السيرفر ونعمل reload — مفيش أي تحميل ملفات */
       var files = ['index.html', 'styles.css', 'app.js', 'db.js', 'parse.js', 'sync.js', 'version.json'];
       paintRefresh('busy');
       toast('بيجيب النسخة الجديدة…');
-      Promise.all(files.map(function (u) {
-        return fetch(u, { cache: 'reload' }).catch(function () { return null; });
-      })).then(function () {
+      var jobs = files.map(function (u) {
+        return fetch(u + '?_=' + Date.now(), { cache: 'reload' }).catch(function () { return null; });
+      });
+      var swClear = Promise.resolve();
+      if (window.caches && caches.keys) {
+        swClear = caches.keys().then(function (keys) {
+          return Promise.all(keys.map(function (k) { return caches.delete(k); }));
+        }).catch(function () { return null; });
+      }
+      Promise.all([Promise.all(jobs), swClear]).then(function () {
         location.replace(location.pathname + '?v=' + Date.now());
       }).catch(function () {
         paintRefresh('new');
