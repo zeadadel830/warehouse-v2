@@ -96,14 +96,15 @@ jobs:
           gh release upload "v${{ inputs.version_name }}" \
             "warehouse-${{ inputs.version_name }}.apk" --clobber
 
-      - name: Update update.json + version.json
+      - name: Update update.json
         if: ${{ inputs.publish_release == 'true' }}
         run: |
           APK_URL="https://github.com/${{ github.repository }}/releases/download/v${{ inputs.version_name }}/warehouse-${{ inputs.version_name }}.apk"
           printf '{"version":"%s","apkUrl":"%s"}\n' "${{ inputs.version_name }}" "$APK_URL" > update.json
-          python3 -c "import json;d=json.load(open('version.json'));d['version']='${{ inputs.version_name }}';json.dump(d,open('version.json','w'),ensure_ascii=False,indent=2)"
+          # ملاحظة: مش بنلمس version.json — رقم نسخة الـAPK مكانه update.json بس،
+          # وأي تغيير في version.json بيخلي زرار التحديث في الويب يفصل.
           git config user.name "apk-bot"
           git config user.email "apk-bot@users.noreply.github.com"
-          git add update.json version.json
+          git add update.json
           git commit -m "update.json -> ${{ inputs.version_name }}" || echo "no changes"
           git push
