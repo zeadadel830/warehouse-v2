@@ -6,7 +6,7 @@
   var DB = window.WHDB;
 
   var APP_VERSION = '2.19.0';
-  var APP_EDITS = 102;
+  var APP_EDITS = 103;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -3108,9 +3108,16 @@
   /* ---------- قراءة أسماء الأصناف من صورة: نقطة واحدة ----------
      READ_API = عنوان السيرفر الوسيط. أي مفتاح (Gemini أو غيره) يبقى على السيرفر،
      ممنوع أي مفتاح جوه الصفحة. العقد: POST JSON {image: dataURL, kind:'order'}
-     ويرجّع {names:[ "...", ... ]} أو {items:[{name}]}.
+     ويرجّع {names:[ "...", ... ]} أو {items:[{name}]} — أو {error:'...', detail:'...'}.
      لو READ_API فاضي: القراءة محليًا بمحرك المتصفح (tesseract). */
   var READ_API = 'https://script.google.com/macros/s/AKfycby_lKtfhSDAImkhUtAGOJhILML80p5E-XU6GtidFTQEwS8VEY_6Rc65hHpmY7Ee-OfmNQ/exec';
+
+  /* صورة الكاميرا على الآيفون بتيجي ضخمة (HEIC/JPEG ٤-١٢ ميجا).
+     الرفع الكامل اتقاس عليه ١٤٧ ثانية للصورة الواحدة، وبعد التصغير ٨ ثواني.
+     فبصغّرها هنا قبل الرفع، وده كمان بيحوّل HEIC لـJPEG عشان السيرفر يقدر يقراها. */
+  var READ_MAX_SIDE = 1600;
+  var READ_QUALITY = 0.85;
+  var READ_TRIES = 3;          /* محاولة + محاولتين لو السيرفر رجّع خطأ مؤقت (503/429/شبكة) */
 
   function imageToDataUrl(file) {
     return new Promise(function (resolve, reject) {
@@ -3121,27 +3128,134 @@
     });
   }
 
-  function readOrderNames(file) {
-    if (READ_API) {
-      return imageToDataUrl(file).then(function (dataUrl) {
-        /* text/plain مقصود: Apps Script مش بيعمل preflight للطلبات البسيطة */
-        return fetch(READ_API, {
-          method: 'POST',
-          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-          body: JSON.stringify({ image: dataUrl, kind: 'order' })
-        });
-      }).then(function (r) {
-        if (!r.ok) throw new Error('سيرفر القراءة رجّع ' + r.status);
-        return r.json();
-      }).then(function (j) {
-        var list = (j && (j.names || j.items)) || [];
-        var names = list.map(function (x) { return typeof x === 'string' ? x : ((x && x.name) || ''); })
-          .filter(function (n) { return n && n.length > 2; });
-        if (!names.length) throw new Error('سيرفر القراءة مارجّعش أسماء');
-        return names;
-      });
+  /* تصغير الصورة على الجهاز قبل الرفع (بترجّع JPEG دايماً) */
+  function shrinkForApi(file, maxSide, quality) {
+    return new Promise(function (resolve, reject) {
+      var url = URL.createObjectURL(file);
+      var img = new Image();
+      var done = function () { try { URL.revokeObjectURL(url); } catch (e) {} };
+      img.onload = function () {
+        try {
+          var s = Math.min(1, maxSide / Math.max(img.width || 1, img.height || 1));
+          var w = Math.max(1, Math.round((img.width || 1) * s));
+          var h = Math.max(1, Math.round((img.height || 1) * s));
+          var c = document.createElement('canvas');
+          c.width = w; c.height = h;
+          var ctx = c.getContext('2d');
+          ctx.fillStyle = '#fff';
+          ctx.fillRect(0, 0, w, h);
+          ctx.drawImage(img, 0, 0, w, h);
+          var out = c.toDataURL('image/jpeg', quality);
+          done();
+          resolve({ dataUrl: out, width: w, height: h, origW: img.width, origH: img.height });
+        } catch (e) { done(); reject(e); }
+      };
+      img.onerror = function () {
+        done();
+        reject(new Error('المتصفح مش قادر يفتح الصورة دي (صيغة غير مدعومة)'));
+      };
+      img.src = url;
+    });
+  }
+
+  /* بيحوّل خطأ السيرفر لنص عربي مفهوم + تفاصيل تقنية، بدل الرسالة العامة */
+  function readApiError(body, httpStatus) {
+    var msg = (body && typeof body === 'object' && body.error) ? String(body.error) : '';
+    var detail = (body && typeof body === 'object' && body.detail) ? String(body.detail) : '';
+    var all = msg + ' ' + detail;
+    var e = new Error('');
+    if (/daily limit/i.test(msg)) {
+      e.message = 'خلص الحد اليومي للقراءة (' + '300' + ' صورة في اليوم). جرّب تاني بكرة.';
+    } else if (/(gemini\s*)?(429|500|502|503|504)|UNAVAILABLE|high demand|overloaded|try again later/i.test(all)) {
+      e.message = 'سيرفر القراءة مشغول دلوقتي (' + (msg || ('HTTP ' + httpStatus)) + ') ومقدرش يقرا الصورة.';
+      e.transient = true;
+    } else if (/server key missing/i.test(msg)) {
+      e.message = 'مفتاح السيرفر ناقص على السيرفر الوسيط.';
+    } else if (/base64 data URL|image must/i.test(msg)) {
+      e.message = 'صيغة الصورة مش مدعومة على السيرفر.';
+    } else if (msg) {
+      e.message = 'سيرفر القراءة رجّع خطأ: ' + msg;
+    } else if (httpStatus && httpStatus !== 200) {
+      e.message = 'سيرفر القراءة رجّع ' + httpStatus + '.';
+      e.transient = httpStatus >= 500;
+    } else {
+      e.message = 'سيرفر القراءة رجّع رد من غير أسماء.';
     }
-    return readOrderNamesLocal(file);
+    e.detail = [msg, detail].filter(Boolean).join(' — ').slice(0, 400) || ('HTTP ' + httpStatus);
+    return e;
+  }
+
+  /* طلب واحد للسيرفر — بيرجّع الجسم، أو بيرمي خطأ فيه .message عربي و .transient */
+  function postReadApi(dataUrl) {
+    var ctl = (typeof AbortController === 'function') ? new AbortController() : null;
+    var timer = ctl ? setTimeout(function () { try { ctl.abort(); } catch (e) {} }, 120000) : null;
+    var clearT = function () { if (timer) clearTimeout(timer); };
+    var opts = {
+      method: 'POST',
+      /* text/plain مقصود: Apps Script مش بيعمل preflight للطلبات البسيطة */
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({ image: dataUrl, kind: 'order' })
+    };
+    if (ctl) opts.signal = ctl.signal;
+    return fetch(READ_API, opts).then(function (r) {
+      clearT();
+      return r.text().then(function (txt) {
+        var body = null;
+        try { body = JSON.parse(txt); } catch (e) { body = null; }
+        if (!r.ok) throw readApiError(body, r.status);
+        if (body && body.error) throw readApiError(body, r.status);
+        if (!body) {
+          var e2 = new Error('رد السيرفر مش JSON صالح.');
+          e2.detail = String(txt || '').slice(0, 300);
+          throw e2;
+        }
+        return body;
+      });
+    }, function (netErr) {
+      clearT();
+      var e;
+      if (netErr && netErr.name === 'AbortError') {
+        e = new Error('السيرفر خد وقت طويل ومردش (أكتر من دقيقتين).');
+      } else {
+        e = new Error('مش قادر أوصل لسيرفر القراءة — اتأكد من النت وجرّب تاني.');
+      }
+      e.detail = String((netErr && netErr.message) || netErr);
+      e.transient = true;
+      throw e;
+    });
+  }
+
+  function readOrderNames(file) {
+    if (!READ_API) return readOrderNamesLocal(file);
+    return shrinkForApi(file, READ_MAX_SIDE, READ_QUALITY).catch(function () {
+      /* لو المتصفح مش قادر يفتحها (HEIC قديم مثلاً) نبعتها زي ما هي والسيرفر يقول السبب */
+      return imageToDataUrl(file).then(function (d) { return { dataUrl: d, width: 0, height: 0 }; });
+    }).then(function (img) {
+      var dataUrl = img.dataUrl;
+      var attempt = 0;
+      function tryOnce() {
+        attempt++;
+        setBusyStage(attempt === 1 ? 'بقرا الصورة…' : 'السيرفر مشغول — بحاول تاني (' + attempt + '/' + READ_TRIES + ')…', 30 + attempt * 10);
+        return postReadApi(dataUrl).then(function (body) {
+          var list = body.names || body.items || [];
+          var names = list.map(function (x) { return typeof x === 'string' ? x : ((x && x.name) || ''); })
+            .filter(function (n) { return n && n.length > 2; });
+          if (!names.length) {
+            var e = new Error('السيرفر قرا الصورة بس مطلعش أسماء أصناف — صوّر أقرب أو أوضح.');
+            e.detail = JSON.stringify(body).slice(0, 300);
+            throw e;
+          }
+          return names;
+        }).catch(function (e) {
+          if (attempt < READ_TRIES && e && e.transient) {
+            var wait = attempt === 1 ? 2000 : 6000;
+            return new Promise(function (res) { setTimeout(res, wait); }).then(tryOnce);
+          }
+          throw e;
+        });
+      }
+      return tryOnce();
+    });
   }
 
   function runOrderOcr(file) {
