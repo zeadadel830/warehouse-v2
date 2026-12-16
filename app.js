@@ -6,7 +6,7 @@
   var DB = window.WHDB;
 
   var APP_VERSION = '2.19.0';
-  var APP_EDITS = 103;
+  var APP_EDITS = 104;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -150,7 +150,7 @@
   }
 
   /* ---------- شاشة انتظار ---------- */
-  function showBusy(text) {
+  function showBusy(text, onCancel) {
     var wrap = document.createElement('div');
     wrap.className = 'sheet';
     wrap.id = 'busy';
@@ -159,18 +159,50 @@
       '<div class="sheet-title">لحظة…</div>' +
       '<p id="busy-text">' + esc(text || '') + '</p>' +
       '<div class="progress"><i id="busy-bar" style="width:6%"></i></div>' +
+      (onCancel ? '<button class="btn soft small" id="busy-cancel">إلغاء</button>' : '') +
       '</div>';
     modalRoot.appendChild(wrap);
+    busyStageText = String(text || '');
+    if (onCancel) {
+      var cb = document.getElementById('busy-cancel');
+      if (cb) cb.addEventListener('click', function () { onCancel(); });
+    }
   }
   function setBusyStage(text, pct) {
     var t = document.getElementById('busy-text');
     var b = document.getElementById('busy-bar');
+    if (text) busyStageText = String(text);
     if (t && text) t.textContent = text;
     if (b && typeof pct === 'number') b.style.width = Math.max(6, Math.min(100, pct)) + '%';
   }
   function hideBusy() {
     var b = document.getElementById('busy');
     if (b && b.parentNode) b.parentNode.removeChild(b);
+  }
+
+  /* نص المرحلة الحالية — التايمر بيضيف الثواني عليه عشان الشاشة متبقاش ساكتة */
+  var busyStageText = '';
+
+  /* شاشة فشل فيها زرار «جرّب تاني» */
+  function showRetrySheet(title, message, detail, onRetry) {
+    var wrap = document.createElement('div');
+    wrap.className = 'sheet';
+    wrap.innerHTML =
+      '<div class="sheet-card" role="dialog" aria-modal="true">' +
+      '<div class="sheet-head"><div class="sheet-title">' + esc(title) + '</div>' +
+      '<button class="sheet-close" data-close>تمام</button></div>' +
+      '<p>' + esc(message) + '</p>' +
+      (detail ? '<div class="sheet-detail">' + esc(detail) + '</div>' : '') +
+      '<div class="btn-row">' +
+      '<button class="btn" data-retry>جرّب تاني</button>' +
+      '<button class="btn soft" data-close>اقفل</button>' +
+      '</div></div>';
+    modalRoot.appendChild(wrap);
+    function close() { if (wrap.parentNode) wrap.parentNode.removeChild(wrap); }
+    wrap.addEventListener('click', function (e) {
+      if (e.target.hasAttribute('data-retry')) { close(); if (onRetry) onRetry(); return; }
+      if (e.target === wrap || e.target.hasAttribute('data-close')) close();
+    });
   }
 
   /* ---------- التنقل ---------- */
@@ -3117,7 +3149,9 @@
      فبصغّرها هنا قبل الرفع، وده كمان بيحوّل HEIC لـJPEG عشان السيرفر يقدر يقراها. */
   var READ_MAX_SIDE = 1600;
   var READ_QUALITY = 0.85;
-  var READ_TRIES = 3;          /* محاولة + محاولتين لو السيرفر رجّع خطأ مؤقت (503/429/شبكة) */
+  var READ_TRIES = 2;              /* محاولتين بالكتير */
+  var READ_TIMEOUT_MS = 40000;     /* مهلة المحاولة الواحدة */
+  var readAbort = null;            /* عشان زرار «إلغاء» يقدر يوقف الطلب */
 
   function imageToDataUrl(file) {
     return new Promise(function (resolve, reject) {
@@ -3164,7 +3198,10 @@
     var detail = (body && typeof body === 'object' && body.detail) ? String(body.detail) : '';
     var all = msg + ' ' + detail;
     var e = new Error('');
-    if (/daily limit/i.test(msg)) {
+    if (/all models failed/i.test(msg)) {
+      e.message = 'سيرفر القراءة واقع دلوقتي — جرّب بعد شوية.';
+      e.allDown = true;
+    } else if (/daily limit/i.test(msg)) {
       e.message = 'خلص الحد اليومي للقراءة (' + '300' + ' صورة في اليوم). جرّب تاني بكرة.';
     } else if (/(gemini\s*)?(429|500|502|503|504)|UNAVAILABLE|high demand|overloaded|try again later/i.test(all)) {
       e.message = 'سيرفر القراءة مشغول دلوقتي (' + (msg || ('HTTP ' + httpStatus)) + ') ومقدرش يقرا الصورة.';
@@ -3188,8 +3225,9 @@
   /* طلب واحد للسيرفر — بيرجّع الجسم، أو بيرمي خطأ فيه .message عربي و .transient */
   function postReadApi(dataUrl) {
     var ctl = (typeof AbortController === 'function') ? new AbortController() : null;
-    var timer = ctl ? setTimeout(function () { try { ctl.abort(); } catch (e) {} }, 120000) : null;
-    var clearT = function () { if (timer) clearTimeout(timer); };
+    readAbort = ctl;
+    var timer = ctl ? setTimeout(function () { try { ctl.abort(); } catch (e) {} }, READ_TIMEOUT_MS) : null;
+    var clearT = function () { if (timer) clearTimeout(timer); readAbort = null; };
     var opts = {
       method: 'POST',
       /* text/plain مقصود: Apps Script مش بيعمل preflight للطلبات البسيطة */
@@ -3215,7 +3253,7 @@
       clearT();
       var e;
       if (netErr && netErr.name === 'AbortError') {
-        e = new Error('السيرفر خد وقت طويل ومردش (أكتر من دقيقتين).');
+        e = new Error('السيرفر خد وقت طويل ومردش (' + arNum(Math.round(READ_TIMEOUT_MS / 1000)) + ' ثانية).');
       } else {
         e = new Error('مش قادر أوصل لسيرفر القراءة — اتأكد من النت وجرّب تاني.');
       }
@@ -3235,7 +3273,7 @@
       var attempt = 0;
       function tryOnce() {
         attempt++;
-        setBusyStage(attempt === 1 ? 'بقرا الصورة…' : 'السيرفر مشغول — بحاول تاني (' + attempt + '/' + READ_TRIES + ')…', 30 + attempt * 10);
+        setBusyStage(attempt === 1 ? 'بقرا الصورة…' : 'السيرفر مشغول — بحاول (' + arNum(attempt) + '/' + arNum(READ_TRIES) + ')…', 30 + attempt * 10);
         return postReadApi(dataUrl).then(function (body) {
           var list = body.names || body.items || [];
           var names = list.map(function (x) { return typeof x === 'string' ? x : ((x && x.name) || ''); })
@@ -3260,9 +3298,28 @@
 
   function runOrderOcr(file) {
     var note = document.getElementById('ord-upload-note');
-    showBusy('بنجهّز الصورة…');
-    readOrderNames(file).then(function (names) {
+    var cancelled = false;
+    var startedAt = Date.now();
+    var ticker = null;
+    function stopTicker() { if (ticker) { clearInterval(ticker); ticker = null; } }
+    showBusy('بنجهّز الصورة…', function () {
+      cancelled = true;
+      stopTicker();
+      if (readAbort) { try { readAbort.abort(); } catch (e) {} }
       hideBusy();
+      toast('اتلغت القراءة');
+    });
+    /* عدّاد ثواني — الشاشة تفضل حية ومفيش وقفة ساكتة */
+    ticker = setInterval(function () {
+      var el = document.getElementById('busy-text');
+      if (!el) return;
+      var sec = Math.round((Date.now() - startedAt) / 1000);
+      el.textContent = busyStageText + ' · ' + arNum(sec) + ' ث';
+    }, 1000);
+    readOrderNames(file).then(function (names) {
+      stopTicker();
+      hideBusy();
+      if (cancelled) return;
       if (!names.length) {
         showError('الصورة مش واضحة', 'مقدرتش أطلع أسماء أصناف من الصورة دي. صوّر أقرب أو أوضح، أو ارفع PDF فيه نص.', '');
         return;
@@ -3272,7 +3329,13 @@
         go('order-scan');
       });
     }).catch(function (e) {
+      stopTicker();
       hideBusy();
+      if (cancelled) return;
+      if (e && e.allDown) {
+        showRetrySheet('فشل: قراءة صورة الطلبية', e.message, e.detail, function () { runOrderOcr(file); });
+        return;
+      }
       reportFailure('قراءة صورة الطلبية', e);
     });
   }
