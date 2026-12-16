@@ -6,7 +6,7 @@
   var DB = window.WHDB;
 
   var APP_VERSION = '2.19.0';
-  var APP_EDITS = 106;
+  var APP_EDITS = 107;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -3678,7 +3678,7 @@
       formOk = false;
       for (var f = 0; f < q.forms.length; f++) { if (rec.forms[q.forms[f]]) { formOk = true; break; } }
     }
-    var verdict = (bestD <= 1 && doseOk && formOk) ? 'ok' : 'review';
+    var verdict = (bestD <= 2 && doseOk && formOk) ? 'ok' : 'review';
     return { verdict: verdict, sk: q.sk, d: bestD, ids: rec.ids, q: q };
   }
 
