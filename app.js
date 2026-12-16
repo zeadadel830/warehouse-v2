@@ -6,7 +6,7 @@
   var DB = window.WHDB;
 
   var APP_VERSION = '2.19.0';
-  var APP_EDITS = 104;
+  var APP_EDITS = 105;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -3147,10 +3147,13 @@
   /* صورة الكاميرا على الآيفون بتيجي ضخمة (HEIC/JPEG ٤-١٢ ميجا).
      الرفع الكامل اتقاس عليه ١٤٧ ثانية للصورة الواحدة، وبعد التصغير ٨ ثواني.
      فبصغّرها هنا قبل الرفع، وده كمان بيحوّل HEIC لـJPEG عشان السيرفر يقدر يقراها. */
-  var READ_MAX_SIDE = 1600;
-  var READ_QUALITY = 0.85;
-  var READ_TRIES = 2;              /* محاولتين بالكتير */
-  var READ_TIMEOUT_MS = 40000;     /* مهلة المحاولة الواحدة */
+  var READ_MAX_SIDE = 1280;
+  var READ_QUALITY = 0.8;
+  var READ_TRIES = 1;              /* السيرفر نفسه بيجرّب موديلات بديلة، فمش محتاجين محاولة تانية من التطبيق */
+  /* اتقاس على الصور الحقيقية ١٧/١٢: نفس الصورة بترجع في ٨ ثواني وقت الراحة،
+     ووقت الضغط على موديلات جوجل وصلت ١١٧ ثانية للموديل الواحد وبرضه رجّعت الأسماء.
+     فالمهلة ١٥٠ ثانية، والشاشة فيها عدّاد ثواني وزرار إلغاء — مش وقفة ساكتة. */
+  var READ_TIMEOUT_MS = 150000;
   var readAbort = null;            /* عشان زرار «إلغاء» يقدر يوقف الطلب */
 
   function imageToDataUrl(file) {
@@ -3332,7 +3335,7 @@
       stopTicker();
       hideBusy();
       if (cancelled) return;
-      if (e && e.allDown) {
+      if (e && (e.allDown || e.transient)) {
         showRetrySheet('فشل: قراءة صورة الطلبية', e.message, e.detail, function () { runOrderOcr(file); });
         return;
       }
