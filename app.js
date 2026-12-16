@@ -6,7 +6,7 @@
   var DB = window.WHDB;
 
   var APP_VERSION = '2.19.0';
-  var APP_EDITS = 105;
+  var APP_EDITS = 106;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -1077,6 +1077,8 @@
 
   function saveWarehouse() {
     state.searchCorpus = null;
+    state.bridgeIndex = null;
+    state.bridgeIndexLen = 0;
     var r = state.review;
     if (!r.wh) return;
     var btn = document.getElementById('save-btn');
@@ -3384,6 +3386,8 @@
         var whById = {};
         saved.forEach(function (w) { whById[w.id] = w; });
         var work = names.map(function (n) {
+          /* اسم لاتيني من صورة الطلبية ضد شيتات عربية → جسر التهجئة */
+          var br = brHasArabic(n) ? null : bridgeLookup(corpus, n);
           var q = P.normalize(P.canonName(n));
           var best = null;
           var scored = [];
@@ -3417,14 +3421,41 @@
             if (sc > 0) scored.push({ id: it.id, sc: sc });
           }
           scored.sort(function (x, y) { return y.sc - x.sc; });
-          return { raw: n, ids: scored.slice(0, 40), best: scored[0] || null };
+          return { raw: n, ids: scored.slice(0, 40), best: scored[0] || null, br: br };
         });
         var allIds = [];
-        work.forEach(function (w) { w.ids.forEach(function (x) { if (allIds.indexOf(x.id) === -1) allIds.push(x.id); }); });
+        work.forEach(function (w) {
+          if (w.br && w.br.ids) w.br.ids.forEach(function (id) { if (allIds.indexOf(id) === -1) allIds.push(id); });
+          w.ids.forEach(function (x) { if (allIds.indexOf(x.id) === -1) allIds.push(x.id); });
+        });
         return DB.getItems(allIds).then(function (items) {
           var byId = {};
           items.forEach(function (it) { byId[it.id] = it; });
           var rows = work.map(function (w) {
+            /* مسار الجسر (اسم لاتيني ↔ اسم عربي في الشيتات) */
+            if (w.br) {
+              var picked = null, cells2 = [], seenWh = {};
+              w.br.ids.forEach(function (id) {
+                var it2 = byId[id];
+                if (!it2 || !whById[it2.wid]) return;
+                if (!picked || String(it2.name).length < String(picked.name).length) picked = it2;
+                var f2 = finalPriceOf(it2);
+                if (!seenWh[it2.wid]) {
+                  seenWh[it2.wid] = cells2.length + 1;
+                  cells2.push({ wid: it2.wid, wh: whById[it2.wid].name, name: it2.name, final: f2, price: it2.price, disc: it2.discount });
+                } else {
+                  var cur2 = cells2[seenWh[it2.wid] - 1];
+                  if (f2 !== null && (cur2.final === null || f2 < cur2.final)) { cur2.final = f2; cur2.price = it2.price; cur2.disc = it2.discount; cur2.name = it2.name; }
+                }
+              });
+              cells2.sort(function (x, y) {
+                if (x.final === null) return 1;
+                if (y.final === null) return -1;
+                return x.final - y.final;
+              });
+              if (!picked) return { raw: w.raw, item: null, score: 0, cells: [], review: true };
+              return { raw: w.raw, key: P.normalize(w.raw) || w.raw, item: picked, score: 900, cells: cells2, review: w.br.verdict !== 'ok', viaBridge: true };
+            }
             var bestItem = w.best ? byId[w.best.id] : null;
             if (!bestItem) return { raw: w.raw, item: null, score: 0, cells: [], review: true };
             // مجموعة نفس الصنف في كل المخازن
@@ -3452,6 +3483,203 @@
         });
       });
     });
+  }
+
+
+  /* ===== جسر التهجئة عربي↔لاتيني =====
+     بيقارن اسم لاتيني (من صورة الطلبية) باسم عربي (في شيتات المخازن):
+     تحويل حرفي للاتيني + مفتاح من غير حروف متحركة، والجرعة والشكل بيتقروا لوحدهم.
+     مؤكد = تطابق تام أو نفس الهيكل الصامت مع جرعة وشكل متوافقين ومفيش بديل بيعادل.
+     غير كده = «محتاج مراجعة» باقتراح مكتوب، ومفيش تخمين خالص. */
+  /* جسر التهجئة عربي↔لاتيني — دوال خالصة (بتتنسخ زي ما هي جوه app.js) */
+  var BR_AR2LAT = {
+    'خ':'K','ث':'T','ش':'S','ص':'S','ض':'D','ط':'T','ظ':'Z','ع':'','غ':'G','ح':'H',
+    'ة':'A','ه':'H','ي':'I','ى':'I','و':'U','ا':'A','أ':'A','إ':'A','آ':'A','ب':'B',
+    'ت':'T','ج':'G','د':'D','ذ':'S','ر':'R','ز':'S','س':'S','ف':'F','ق':'K','ك':'K',
+    'ل':'L','م':'M','ن':'N','پ':'B','ڤ':'F','گ':'G','چ':'S','ژ':'S','ئ':'I','ؤ':'U','ء':''
+  };
+  var BR_VOW = 'AEIOU';
+  function brHasArabic(s) { return /[\u0600-\u06FF]/.test(String(s || '')); }
+  function brArToLat(w) {
+    var out = '';
+    for (var i = 0; i < w.length; i++) {
+      var c = w.charAt(i);
+      out += (BR_AR2LAT[c] !== undefined ? BR_AR2LAT[c] : (/[A-Za-z]/.test(c) ? c.toUpperCase() : ''));
+    }
+    return out;
+  }
+  function brEnCanon(w) {
+    var s = String(w || '').toUpperCase();
+    s = s.replace(/PH/g, 'F').replace(/TH/g, 'T').replace(/CH/g, 'K').replace(/SH/g, 'S')
+         .replace(/CK/g, 'K').replace(/QU/g, 'K').replace(/GH/g, 'G').replace(/KH/g, 'K');
+    var out = '';
+    for (var i = 0; i < s.length; i++) {
+      var c = s.charAt(i), nxt = s.charAt(i + 1);
+      if (c === 'C') out += ('EIY'.indexOf(nxt) >= 0 ? 'S' : 'K');
+      else if (c === 'Q') out += 'K';
+      else if (c === 'X') out += 'KS';
+      else if (c === 'V') out += 'F';
+      else if (c === 'P') out += 'B';
+      else if (c === 'J') out += 'G';
+      else if (c === 'Z') out += 'S';
+      else if (c === 'O') out += 'U';
+      else if (c === 'E') out += 'I';
+      else if (c === 'Y') out += 'I';
+      else out += c;
+    }
+    return out;
+  }
+  function brClean(s) {
+    var o = '';
+    for (var i = 0; i < s.length; i++) {
+      var c = s.charAt(i);
+      if (!/[A-Z]/.test(c)) continue;
+      if (o && o.charAt(o.length - 1) === c) continue;
+      o += c;
+    }
+    while (o && BR_VOW.indexOf(o.charAt(o.length - 1)) >= 0) o = o.slice(0, -1);
+    return o;
+  }
+  function brSkel(k) {
+    var o = '';
+    for (var i = 0; i < k.length; i++) if (BR_VOW.indexOf(k.charAt(i)) < 0) o += k.charAt(i);
+    return o;
+  }
+  /* مفتاح الاسم: بيشيل الأرقام وأشكال الجرعة، ويسيب العلامة بس */
+  var BR_FORM_WORDS = {
+    'قرص':'tab','اقراص':'tab','أقراص':'tab','كبسوله':'cap','كبسولة':'cap','كبسول':'cap','كبسولات':'cap','كبس':'cap',
+    'شراب':'syr','شرب':'syr','سيرب':'syr','سيروب':'syr','كريم':'cream','مرهم':'oint','دهان':'oint',
+    'قطره':'drops','قطرة':'drops','قطرات':'drops','نقط':'drops','امبول':'amp','امبولات':'amp','فيال':'vial',
+    'كيس':'sachet','اكياس':'sachet','لبوس':'supp','تحاميل':'supp','معلق':'susp','سبراي':'spray','بخاخ':'spray',
+    'اسبراي':'spray','جل':'gel','محلول':'sol','لوشن':'lotion','لوسيون':'lotion','شامبو':'shampoo','بودر':'powder','مسحوق':'powder','فيلم':'film',
+    'سيرم':'serum','زيت':'oil','ماسك':'mask','غسول':'wash','صابون':'soap','تونر':'toner','مقشر':'scrub','مرطب':'cream',
+    'tab':'tab','tabs':'tab','tablet':'tab','tablets':'tab','cap':'cap','caps':'cap','capsule':'cap','capsules':'cap',
+    'susp':'susp','syrup':'syr','syr':'syr','surup':'syr','sol':'sol','solution':'sol','cream':'cream','crm':'cream',
+    'oint':'oint','ointment':'oint','drops':'drops','drop':'drops','amp':'amp','ampoule':'amp','vial':'vial',
+    'sachet':'sachet','sachets':'sachet','supp':'supp','suppository':'supp','spray':'spray','gel':'gel',
+    'lotion':'lotion','shampoo':'shampoo','powder':'powder','film':'film'
+  };
+  var BR_IGNORE = { 'F':1,'C':1,'S':1,'R':1,'LA':1,'MR':1,'XR':1,'ER':1,'CR':1,'DS':1,'SR':1,'TOP':1,'TOPICAL':1,'PLUS':1,'N':1,'FORTE':1,'MG':1,'ML':1,'GM':1,'G':1,'MCG':1,'IU':1 };
+  var BR_UNITS = ['ميكروجرام','مجم','مج','جم','مل','م','MG','MCG','ML','GM','G','IU'];
+
+  function brSplit(name) {
+    var isAr = brHasArabic(name);
+    var s = String(name || '');
+    s = s.replace(/[\u064B-\u0652\u0670\u0640]/g, '');
+    s = s.replace(/[٠-٩]/g, function (d) { return String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)); });
+    s = s.replace(/\./g, ' ');
+    s = s.replace(/(\d)\s+(ميكروجرام|مجم|مج|جم|مل|م)(?![\u0600-\u06FF])/g, '$1$2');
+    s = s.replace(/(\d)\s+(MG|MCG|ML|GM|IU)\b/gi, '$1$2');
+    s = s.replace(/[^0-9A-Za-z\u0600-\u06FF/+ ]+/g, ' ').replace(/\s+/g, ' ').trim();
+    var toks = s.split(' '), brand = [], forms = {}, nums = [], doses = [];
+    for (var i = 0; i < toks.length; i++) {
+      var t = toks[i], tl = t.toLowerCase();
+      if (/^\d+([.,/]\d+)?$/.test(t)) { nums.push(t.replace(',', '.')); continue; }
+      var m = t.match(new RegExp('^(\\d+(?:[.,/]\\d+)?)(' + BR_UNITS.join('|') + ')?$', 'i'));
+      if (m) {
+        nums.push(m[1].replace(',', '.'));
+        if (m[2]) doses.push(m[1].replace(',', '.'));
+        continue;
+      }
+      var m2 = t.match(/^(\d+(?:[.,/]\d+)?)(.+)$/);
+      if (m2 && BR_FORM_WORDS[m2[2].toLowerCase()]) {
+        nums.push(m2[1].replace(',', '.'));
+        forms[BR_FORM_WORDS[m2[2].toLowerCase()]] = 1;
+        continue;
+      }
+      if (BR_FORM_WORDS[tl]) { forms[BR_FORM_WORDS[tl]] = 1; continue; }
+      if (!isAr && (BR_IGNORE[t] || t.length === 1)) continue;
+      brand.push(t);
+    }
+    return { isAr: isAr, brand: brand, forms: Object.keys(forms), nums: nums, doses: doses };
+  }
+  function brKeysOf(name) {
+    var p = brSplit(name);
+    var w = p.brand.join('');
+    if (!w) return { k: '', sk: '', isAr: p.isAr, forms: p.forms, nums: p.nums, doses: p.doses };
+    var raw = p.isAr ? brArToLat(w) : brEnCanon(w);
+    var k = brClean(raw);
+    return { k: k, sk: brSkel(k), isAr: p.isAr, forms: p.forms, nums: p.nums, doses: p.doses };
+  }
+  function brLev(a, b, cap) {
+    if (a === b) return 0;
+    cap = (cap === undefined) ? 99 : cap;
+    if (Math.abs(a.length - b.length) > cap) return cap + 1;
+    var prev = [], i, j;
+    for (j = 0; j <= b.length; j++) prev[j] = j;
+    for (i = 1; i <= a.length; i++) {
+      var cur = [i];
+      for (j = 1; j <= b.length; j++) {
+        cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a.charAt(i - 1) === b.charAt(j - 1) ? 0 : 1));
+      }
+      prev = cur;
+    }
+    return prev[b.length];
+  }
+  function brNumSet(nums) {
+    var out = {};
+    for (var i = 0; i < (nums || []).length; i++) {
+      var parts = String(nums[i]).split('/');
+      for (var j = 0; j < parts.length; j++) {
+        var v = parseFloat(parts[j]);
+        if (!isNaN(v)) out[String(Math.round(v * 100) / 100)] = 1;
+      }
+    }
+    return out;
+  }
+
+  /* فهرس الجسر: هيكل صامت → أصناف الشيتات اللي ليها نفس الهيكل */
+  function bridgeIndexOf(corpus) {
+    if (state.bridgeIndex && state.bridgeIndexLen === corpus.length) return state.bridgeIndex;
+    var bySkel = {};
+    for (var i = 0; i < corpus.length; i++) {
+      var it = corpus[i];
+      var k = brKeysOf(it.n);
+      if (!k.k || !k.sk || k.sk.length < 3) continue;
+      var rec = bySkel[k.sk];
+      if (!rec) { rec = bySkel[k.sk] = { sk: k.sk, keys: {}, ids: [], doses: {}, forms: {} }; }
+      rec.keys[k.k] = 1;
+      rec.ids.push(it.id);
+      var dk = Object.keys(brNumSet(k.doses));
+      for (var j = 0; j < dk.length; j++) rec.doses[dk[j]] = 1;
+      for (var f = 0; f < k.forms.length; f++) rec.forms[k.forms[f]] = 1;
+    }
+    state.bridgeIndex = bySkel;
+    state.bridgeIndexLen = corpus.length;
+    return bySkel;
+  }
+
+  /* نتيجة الجسر لاسم واحد:
+     ok     = نفس الهيكل الصامت + فرق حرفين بالكتير + جرعة وشكل متوافقين
+     review = فيه تقارب بس مش مؤكد (اقتراح مكتوب)
+     null   = مفيش أي تقارب → «مفيش مطابقة» */
+  function bridgeLookup(corpus, name) {
+    var q = brKeysOf(name);
+    if (!q.k || !q.sk || q.sk.length < 3) return null;
+    var qDoses = Object.keys(brNumSet(q.doses));
+    var idx = bridgeIndexOf(corpus);
+    var rec = idx[q.sk];
+    if (!rec) return null;
+    var bestD = 99;
+    for (var kk in rec.keys) {
+      if (!Object.prototype.hasOwnProperty.call(rec.keys, kk)) continue;
+      var d = brLev(q.k, kk, 3);
+      if (d < bestD) bestD = d;
+    }
+    if (bestD > 2) return null;
+    var kn = Object.keys(rec.doses);
+    var doseOk = true;
+    if (qDoses.length) {
+      if (!kn.length) doseOk = false;
+      else { for (var i = 0; i < qDoses.length; i++) { if (kn.indexOf(qDoses[i]) === -1) { doseOk = false; break; } } }
+    }
+    var formOk = true;
+    if (q.forms.length && Object.keys(rec.forms).length) {
+      formOk = false;
+      for (var f = 0; f < q.forms.length; f++) { if (rec.forms[q.forms[f]]) { formOk = true; break; } }
+    }
+    var verdict = (bestD <= 1 && doseOk && formOk) ? 'ok' : 'review';
+    return { verdict: verdict, sk: q.sk, d: bestD, ids: rec.ids, q: q };
   }
 
   /* مطابقة متأكدة بس: نفس العلامة + نفس الشكل + نفس الأرقام — أي شك = مراجعة */
@@ -3592,8 +3820,11 @@
         '<span title="' + esc(nm) + '" style="display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden">' + esc(nm) + '</span></td>' + cells + '</tr>';
     }).join('');
     main.innerHTML = dbBanner() +
-      '<h1>الطلبية خلصت</h1>' +
-      '<p class="sub">' + fmtInt(doneRows.length) + ' صنف اتعتمد · ' + fmtInt(rows.filter(function (r) { return r.done === 'del'; }).length) + ' اتشال.</p>' +
+      '<h1>الطلبية جاهزة</h1>' +
+      '<p class="sub">الطلبية جاهزة — ' + fmtInt(doneRows.length) + ' صنف.</p>' +
+      '<p class="sub small">' + fmtInt(doneRows.length) + ' صنف جاهزين · ' +
+        fmtInt(rows.filter(function (r) { return r.done === 'del'; }).length) + ' صنف اتشالوا · ' +
+        fmtInt(doneRows.filter(function (r) { return r.viaBridge || r.score >= 700; }).length) + ' صنف اتطابقوا مع الشيتات.</p>' +
       '<div class="btn-row" style="margin-bottom:10px">' +
       '<button class="btn small" id="ord-copy-all" type="button">نسخ الطلبية كلها</button>' +
       '<button class="btn soft small" id="ord-copy-top" type="button">نسخ أعلى خصم</button></div>' +
@@ -3910,6 +4141,8 @@
   /* بيندا من المزامنة لما يتغيّر الحساب: بنعيد تحميل المخازن ونرجع للرئيسية */
   window.WHAppReload = function () {
     state.searchCorpus = null;
+    state.bridgeIndex = null;
+    state.bridgeIndexLen = 0;
     state.searchCorpusLoading = null;
     state.warehouses = [];
     DB.listWarehouses().then(function (list) {
