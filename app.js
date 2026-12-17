@@ -6,7 +6,7 @@
   var DB = window.WHDB;
 
   var APP_VERSION = '2.19.0';
-  var APP_EDITS = 107;
+  var APP_EDITS = 108;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -3547,8 +3547,8 @@
   }
   /* مفتاح الاسم: بيشيل الأرقام وأشكال الجرعة، ويسيب العلامة بس */
   var BR_FORM_WORDS = {
-    'قرص':'tab','اقراص':'tab','أقراص':'tab','كبسوله':'cap','كبسولة':'cap','كبسول':'cap','كبسولات':'cap','كبس':'cap',
-    'شراب':'syr','شرب':'syr','سيرب':'syr','سيروب':'syr','كريم':'cream','مرهم':'oint','دهان':'oint',
+    'ق':'tab','قرص':'tab','اقراص':'tab','أقراص':'tab','ك':'cap','كبسوله':'cap','كبسولة':'cap','كبسول':'cap','كبسولات':'cap','كبس':'cap',
+    'ش':'syr','شراب':'syr','شرب':'syr','سيرب':'syr','سيروب':'syr','كريم':'cream','مرهم':'oint','دهان':'oint',
     'قطره':'drops','قطرة':'drops','قطرات':'drops','نقط':'drops','امبول':'amp','امبولات':'amp','فيال':'vial',
     'كيس':'sachet','اكياس':'sachet','لبوس':'supp','تحاميل':'supp','معلق':'susp','سبراي':'spray','بخاخ':'spray',
     'اسبراي':'spray','جل':'gel','محلول':'sol','لوشن':'lotion','لوسيون':'lotion','شامبو':'shampoo','بودر':'powder','مسحوق':'powder','فيلم':'film',
@@ -3632,17 +3632,24 @@
   function bridgeIndexOf(corpus) {
     if (state.bridgeIndex && state.bridgeIndexLen === corpus.length) return state.bridgeIndex;
     var bySkel = {};
+    function addKey(kk, id, doses, forms) {
+      if (!kk.k || !kk.sk || kk.sk.length < 2) return;
+      var rec = bySkel[kk.sk];
+      if (!rec) { rec = bySkel[kk.sk] = { sk: kk.sk, keys: {}, ids: [], doses: {}, forms: {} }; }
+      rec.keys[kk.k] = 1;
+      if (rec.ids.indexOf(id) === -1) rec.ids.push(id);
+      for (var j = 0; j < doses.length; j++) rec.doses[doses[j]] = 1;
+      for (var f = 0; f < forms.length; f++) rec.forms[forms[f]] = 1;
+    }
     for (var i = 0; i < corpus.length; i++) {
       var it = corpus[i];
-      var k = brKeysOf(it.n);
-      if (!k.k || !k.sk || k.sk.length < 3) continue;
-      var rec = bySkel[k.sk];
-      if (!rec) { rec = bySkel[k.sk] = { sk: k.sk, keys: {}, ids: [], doses: {}, forms: {} }; }
-      rec.keys[k.k] = 1;
-      rec.ids.push(it.id);
-      var dk = Object.keys(brNumSet(k.doses));
-      for (var j = 0; j < dk.length; j++) rec.doses[dk[j]] = 1;
-      for (var f = 0; f < k.forms.length; f++) rec.forms[k.forms[f]] = 1;
+      var p2 = brSplit(it.n);
+      var dks = Object.keys(brNumSet(p2.doses));
+      addKey(brKeysOf(it.n), it.id, dks, p2.forms);
+      for (var t2 = 0; t2 < p2.brand.length; t2++) {
+        var tk = brKeysOf(p2.brand[t2]);
+        if (tk.k && tk.k.length >= 3) addKey(tk, it.id, dks, p2.forms);
+      }
     }
     state.bridgeIndex = bySkel;
     state.bridgeIndexLen = corpus.length;
@@ -3655,7 +3662,7 @@
      null   = مفيش أي تقارب → «مفيش مطابقة» */
   function bridgeLookup(corpus, name) {
     var q = brKeysOf(name);
-    if (!q.k || !q.sk || q.sk.length < 3) return null;
+    if (!q.k || !q.sk || q.sk.length < 2) return null;
     var qDoses = Object.keys(brNumSet(q.doses));
     var idx = bridgeIndexOf(corpus);
     var rec = idx[q.sk];
@@ -3678,7 +3685,7 @@
       formOk = false;
       for (var f = 0; f < q.forms.length; f++) { if (rec.forms[q.forms[f]]) { formOk = true; break; } }
     }
-    var verdict = (bestD <= 2 && doseOk && formOk) ? 'ok' : 'review';
+    var verdict = (bestD <= 2 && doseOk && formOk) ? 'ok' : (bestD <= 1 ? 'review' : null);
     return { verdict: verdict, sk: q.sk, d: bestD, ids: rec.ids, q: q };
   }
 
