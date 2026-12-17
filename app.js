@@ -6,7 +6,7 @@
   var DB = window.WHDB;
 
   var APP_VERSION = '2.19.0';
-  var APP_EDITS = 111;
+  var APP_EDITS = 112;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -3454,7 +3454,8 @@
                 return x.final - y.final;
               });
               if (!picked) return { raw: w.raw, item: null, score: 0, cells: [], review: true };
-              return { raw: w.raw, key: P.normalize(w.raw) || w.raw, item: picked, score: 900, cells: cells2, review: w.br.verdict !== 'ok', viaBridge: true };
+              return { raw: w.raw, key: P.normalize(w.raw) || w.raw, item: picked, score: 900, cells: cells2,
+                review: w.br.verdict !== 'ok', viaBridge: true, why: w.br.why || '' };
             }
             var bestItem = w.best ? byId[w.best.id] : null;
             if (!bestItem) return { raw: w.raw, item: null, score: 0, cells: [], review: true };
@@ -3670,18 +3671,23 @@
     }
     if (bestD > 2) return null;
     var kn = Object.keys(rec.doses);
-    var doseOk = true;
+    var kAll = Object.keys(rec.nums);
+    var qAll = Object.keys(brNumSet(q.nums));
+    var doseOk = false;
     if (qDoses.length) {
-      if (!kn.length) doseOk = false;
-      else { for (var i = 0; i < qDoses.length; i++) { if (kn.indexOf(qDoses[i]) === -1) { doseOk = false; break; } } }
+      doseOk = true;
+      for (var i = 0; i < qDoses.length; i++) { if (kAll.indexOf(qDoses[i]) === -1) { doseOk = false; break; } }
+    } else if (qAll.length) {
+      for (var j = 0; j < qAll.length; j++) { if (kAll.indexOf(qAll[j]) >= 0) { doseOk = true; break; } }
     }
     var formOk = true;
-    if (q.forms.length && Object.keys(rec.forms).length) {
+    if (q.forms.length) {
       formOk = false;
       for (var f = 0; f < q.forms.length; f++) { if (rec.forms[q.forms[f]]) { formOk = true; break; } }
     }
     var verdict = (bestD <= 2 && doseOk && formOk) ? 'ok' : 'review';
-    return { verdict: verdict, sk: q.sk, d: bestD, ids: rec.ids, q: q };
+    var why = (bestD <= 2 && !doseOk) ? 'dose' : ((bestD <= 2 && !formOk) ? 'form' : '');
+    return { verdict: verdict, sk: q.sk, d: bestD, ids: rec.ids, q: q, why: why };
   }
 
   /* مطابقة متأكدة بس: نفس العلامة + نفس الشكل + نفس الأرقام — أي شك = مراجعة */
@@ -3739,7 +3745,7 @@
       }).join('');
       return '<div class="scan-row" data-row="' + key + '">' +
         '<div class="scan-raw">' + esc(r.raw) + '</div>' +
-        '<div class="scan-match">' + (r.review ? 'اقتراح (مش مؤكد): ' : '') + esc(P.canonName(r.item.name)) + '</div>' +
+        '<div class="scan-match">' + (r.review ? (r.why === 'dose' ? 'محتاج تأكيد الجرعة: ' : (r.why === 'form' ? 'محتاج تأكيد الشكل: ' : 'اقتراح (مش مؤكد): ')) : '') + esc(P.canonName(r.item.name)) + '</div>' +
         '<div class="scan-prices">' + prices + '</div>' +
         '<button class="mx-copy" data-copy-scan="' + r.item.id + '">نسخ الصنف</button>' + btns +
         '</div>';
@@ -3764,7 +3770,8 @@
         rows.forEach(function (r) { if (!r.review && !r.done) { r.done = 'ok'; r.confirmed = true; n++; } });
         go('order-scan');
         if (!n) { toast('مفيش أصناف مطابقة عشان تتضاف'); return; }
-        toast('تمت إضافة ' + arNum(n) + (n === 1 ? ' صنف' : ' أصناف') + ' للطلبية');
+        var left = rows.filter(function (r) { return r.review && !r.done; }).length;
+        toast('اتضاف ' + arNum(n) + (left ? '، و' + arNum(left) + ' محتاجين تأكيد الجرعة' : ''));
       });
     }
     main.querySelectorAll('[data-ok]').forEach(function (b) {
