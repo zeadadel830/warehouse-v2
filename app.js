@@ -6,7 +6,7 @@
   var DB = window.WHDB;
 
   var APP_VERSION = '2.19.0';
-  var APP_EDITS = 123;
+  var APP_EDITS = 124;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -3297,8 +3297,9 @@
       clearT();
       var e;
       if (netErr && netErr.name === 'AbortError') {
-        e = new Error('السيرفر مش راضي يقرا الصورة دلوقتي — جرّب بعد شوية.');
+        e = new Error('السيرفر مشغول دلوقتي — جرّب بعد دقيقة.');
         e.timeout = true;
+        e.quota = true;
       } else {
         e = new Error('مش قادر أوصل لسيرفر القراءة — اتأكد من النت وجرّب تاني.');
       }
@@ -3358,9 +3359,11 @@
   }
 
   function readTimeoutErr() {
-    var e = new Error('السيرفر مش راضي يقرا الصورة دلوقتي — جرّب بعد شوية.');
+    /* مهلة من غير رد معناها السيرفر مشغول — نفس رسالة الكوتة */
+    var e = new Error('السيرفر مشغول دلوقتي — جرّب بعد دقيقة.');
     e.timeout = true;
     e.transient = true;
+    e.quota = true;
     return e;
   }
 
