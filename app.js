@@ -6,7 +6,7 @@
   var DB = window.WHDB;
 
   var APP_VERSION = '2.19.0';
-  var APP_EDITS = 118;
+  var APP_EDITS = 119;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -3151,11 +3151,13 @@
      فبصغّرها هنا قبل الرفع، وده كمان بيحوّل HEIC لـJPEG عشان السيرفر يقدر يقراها. */
   var READ_MAX_SIDE = 1280;
   var READ_QUALITY = 0.8;
-  var READ_TRIES = 1;              /* السيرفر نفسه بيجرّب موديلات بديلة، فمش محتاجين محاولة تانية من التطبيق */
-  /* اتقاس على الصور الحقيقية ١٧/١٢: نفس الصورة بترجع في ٨ ثواني وقت الراحة،
-     ووقت الضغط على موديلات جوجل وصلت ١١٧ ثانية للموديل الواحد وبرضه رجّعت الأسماء.
-     فالمهلة ١٥٠ ثانية، والشاشة فيها عدّاد ثواني وزرار إلغاء — مش وقفة ساكتة. */
-  var READ_TIMEOUT_MS = 150000;
+  /* موديلين بالتبادل: الأول ياخد المحاولة، ولو رجّع 429 أو خد وقته، التاني ياخد مكانه
+     فورًا من غير ما زياد يدوس حاجة. «جرّب تاني» للفشل الحقيقي بس. */
+  var READ_MODELS = ['gemini-flash-latest', 'gemini-3.7-flash'];
+  /* مهلة المحاولة الواحدة قصيرة: ١٥٠ ثانية كانت طويلة على المستخدم.
+     المحاولة ٧٥ ثانية، والدفعة الصغيرة ٦٠ ثانية. */
+  var READ_TIMEOUT_MS = 75000;
+  var READ_SPLIT_TIMEOUT_MS = 60000;
   var readAbort = null;            /* عشان زرار «إلغاء» يقدر يوقف الطلب */
 
   function imageToDataUrl(file) {
@@ -3228,16 +3230,17 @@
   }
 
   /* طلب واحد للسيرفر — بيرجّع الجسم، أو بيرمي خطأ فيه .message عربي و .transient */
-  function postReadApi(dataUrl) {
+  function postReadApi(dataUrl, model, timeoutMs) {
+    var wait = timeoutMs || READ_TIMEOUT_MS;
     var ctl = (typeof AbortController === 'function') ? new AbortController() : null;
     readAbort = ctl;
-    var timer = ctl ? setTimeout(function () { try { ctl.abort(); } catch (e) {} }, READ_TIMEOUT_MS) : null;
+    var timer = ctl ? setTimeout(function () { try { ctl.abort(); } catch (e) {} }, wait) : null;
     var clearT = function () { if (timer) clearTimeout(timer); readAbort = null; };
     var opts = {
       method: 'POST',
       /* text/plain مقصود: Apps Script مش بيعمل preflight للطلبات البسيطة */
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: JSON.stringify({ image: dataUrl, kind: 'order' })
+      body: JSON.stringify({ image: dataUrl, kind: 'order', model: model || '' })
     };
     if (ctl) opts.signal = ctl.signal;
     return fetch(READ_API, opts).then(function (r) {
@@ -3258,7 +3261,8 @@
       clearT();
       var e;
       if (netErr && netErr.name === 'AbortError') {
-        e = new Error('السيرفر خد وقت طويل ومردش (' + arNum(Math.round(READ_TIMEOUT_MS / 1000)) + ' ثانية).');
+        e = new Error('السيرفر خد وقت طويل ومردش (' + arNum(Math.round(wait / 1000)) + ' ثانية).');
+        e.timeout = true;
       } else {
         e = new Error('مش قادر أوصل لسيرفر القراءة — اتأكد من النت وجرّب تاني.');
       }
@@ -3275,30 +3279,85 @@
       return imageToDataUrl(file).then(function (d) { return { dataUrl: d, width: 0, height: 0 }; });
     }).then(function (img) {
       var dataUrl = img.dataUrl;
-      var attempt = 0;
-      function tryOnce() {
-        attempt++;
-        setBusyStage(attempt === 1 ? 'بقرا الصورة…' : 'السيرفر مشغول — بحاول (' + arNum(attempt) + '/' + arNum(READ_TRIES) + ')…', 30 + attempt * 10);
-        return postReadApi(dataUrl).then(function (body) {
-          var list = body.names || body.items || [];
-          var names = list.map(function (x) { return typeof x === 'string' ? x : ((x && x.name) || ''); })
-            .filter(function (n) { return n && n.length > 2; });
-          if (!names.length) {
-            var e = new Error('السيرفر قرا الصورة بس مطلعش أسماء أصناف — صوّر أقرب أو أوضح.');
-            e.detail = JSON.stringify(body).slice(0, 300);
-            throw e;
-          }
-          return names;
-        }).catch(function (e) {
-          if (attempt < READ_TRIES && e && e.transient) {
-            var wait = attempt === 1 ? 2000 : 6000;
-            return new Promise(function (res) { setTimeout(res, wait); }).then(tryOnce);
-          }
-          throw e;
+      /* الصورة كاملة الأول، بموديل وبعده التاني — كله تلقائي */
+      return readWithModels(dataUrl, READ_TIMEOUT_MS, true).catch(function (firstErr) {
+        /* لو الاتنين وقعوا: نقسم الصورة نصين ونقرا الاتنين مع بعض بالتوازي */
+        return splitDataUrl(dataUrl).then(function (halves) {
+          setBusyStage('بقرا الصورة على دفعتين…', 35);
+          return Promise.all(halves.map(function (h) {
+            return readWithModels(h, READ_SPLIT_TIMEOUT_MS, false).catch(function () { return []; });
+          })).then(function (parts) {
+            var merged = mergeNames(parts[0] || [], parts[1] || []);
+            if (!merged.length) throw firstErr;
+            return merged;
+          });
         });
-      }
-      return tryOnce();
+      });
     });
+  }
+
+  /* موديل ورا موديل على نفس الصورة — من غير تدخل من المستخدم */
+  function readWithModels(dataUrl, timeoutMs, showStage) {
+    var lastErr = null;
+    function attempt(i) {
+      if (i >= READ_MODELS.length) return Promise.reject(lastErr || new Error('مفيش موديل رد.'));
+      if (showStage && i > 0) setBusyStage('الموديل الأول مشغول — بحاول بموديل تاني…', 45);
+      return postReadApi(dataUrl, READ_MODELS[i], timeoutMs).then(function (body) {
+        var list = body.names || body.items || [];
+        var names = list.map(function (x) { return typeof x === 'string' ? x : ((x && x.name) || ''); })
+          .filter(function (n) { return n && n.length > 2; });
+        if (!names.length) {
+          var e = new Error('السيرفر قرا الصورة بس مطلعش أسماء أصناف — صوّر أقرب أو أوضح.');
+          e.detail = JSON.stringify(body).slice(0, 300);
+          lastErr = e;
+          return attempt(i + 1);
+        }
+        return names;
+      }).catch(function (e) {
+        lastErr = e;
+        if (e && (e.transient || e.allDown || e.timeout)) return attempt(i + 1);
+        throw e;
+      });
+    }
+    return attempt(0);
+  }
+
+  /* قسمة الصورة نصين بتداخل بسيط — للطوارئ لما الموديلين يقعوا */
+  function splitDataUrl(dataUrl) {
+    return new Promise(function (resolve, reject) {
+      var img = new Image();
+      img.onload = function () {
+        try {
+          var W = img.width, H = img.height;
+          var cut = Math.round(H * 0.56), overlap = Math.round(H * 0.12);
+          var rows = [[0, cut], [Math.max(0, cut - overlap), H]];
+          var outs = rows.map(function (r) {
+            var hh = r[1] - r[0];
+            var c = document.createElement('canvas');
+            c.width = W; c.height = hh;
+            var ctx = c.getContext('2d');
+            ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, W, hh);
+            ctx.drawImage(img, 0, r[0], W, hh, 0, 0, W, hh);
+            return c.toDataURL('image/jpeg', READ_QUALITY);
+          });
+          resolve(outs);
+        } catch (e) { reject(e); }
+      };
+      img.onerror = function () { reject(new Error('مش قادر أقسم الصورة')); };
+      img.src = dataUrl;
+    });
+  }
+
+  /* دمج نتايج النصين من غير تكرار (في تداخل بين الدفعتين) */
+  function mergeNames(a, b) {
+    var out = [], seen = {};
+    a.concat(b).forEach(function (n) {
+      var k = String(n).toLowerCase().replace(/[^a-z0-9\u0600-\u06FF]+/g, '');
+      if (!k || seen[k]) return;
+      seen[k] = 1;
+      out.push(n);
+    });
+    return out;
   }
 
   function runOrderOcr(file) {
