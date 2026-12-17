@@ -6,7 +6,7 @@
   var DB = window.WHDB;
 
   var APP_VERSION = '2.19.0';
-  var APP_EDITS = 113;
+  var APP_EDITS = 114;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -3435,10 +3435,46 @@
             /* مسار الجسر (اسم لاتيني ↔ اسم عربي في الشيتات) */
             if (w.br) {
               var picked = null, cells2 = [], seenWh = {};
+              var qB = w.br.q;
+              var qDoses = Object.keys(brNumSet(qB.doses));
+              var qAllN = Object.keys(brNumSet(qB.nums));
+              function itemOk(it2) {
+                var ik = brKeysOf(it2.n);
+                var iAll = Object.keys(brNumSet(ik.nums));
+                var dosePass = qDoses.length ? qDoses.every(function (x) { return iAll.indexOf(x) >= 0; })
+                  : (qAllN.length ? qAllN.some(function (x) { return iAll.indexOf(x) >= 0; }) : false);
+                var formPass = qB.forms.length ? qB.forms.some(function (f) { return ik.forms.indexOf(f) >= 0; }) : true;
+                return { dose: dosePass, form: formPass, ok: dosePass && formPass };
+              }
+              var passing = [];
               w.br.ids.forEach(function (id) {
                 var it2 = byId[id];
                 if (!it2 || !whById[it2.wid]) return;
-                if (!picked || String(it2.name).length < String(picked.name).length) picked = it2;
+                var chk = itemOk(it2);
+                if (chk.ok) {
+                  passing.push(it2);
+                  if (!picked || String(it2.name).length < String(picked.name).length) picked = it2;
+                }
+              });
+              var anyDose = false;
+              w.br.ids.forEach(function (id) {
+                var it3 = byId[id];
+                if (!it3 || !whById[it3.wid]) return;
+                if (itemOk(it3).dose) anyDose = true;
+              });
+              if (!picked) {
+                w.br.ids.forEach(function (id) {
+                  var it4 = byId[id];
+                  if (!it4 || !whById[it4.wid]) return;
+                  if (!picked || String(it4.name).length < String(picked.name).length) picked = it4;
+                });
+              }
+              w.br.verdict = passing.length ? 'ok' : 'review';
+              w.br.why = passing.length ? '' : (anyDose ? 'form' : 'dose');
+              var useIds = passing.length ? passing.map(function (x) { return x.id; }) : (picked ? [picked.id] : []);
+              useIds.forEach(function (id) {
+                var it2 = byId[id];
+                if (!it2 || !whById[it2.wid]) return;
                 var f2 = finalPriceOf(it2);
                 if (!seenWh[it2.wid]) {
                   seenWh[it2.wid] = cells2.length + 1;
