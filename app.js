@@ -3745,7 +3745,11 @@
         '</div>';
     }
     if (ok.length) {
-      html += '<h3 class="scan-head">اتطابقت</h3>' + ok.map(cellHtml).join('');
+      html += '<div class="scan-bar" style="position:sticky;top:0;z-index:6;background:#f3f5f3;' +
+        'display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 0;margin-top:6px">' +
+        '<h3 class="scan-head" style="margin:0">اتطابقت (' + fmtInt(ok.length) + ')</h3>' +
+        '<button class="btn small" id="scan-ok-all" type="button">تمام للكل (' + fmtInt(ok.length) + ')</button>' +
+        '</div>' + ok.map(cellHtml).join('');
     }
     if (rev.length) {
       html += '<h3 class="scan-head scan-head-rev">محتاج مراجعة (' + fmtInt(rev.length) + ')</h3>' +
@@ -3753,6 +3757,16 @@
         rev.map(cellHtml).join('');
     }
     main.innerHTML = html;
+    var okAllBtn = document.getElementById('scan-ok-all');
+    if (okAllBtn) {
+      okAllBtn.addEventListener('click', function () {
+        var n = 0;
+        rows.forEach(function (r) { if (!r.review && !r.done) { r.done = 'ok'; r.confirmed = true; n++; } });
+        go('order-scan');
+        if (!n) { toast('مفيش أصناف مطابقة عشان تتضاف'); return; }
+        toast('تمت إضافة ' + arNum(n) + (n === 1 ? ' صنف' : ' أصناف') + ' للطلبية');
+      });
+    }
     main.querySelectorAll('[data-ok]').forEach(function (b) {
       b.addEventListener('click', function () {
         var k = b.getAttribute('data-ok');
@@ -3762,7 +3776,7 @@
         row.review = false;
         row.confirmed = true;
         go('order-scan');
-        toast('تم: ' + P.canonName((row.item && row.item.name) || row.raw));
+        toast('تمت إضافة ' + P.canonName((row.item && row.item.name) || row.raw));
       });
     });
     main.querySelectorAll('[data-del-scan]').forEach(function (b) {
