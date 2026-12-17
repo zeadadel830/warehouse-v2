@@ -6,7 +6,7 @@
   var DB = window.WHDB;
 
   var APP_VERSION = '2.19.0';
-  var APP_EDITS = 115;
+  var APP_EDITS = 116;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -3463,9 +3463,14 @@
                 if (itemOk(it3).dose) anyDose = true;
               });
               if (!picked) {
+                /* الاقتراح المكتوب يظهر بس لو العلامة قريبة فعلًا (نفس العائلة الاسمية)
+                   وفيه جرعة أو شكل متوافقين. غير كده مفيش اقتراح خالص —
+                   «مفيش مطابقة» أأمن من إننا نعرض منتج تاني تمامًا. */
                 w.br.ids.forEach(function (id) {
                   var it4 = byId[id];
                   if (!it4 || !whById[it4.wid]) return;
+                  var chk4 = itemOk(it4);
+                  if (!(chk4.dose || chk4.form)) return;
                   if (!picked || String(it4.name).length < String(picked.name).length) picked = it4;
                 });
               }
