@@ -6,7 +6,7 @@
   var DB = window.WHDB;
 
   var APP_VERSION = '2.19.0';
-  var APP_EDITS = 119;
+  var APP_EDITS = 120;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -98,8 +98,18 @@
     toastTimer = setTimeout(function () { toastEl.hidden = true; }, 3200);
   }
 
+  /* ممنوع أي نص إنجليزي أو كود خطأ يظهر لزياد — التفاصيل التقنية تتشال من الشاشة */
+  function safeDetail(d) {
+    var s = String(d == null ? '' : d).trim();
+    if (!s) return '';
+    if (/[A-Za-z]{2,}/.test(s)) return '';
+    if (/\d{3}\b/.test(s)) return '';
+    return s.length > 90 ? s.slice(0, 90) : s;
+  }
+
   function showError(title, message, detail) {
     state.lastErrorAt = Date.now();
+    detail = safeDetail(detail);
     var wrap = document.createElement('div');
     wrap.className = 'sheet';
     wrap.innerHTML =
@@ -120,9 +130,10 @@
 
   /* رسالة فشل موحدة: عنوان + شرح عربي + التفاصيل التقنية */
   function reportFailure(where, err) {
-    var msg = (err && err.message) ? err.message : 'حصل خطأ مش معروف.';
-    var detail = (err && err.detail) ? err.detail : (err && err.stack ? String(err.stack).split('\n').slice(0, 4).join('\n') : String(err));
-    showError('فشل: ' + where, msg, detail);
+    var msg = (err && err.message) ? String(err.message) : '';
+    /* أي رسالة فيها لاتيني أو كود خطأ تتشال — تتحول لجملة عربية واحدة */
+    if (!msg || /[A-Za-z]{2,}/.test(msg)) msg = 'حصل خطأ غير متوقع في الخطوة دي — جرّب تاني، ولو اتكرر بلّغني.';
+    showError('فشل: ' + where, msg, '');
   }
 
   function confirmDialog(title, text, yesLabel, noLabel) {
@@ -185,6 +196,7 @@
 
   /* شاشة فشل فيها زرار «جرّب تاني» */
   function showRetrySheet(title, message, detail, onRetry) {
+    detail = safeDetail(detail);
     var wrap = document.createElement('div');
     wrap.className = 'sheet';
     wrap.innerHTML =
@@ -3158,6 +3170,8 @@
      المحاولة ٧٥ ثانية، والدفعة الصغيرة ٦٠ ثانية. */
   var READ_TIMEOUT_MS = 75000;
   var READ_SPLIT_TIMEOUT_MS = 60000;
+  /* سقف كلي للقراءة: ١٥٠ ثانية وبعدها الرسالة على طول — مفيش انتظار ٤ دقايق */
+  var READ_TOTAL_MS = 150000;
   var readAbort = null;            /* عشان زرار «إلغاء» يقدر يوقف الطلب */
 
   function imageToDataUrl(file) {
@@ -3202,30 +3216,27 @@
   /* بيحوّل خطأ السيرفر لنص عربي مفهوم + تفاصيل تقنية، بدل الرسالة العامة */
   function readApiError(body, httpStatus) {
     var msg = (body && typeof body === 'object' && body.error) ? String(body.error) : '';
-    var detail = (body && typeof body === 'object' && body.detail) ? String(body.detail) : '';
-    var all = msg + ' ' + detail;
     var e = new Error('');
-    if (/all models failed/i.test(msg)) {
-      e.message = 'سيرفر القراءة واقع دلوقتي — جرّب بعد شوية.';
-      e.allDown = true;
-    } else if (/daily limit/i.test(msg)) {
-      e.message = 'خلص الحد اليومي للقراءة (' + '300' + ' صورة في اليوم). جرّب تاني بكرة.';
-    } else if (/(gemini\s*)?(429|500|502|503|504)|UNAVAILABLE|high demand|overloaded|try again later/i.test(all)) {
-      e.message = 'سيرفر القراءة مشغول دلوقتي (' + (msg || ('HTTP ' + httpStatus)) + ') ومقدرش يقرا الصورة.';
-      e.transient = true;
+    if (/daily limit/i.test(msg)) {
+      e.message = 'خلص الحد اليومي للقراءة (٣٠٠ صورة في اليوم). جرّب تاني بكرة.';
     } else if (/server key missing/i.test(msg)) {
-      e.message = 'مفتاح السيرفر ناقص على السيرفر الوسيط.';
+      e.message = 'القراءة مش متظبطة على السيرفر دلوقتي — بلّغني وأنا أظبطها.';
     } else if (/base64 data URL|image must/i.test(msg)) {
-      e.message = 'صيغة الصورة مش مدعومة على السيرفر.';
-    } else if (msg) {
-      e.message = 'سيرفر القراءة رجّع خطأ: ' + msg;
+      e.message = 'صيغة الصورة مش مدعومة. جرّب صورة JPEG أو PNG.';
+    } else if (/all models failed/i.test(msg)) {
+      e.message = 'السيرفر مش راضي يقرا الصورة دلوقتي — جرّب بعد شوية.';
+      e.allDown = true;
+    } else if (/(gemini\s*)?(429|500|502|503|504)|UNAVAILABLE|high demand|overloaded|try again later/i.test(msg)) {
+      e.message = 'السيرفر مش راضي يقرا الصورة دلوقتي — جرّب بعد شوية.';
+      e.transient = true;
     } else if (httpStatus && httpStatus !== 200) {
-      e.message = 'سيرفر القراءة رجّع ' + httpStatus + '.';
+      e.message = 'السيرفر مش راضي يقرا الصورة دلوقتي — جرّب بعد شوية.';
       e.transient = httpStatus >= 500;
     } else {
-      e.message = 'سيرفر القراءة رجّع رد من غير أسماء.';
+      e.message = 'السيرفر مش راضي يقرا الصورة دلوقتي — جرّب بعد شوية.';
+      e.transient = true;
     }
-    e.detail = [msg, detail].filter(Boolean).join(' — ').slice(0, 400) || ('HTTP ' + httpStatus);
+    e.detail = '';
     return e;
   }
 
@@ -3251,8 +3262,8 @@
         if (!r.ok) throw readApiError(body, r.status);
         if (body && body.error) throw readApiError(body, r.status);
         if (!body) {
-          var e2 = new Error('رد السيرفر مش JSON صالح.');
-          e2.detail = String(txt || '').slice(0, 300);
+          var e2 = new Error('السيرفر مش راضي يقرا الصورة دلوقتي — جرّب بعد شوية.');
+          e2.transient = true;
           throw e2;
         }
         return body;
@@ -3261,12 +3272,12 @@
       clearT();
       var e;
       if (netErr && netErr.name === 'AbortError') {
-        e = new Error('السيرفر خد وقت طويل ومردش (' + arNum(Math.round(wait / 1000)) + ' ثانية).');
+        e = new Error('السيرفر مش راضي يقرا الصورة دلوقتي — جرّب بعد شوية.');
         e.timeout = true;
       } else {
         e = new Error('مش قادر أوصل لسيرفر القراءة — اتأكد من النت وجرّب تاني.');
       }
-      e.detail = String((netErr && netErr.message) || netErr);
+      e.detail = '';
       e.transient = true;
       throw e;
     });
@@ -3274,18 +3285,20 @@
 
   function readOrderNames(file) {
     if (!READ_API) return readOrderNamesLocal(file);
+    var deadlineAt = Date.now() + READ_TOTAL_MS;
     return shrinkForApi(file, READ_MAX_SIDE, READ_QUALITY).catch(function () {
       /* لو المتصفح مش قادر يفتحها (HEIC قديم مثلاً) نبعتها زي ما هي والسيرفر يقول السبب */
       return imageToDataUrl(file).then(function (d) { return { dataUrl: d, width: 0, height: 0 }; });
     }).then(function (img) {
       var dataUrl = img.dataUrl;
       /* الصورة كاملة الأول، بموديل وبعده التاني — كله تلقائي */
-      return readWithModels(dataUrl, READ_TIMEOUT_MS, true).catch(function (firstErr) {
-        /* لو الاتنين وقعوا: نقسم الصورة نصين ونقرا الاتنين مع بعض بالتوازي */
+      return readWithModels(dataUrl, READ_TIMEOUT_MS, true, deadlineAt).catch(function (firstErr) {
+        /* لو الاتنين وقعوا وفاضل وقت: نقسم الصورة نصين ونقرا الاتنين مع بعض */
+        if (deadlineAt - Date.now() < 30000) throw firstErr;
         return splitDataUrl(dataUrl).then(function (halves) {
           setBusyStage('بقرا الصورة على دفعتين…', 35);
           return Promise.all(halves.map(function (h) {
-            return readWithModels(h, READ_SPLIT_TIMEOUT_MS, false).catch(function () { return []; });
+            return readWithModels(h, READ_SPLIT_TIMEOUT_MS, false, deadlineAt).catch(function () { return []; });
           })).then(function (parts) {
             var merged = mergeNames(parts[0] || [], parts[1] || []);
             if (!merged.length) throw firstErr;
@@ -3296,19 +3309,20 @@
     });
   }
 
-  /* موديل ورا موديل على نفس الصورة — من غير تدخل من المستخدم */
-  function readWithModels(dataUrl, timeoutMs, showStage) {
+  /* موديل ورا موديل على نفس الصورة — من غير تدخل من المستخدم، وفي حدود السقف الزمني */
+  function readWithModels(dataUrl, timeoutMs, showStage, deadlineAt) {
     var lastErr = null;
     function attempt(i) {
-      if (i >= READ_MODELS.length) return Promise.reject(lastErr || new Error('مفيش موديل رد.'));
+      if (i >= READ_MODELS.length) return Promise.reject(lastErr || readTimeoutErr());
+      var left = deadlineAt - Date.now();
+      if (left < 8000) return Promise.reject(lastErr || readTimeoutErr());
       if (showStage && i > 0) setBusyStage('الموديل الأول مشغول — بحاول بموديل تاني…', 45);
-      return postReadApi(dataUrl, READ_MODELS[i], timeoutMs).then(function (body) {
+      return postReadApi(dataUrl, READ_MODELS[i], Math.min(timeoutMs, left)).then(function (body) {
         var list = body.names || body.items || [];
         var names = list.map(function (x) { return typeof x === 'string' ? x : ((x && x.name) || ''); })
           .filter(function (n) { return n && n.length > 2; });
         if (!names.length) {
-          var e = new Error('السيرفر قرا الصورة بس مطلعش أسماء أصناف — صوّر أقرب أو أوضح.');
-          e.detail = JSON.stringify(body).slice(0, 300);
+          var e = new Error('السيرفر مش راضي يقرا الصورة دلوقتي — جرّب بعد شوية.');
           lastErr = e;
           return attempt(i + 1);
         }
@@ -3320,6 +3334,13 @@
       });
     }
     return attempt(0);
+  }
+
+  function readTimeoutErr() {
+    var e = new Error('السيرفر مش راضي يقرا الصورة دلوقتي — جرّب بعد شوية.');
+    e.timeout = true;
+    e.transient = true;
+    return e;
   }
 
   /* قسمة الصورة نصين بتداخل بسيط — للطوارئ لما الموديلين يقعوا */
