@@ -6,7 +6,7 @@
   var DB = window.WHDB;
 
   var APP_VERSION = '2.19.0';
-  var APP_EDITS = 109;
+  var APP_EDITS = 110;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -3842,11 +3842,10 @@
     }).join('');
     main.innerHTML = dbBanner() +
       '<h1>الطلبية جاهزة</h1>' +
-      '<p class="sub">الطلبية جاهزة — ' + fmtInt(doneRows.length) + ' صنف.</p>' +
-      '<p class="sub small">' + fmtInt(doneRows.length) + ' صنف جاهزين · ' +
-        fmtInt(rows.filter(function (r) { return r.done === 'del'; }).length) + ' صنف اتشالوا · ' +
-        fmtInt(doneRows.filter(function (r) { return !r.review; }).length) + ' صنف اتطابقوا · ' +
-        fmtInt(doneRows.filter(function (r) { return r.review; }).length) + ' صنف محتاجين مراجعة.</p>' +
+      '<p class="sub">الطلبية جاهزة — ' + arNum(doneRows.length) + ' ' + (doneRows.length === 1 ? 'صنف' : 'أصناف') + '.</p>' +
+      '<p class="sub small">من ' + fmtInt(rows.length) + ' سطر: ' +
+        fmtInt(doneRows.length) + ' ' + (doneRows.length === 1 ? 'صنف جاهز' : 'أصناف جاهزة') + ' · ' +
+        fmtInt(rows.filter(function (r) { return r.done === 'del'; }).length) + ' اتشالوا.</p>' +
       '<div class="btn-row" style="margin-bottom:10px">' +
       '<button class="btn small" id="ord-copy-all" type="button">انسخ كل صنف مع خصومات كل المخازن</button>' +
       '<button class="btn soft small" id="ord-copy-top" type="button">انسخ كل صنف مع أعلى خصم ليه</button></div>' +
