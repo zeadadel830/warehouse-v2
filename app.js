@@ -6,7 +6,7 @@
   var DB = window.WHDB;
 
   var APP_VERSION = '2.19.0';
-  var APP_EDITS = 116;
+  var APP_EDITS = 117;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -3592,16 +3592,20 @@
     'ق':'tab','قرص':'tab','اقراص':'tab','أقراص':'tab','ك':'cap','كبسوله':'cap','كبسولة':'cap','كبسول':'cap','كبسولات':'cap','كبس':'cap',
     'ش':'syr','شراب':'syr','شرب':'syr','سيرب':'syr','سيروب':'syr','كريم':'cream','مرهم':'oint','دهان':'oint',
     'قطره':'drops','قطرة':'drops','قطرات':'drops','نقط':'drops','امبول':'amp','امبولات':'amp','فيال':'vial',
-    'كيس':'sachet','اكياس':'sachet','لبوس':'supp','تحاميل':'supp','معلق':'susp','سبراي':'spray','بخاخ':'spray',
+    'كيس':'sachet','اكياس':'sachet','لبوس':'supp','تحاميل':'supp','معلق':'syr','سبراي':'spray','بخاخ':'spray',
     'اسبراي':'spray','جل':'gel','محلول':'sol','لوشن':'lotion','لوسيون':'lotion','شامبو':'shampoo','بودر':'powder','مسحوق':'powder','فيلم':'film',
+    'حقن':'amp','حقنة':'amp','امبوله':'amp','امبولة':'amp','لاصق':'patch','موس':'foam','سائل':'syr',
     'سيرم':'serum','زيت':'oil','ماسك':'mask','غسول':'wash','صابون':'soap','تونر':'toner','مقشر':'scrub','مرطب':'cream',
     'tab':'tab','tabs':'tab','tablet':'tab','tablets':'tab','cap':'cap','caps':'cap','capsule':'cap','capsules':'cap',
-    'susp':'susp','syrup':'syr','syr':'syr','surup':'syr','sol':'sol','solution':'sol','cream':'cream','crm':'cream',
-    'oint':'oint','ointment':'oint','drops':'drops','drop':'drops','amp':'amp','ampoule':'amp','vial':'vial',
+    'susp':'syr','suspension':'syr','syrp':'syr','syrup':'syr','syr':'syr','surup':'syr','sol':'sol','solution':'sol','cream':'cream','crm':'cream','creme':'cream',
+    'oint':'oint','ointment':'oint','drops':'drops','drop':'drops','amp':'amp','ampoule':'amp','vial':'vial','inj':'amp','injection':'amp',
     'sachet':'sachet','sachets':'sachet','supp':'supp','suppository':'supp','spray':'spray','gel':'gel',
-    'lotion':'lotion','shampoo':'shampoo','powder':'powder','film':'film'
+    'lotion':'lotion','shampoo':'shampoo','powder':'powder','film':'film','patch':'patch','foam':'foam',
+    'fct':'tab','fc':'tab','dt':'tab','emul':'cream','emulsion':'cream'
   };
   var BR_IGNORE = { 'F':1,'C':1,'S':1,'R':1,'LA':1,'MR':1,'XR':1,'ER':1,'CR':1,'DS':1,'SR':1,'TOP':1,'TOPICAL':1,'PLUS':1,'N':1,'FORTE':1,'MG':1,'ML':1,'GM':1,'G':1,'MCG':1,'IU':1 };
+  /* «ان» في آخر الاسم = حرف N في الاسم اللاتيني — يتشال من الاتنين عشان الأسماء تتقابل */
+  var BR_AR_IGNORE = { 'ان':1, 'أن':1, 'إن':1 };
   var BR_UNITS = ['ميكروجرام','مجم','مج','جم','مل','م','MG','MCG','ML','GM','G','IU'];
 
   function brSplit(name) {
@@ -3630,6 +3634,7 @@
         continue;
       }
       if (BR_FORM_WORDS[tl]) { forms[BR_FORM_WORDS[tl]] = 1; continue; }
+      if (isAr && BR_AR_IGNORE[t]) continue;
       if (!isAr && (BR_IGNORE[t] || t.length === 1)) continue;
       brand.push(t);
     }
