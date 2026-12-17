@@ -6,7 +6,7 @@
   var DB = window.WHDB;
 
   var APP_VERSION = '2.19.0';
-  var APP_EDITS = 117;
+  var APP_EDITS = 118;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -3437,14 +3437,41 @@
               var picked = null, cells2 = [], seenWh = {};
               var qB = w.br.q;
               var qDoses = Object.keys(brNumSet(qB.doses));
-              var qAllN = Object.keys(brNumSet(qB.nums));
+              var qVols = Object.keys(brNumSet(qB.vols || []));
+              var qCounts = Object.keys(brNumSet(qB.counts || []));
               function itemOk(it2) {
                 var ik = brKeysOf(it2.name || it2.n || '');
-                var iAll = Object.keys(brNumSet(ik.nums));
-                var dosePass = qDoses.length ? qDoses.every(function (x) { return iAll.indexOf(x) >= 0; })
-                  : (qAllN.length ? qAllN.some(function (x) { return iAll.indexOf(x) >= 0; }) : false);
-                var formPass = qB.forms.length ? qB.forms.some(function (f) { return ik.forms.indexOf(f) >= 0; }) : true;
-                return { dose: dosePass, form: formPass, ok: dosePass && formPass };
+                var iD = Object.keys(brNumSet(ik.doses));
+                var iV = Object.keys(brNumSet(ik.vols || []));
+                var iC = Object.keys(brNumSet(ik.counts || []));
+                /* الجرعة = تركيز المادة الفعالة بس. الحجم (مل) والعدد (قرص/كبسولة) مش جرعة،
+                   ولو مفيش تركيز مكتوب فالجُرعة «مش معروفة» — مش متطابقة. */
+                var doseState = 'unknown';
+                if (qDoses.length) doseState = qDoses.every(function (x) { return iD.indexOf(x) >= 0; }) ? 'pass' : 'fail';
+                var sizeState = 'na';
+                if (qVols.length && iV.length) sizeState = qVols.every(function (x) { return iV.indexOf(x) >= 0; }) ? 'pass' : 'fail';
+                else if (qVols.length || iV.length) sizeState = 'unknown';
+                var countState = 'na';
+                if (qCounts.length && iC.length) countState = qCounts.every(function (x) { return iC.indexOf(x) >= 0; }) ? 'pass' : 'fail';
+                else if (qCounts.length || iC.length) countState = 'unknown';
+                var formSame = qB.forms.length ? qB.forms.some(function (f) { return ik.forms.indexOf(f) >= 0; }) : true;
+                /* شراب/معلق أو كريم/إيمولشن يتقبلوا بس لو العلامة قريبة والعلبة/العدد متطابقين —
+                   مش قاعدة عامة على كل الأصناف. */
+                var formClose = false;
+                if (!formSame && qB.forms.length) {
+                  var sameBrand = (qB.k === ik.k) || (brLev(qB.k, ik.k, 1) <= 1);
+                  var packOk = (sizeState === 'pass' || countState === 'pass');
+                  if (sameBrand && packOk) {
+                    formClose = qB.forms.some(function (f) {
+                      var fam = BR_FORM_FAMILY[f] || [];
+                      return fam.some(function (x) { return ik.forms.indexOf(x) >= 0; });
+                    });
+                  }
+                }
+                var formPass = formSame || formClose;
+                var ok = formPass && doseState !== 'fail' && sizeState !== 'fail' && countState !== 'fail' &&
+                  (doseState === 'pass' || sizeState === 'pass' || countState === 'pass');
+                return { dose: doseState === 'pass', form: formPass, ok: ok, doseState: doseState, sizeState: sizeState, countState: countState };
               }
               var passing = [];
               w.br.ids.forEach(function (id) {
@@ -3592,21 +3619,26 @@
     'ق':'tab','قرص':'tab','اقراص':'tab','أقراص':'tab','ك':'cap','كبسوله':'cap','كبسولة':'cap','كبسول':'cap','كبسولات':'cap','كبس':'cap',
     'ش':'syr','شراب':'syr','شرب':'syr','سيرب':'syr','سيروب':'syr','كريم':'cream','مرهم':'oint','دهان':'oint',
     'قطره':'drops','قطرة':'drops','قطرات':'drops','نقط':'drops','امبول':'amp','امبولات':'amp','فيال':'vial',
-    'كيس':'sachet','اكياس':'sachet','لبوس':'supp','تحاميل':'supp','معلق':'syr','سبراي':'spray','بخاخ':'spray',
+    'كيس':'sachet','اكياس':'sachet','لبوس':'supp','تحاميل':'supp','معلق':'susp','سبراي':'spray','بخاخ':'spray',
     'اسبراي':'spray','جل':'gel','محلول':'sol','لوشن':'lotion','لوسيون':'lotion','شامبو':'shampoo','بودر':'powder','مسحوق':'powder','فيلم':'film',
-    'حقن':'amp','حقنة':'amp','امبوله':'amp','امبولة':'amp','لاصق':'patch','موس':'foam','سائل':'syr',
+    'حقن':'amp','حقنة':'amp','امبوله':'amp','امبولة':'amp','لاصق':'patch','موس':'foam',
     'سيرم':'serum','زيت':'oil','ماسك':'mask','غسول':'wash','صابون':'soap','تونر':'toner','مقشر':'scrub','مرطب':'cream',
     'tab':'tab','tabs':'tab','tablet':'tab','tablets':'tab','cap':'cap','caps':'cap','capsule':'cap','capsules':'cap',
-    'susp':'syr','suspension':'syr','syrp':'syr','syrup':'syr','syr':'syr','surup':'syr','sol':'sol','solution':'sol','cream':'cream','crm':'cream','creme':'cream',
+    'susp':'susp','suspension':'susp','syrp':'syr','syrup':'syr','syr':'syr','surup':'syr','sol':'sol','solution':'sol','cream':'cream','crm':'cream','creme':'cream',
     'oint':'oint','ointment':'oint','drops':'drops','drop':'drops','amp':'amp','ampoule':'amp','vial':'vial','inj':'amp','injection':'amp',
     'sachet':'sachet','sachets':'sachet','supp':'supp','suppository':'supp','spray':'spray','gel':'gel',
     'lotion':'lotion','shampoo':'shampoo','powder':'powder','film':'film','patch':'patch','foam':'foam',
-    'fct':'tab','fc':'tab','dt':'tab','emul':'cream','emulsion':'cream'
+    'fct':'tab','fc':'tab','dt':'tab','emul':'emul','emulsion':'emul'
   };
+  /* أشكال متقاربة تتقبل بس لما العلامة والعلبة يتطابقوا (مش قاعدة عامة) */
+  var BR_FORM_FAMILY = { 'syr':['susp'], 'susp':['syr'], 'cream':['emul'], 'emul':['cream'] };
   var BR_IGNORE = { 'F':1,'C':1,'S':1,'R':1,'LA':1,'MR':1,'XR':1,'ER':1,'CR':1,'DS':1,'SR':1,'TOP':1,'TOPICAL':1,'PLUS':1,'N':1,'FORTE':1,'MG':1,'ML':1,'GM':1,'G':1,'MCG':1,'IU':1 };
   /* «ان» في آخر الاسم = حرف N في الاسم اللاتيني — يتشال من الاتنين عشان الأسماء تتقابل */
   var BR_AR_IGNORE = { 'ان':1, 'أن':1, 'إن':1 };
   var BR_UNITS = ['ميكروجرام','مجم','مج','جم','مل','م','MG','MCG','ML','GM','G','IU'];
+  /* الجرعة = تركيز المادة الفعالة بس (مجم/جم/IU). الحجم (مل) والعدد (قرص/كبسولة) مش جرعة */
+  var BR_MASS_UNITS = ['ميكروجرام','مجم','مج','جم','م','MG','MCG','GM','G','IU'];
+  var BR_VOL_UNITS = ['مل','ML','لتر','L'];
 
   function brSplit(name) {
     var isAr = brHasArabic(name);
@@ -3617,19 +3649,34 @@
     s = s.replace(/(\d)\s+(ميكروجرام|مجم|مج|جم|مل|م)(?![\u0600-\u06FF])/g, '$1$2');
     s = s.replace(/(\d)\s+(MG|MCG|ML|GM|IU)\b/gi, '$1$2');
     s = s.replace(/[^0-9A-Za-z\u0600-\u06FF/+ ]+/g, ' ').replace(/\s+/g, ' ').trim();
-    var toks = s.split(' '), brand = [], forms = {}, nums = [], doses = [];
+    var toks = s.split(' '), brand = [], forms = {}, nums = [], doses = [], vols = [], counts = [];
+    var concRe = new RegExp('^(\\d+(?:[.,]\\d+)?)(' + BR_MASS_UNITS.join('|') + ')?\\/(\\d+(?:[.,]\\d+)?)(' + BR_VOL_UNITS.join('|') + ')?$', 'i');
+    var massRe = new RegExp('^(\\d+(?:[.,/]\\d+)?)(' + BR_MASS_UNITS.join('|') + ')?$', 'i');
+    var volRe = new RegExp('^(\\d+(?:[.,]\\d+)?)(' + BR_VOL_UNITS.join('|') + ')$', 'i');
     for (var i = 0; i < toks.length; i++) {
       var t = toks[i], tl = t.toLowerCase();
-      if (/^\d+([.,/]\d+)?$/.test(t)) { nums.push(t.replace(',', '.')); continue; }
-      var m = t.match(new RegExp('^(\\d+(?:[.,/]\\d+)?)(' + BR_UNITS.join('|') + ')?$', 'i'));
+      if (/^\d+([.,/]\d+)?$/.test(t)) { nums.push(t.replace(',', '.')); counts.push(t.replace(',', '.')); continue; }
+      /* تركيز زي 250مجم/5مل = جرعة + حجم، مش عدد */
+      var mc = t.match(concRe);
+      if (mc && t.indexOf('/') >= 0 && (mc[2] || mc[4])) {
+        nums.push(mc[1].replace(',', '.'));
+        if (mc[2]) doses.push(mc[1].replace(',', '.')); else counts.push(mc[1].replace(',', '.'));
+        nums.push(mc[3].replace(',', '.'));
+        if (mc[4]) vols.push(mc[3].replace(',', '.')); else counts.push(mc[3].replace(',', '.'));
+        continue;
+      }
+      var mv = t.match(volRe);
+      if (mv) { nums.push(mv[1].replace(',', '.')); vols.push(mv[1].replace(',', '.')); continue; }
+      var m = t.match(massRe);
       if (m) {
         nums.push(m[1].replace(',', '.'));
-        if (m[2]) doses.push(m[1].replace(',', '.'));
+        if (m[2]) doses.push(m[1].replace(',', '.')); else counts.push(m[1].replace(',', '.'));
         continue;
       }
       var m2 = t.match(/^(\d+(?:[.,/]\d+)?)(.+)$/);
       if (m2 && BR_FORM_WORDS[m2[2].toLowerCase()]) {
         nums.push(m2[1].replace(',', '.'));
+        counts.push(m2[1].replace(',', '.'));
         forms[BR_FORM_WORDS[m2[2].toLowerCase()]] = 1;
         continue;
       }
@@ -3638,15 +3685,15 @@
       if (!isAr && (BR_IGNORE[t] || t.length === 1)) continue;
       brand.push(t);
     }
-    return { isAr: isAr, brand: brand, forms: Object.keys(forms), nums: nums, doses: doses };
+    return { isAr: isAr, brand: brand, forms: Object.keys(forms), nums: nums, doses: doses, vols: vols, counts: counts };
   }
   function brKeysOf(name) {
     var p = brSplit(name);
     var w = p.brand.join('');
-    if (!w) return { k: '', sk: '', isAr: p.isAr, forms: p.forms, nums: p.nums, doses: p.doses };
+    if (!w) return { k: '', sk: '', isAr: p.isAr, forms: p.forms, nums: p.nums, doses: p.doses, vols: p.vols, counts: p.counts };
     var raw = p.isAr ? brArToLat(w) : brEnCanon(w);
     var k = brClean(raw);
-    return { k: k, sk: brSkel(k), isAr: p.isAr, forms: p.forms, nums: p.nums, doses: p.doses };
+    return { k: k, sk: brSkel(k), isAr: p.isAr, forms: p.forms, nums: p.nums, doses: p.doses, vols: p.vols, counts: p.counts };
   }
   function brLev(a, b, cap) {
     if (a === b) return 0;
