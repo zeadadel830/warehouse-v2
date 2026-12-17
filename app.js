@@ -6,7 +6,7 @@
   var DB = window.WHDB;
 
   var APP_VERSION = '2.19.0';
-  var APP_EDITS = 108;
+  var APP_EDITS = 109;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -3633,7 +3633,7 @@
     if (state.bridgeIndex && state.bridgeIndexLen === corpus.length) return state.bridgeIndex;
     var bySkel = {};
     function addKey(kk, id, doses, forms) {
-      if (!kk.k || !kk.sk || kk.sk.length < 2) return;
+      if (!kk.k || !kk.sk || kk.sk.length < 3) return;
       var rec = bySkel[kk.sk];
       if (!rec) { rec = bySkel[kk.sk] = { sk: kk.sk, keys: {}, ids: [], doses: {}, forms: {} }; }
       rec.keys[kk.k] = 1;
@@ -3644,12 +3644,7 @@
     for (var i = 0; i < corpus.length; i++) {
       var it = corpus[i];
       var p2 = brSplit(it.n);
-      var dks = Object.keys(brNumSet(p2.doses));
-      addKey(brKeysOf(it.n), it.id, dks, p2.forms);
-      for (var t2 = 0; t2 < p2.brand.length; t2++) {
-        var tk = brKeysOf(p2.brand[t2]);
-        if (tk.k && tk.k.length >= 3) addKey(tk, it.id, dks, p2.forms);
-      }
+      addKey(brKeysOf(it.n), it.id, Object.keys(brNumSet(p2.doses)), p2.forms);
     }
     state.bridgeIndex = bySkel;
     state.bridgeIndexLen = corpus.length;
@@ -3662,7 +3657,7 @@
      null   = مفيش أي تقارب → «مفيش مطابقة» */
   function bridgeLookup(corpus, name) {
     var q = brKeysOf(name);
-    if (!q.k || !q.sk || q.sk.length < 2) return null;
+    if (!q.k || !q.sk || q.sk.length < 3) return null;
     var qDoses = Object.keys(brNumSet(q.doses));
     var idx = bridgeIndexOf(corpus);
     var rec = idx[q.sk];
@@ -3685,7 +3680,7 @@
       formOk = false;
       for (var f = 0; f < q.forms.length; f++) { if (rec.forms[q.forms[f]]) { formOk = true; break; } }
     }
-    var verdict = (bestD <= 2 && doseOk && formOk) ? 'ok' : (bestD <= 1 ? 'review' : null);
+    var verdict = (bestD <= 2 && doseOk && formOk) ? 'ok' : 'review';
     return { verdict: verdict, sk: q.sk, d: bestD, ids: rec.ids, q: q };
   }
 
@@ -3722,7 +3717,12 @@
     var rev = live.filter(function (r) { return r.review; });
     if (rows.length && !live.length) { renderOrderDone(rows); return; }
     var html = dbBanner() + '<h1>أصناف الطلبية</h1>' +
-      '<p class="sub">قريت ' + fmtInt(rows.length) + ' سطر من الصورة · ' + fmtInt(ok.length) + ' اتطابق مع الشيتات · ' + fmtInt(rev.length) + ' محتاج مراجعة · فاضل ' + fmtInt(live.length) + '.</p>';
+      '<p class="sub">قريت ' + fmtInt(rows.length) + ' سطر من الصورة: ' +
+        fmtInt(rows.filter(function (r) { return !r.review && r.done !== 'del'; }).length) + ' اتطابقوا · ' +
+        fmtInt(rows.filter(function (r) { return r.review && r.item && r.done !== 'del'; }).length) + ' محتاجين مراجعة · ' +
+        fmtInt(rows.filter(function (r) { return r.review && !r.item && r.done !== 'del'; }).length) + ' مفيش ليهم مطابقة · ' +
+        fmtInt(rows.filter(function (r) { return r.done === 'del'; }).length) + ' اتشالوا.</p>' +
+      (live.length ? '<p class="sub small">فاضل ' + fmtInt(live.length) + ' لسه محتاجين قرار منك.</p>' : '');
     if (!rows.length) {
       html += '<div class="empty">مفيش أصناف.</div>';
       main.innerHTML = html;
@@ -3762,7 +3762,7 @@
         row.review = false;
         row.confirmed = true;
         go('order-scan');
-        toast('اتعتمد: ' + P.canonName((row.item && row.item.name) || row.raw));
+        toast('تم: ' + P.canonName((row.item && row.item.name) || row.raw));
       });
     });
     main.querySelectorAll('[data-del-scan]').forEach(function (b) {
@@ -3831,10 +3831,11 @@
       '<p class="sub">الطلبية جاهزة — ' + fmtInt(doneRows.length) + ' صنف.</p>' +
       '<p class="sub small">' + fmtInt(doneRows.length) + ' صنف جاهزين · ' +
         fmtInt(rows.filter(function (r) { return r.done === 'del'; }).length) + ' صنف اتشالوا · ' +
-        fmtInt(doneRows.filter(function (r) { return r.viaBridge || r.score >= 700; }).length) + ' صنف اتطابقوا مع الشيتات.</p>' +
+        fmtInt(doneRows.filter(function (r) { return !r.review; }).length) + ' صنف اتطابقوا · ' +
+        fmtInt(doneRows.filter(function (r) { return r.review; }).length) + ' صنف محتاجين مراجعة.</p>' +
       '<div class="btn-row" style="margin-bottom:10px">' +
-      '<button class="btn small" id="ord-copy-all" type="button">نسخ الطلبية كلها</button>' +
-      '<button class="btn soft small" id="ord-copy-top" type="button">نسخ أعلى خصم</button></div>' +
+      '<button class="btn small" id="ord-copy-all" type="button">انسخ كل صنف مع خصومات كل المخازن</button>' +
+      '<button class="btn soft small" id="ord-copy-top" type="button">انسخ كل صنف مع أعلى خصم ليه</button></div>' +
       '<div class="mx-wrap"><table class="mx" style="table-layout:fixed;width:100%"><thead>' + head + '</thead><tbody>' + body + '</tbody></table></div>' +
       '<button class="btn soft small" id="ord-back" type="button" style="margin-top:12px">رجوع للأصناف</button>';
 
@@ -4068,9 +4069,9 @@
     vrefresh.classList.toggle('red', mode === 'new');
     vrefresh.classList.toggle('busy', mode === 'busy');
     var t = document.getElementById('vrefresh-txt');
-    if (t) t.textContent = mode === 'busy' ? 'جاري رفع التحديث…' : (mode === 'new' ? 'يوجد تحديث جديد' : 'آخر نسخة');
+    if (t) t.textContent = mode === 'busy' ? 'جاري رفع التحديث…' : (mode === 'new' ? 'يوجد تحديث جديد' : 'محدَّث');
     vrefresh.title = mode === 'busy' ? 'بيجيب النسخة الجديدة…'
-      : (mode === 'new' ? ('فيه تحديث ' + (ver || '') + ' — اضغط للتحديث') : ('انت على آخر نسخة (v' + APP_VERSION + ')'));
+      : (mode === 'new' ? ('فيه تحديث ' + (ver || '') + ' — اضغط للتحديث') : ('محدَّث — النسخة v' + APP_VERSION + ')'));
   }
 
   function checkVersion() {
