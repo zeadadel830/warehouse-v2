@@ -6,7 +6,7 @@
   var DB = window.WHDB;
 
   var APP_VERSION = '2.19.0';
-  var APP_EDITS = 121;
+  var APP_EDITS = 122;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -3291,21 +3291,9 @@
       return imageToDataUrl(file).then(function (d) { return { dataUrl: d, width: 0, height: 0 }; });
     }).then(function (img) {
       var dataUrl = img.dataUrl;
-      /* الصورة كاملة الأول، بموديل وبعده التاني — كله تلقائي */
-      return readWithModels(dataUrl, READ_TIMEOUT_MS, true, deadlineAt).catch(function (firstErr) {
-        /* لو الاتنين وقعوا وفاضل وقت: نقسم الصورة نصين ونقرا الاتنين مع بعض */
-        if (deadlineAt - Date.now() < 30000) throw firstErr;
-        return splitDataUrl(dataUrl).then(function (halves) {
-          setBusyStage('بقرا الصورة على دفعتين…', 35);
-          return Promise.all(halves.map(function (h) {
-            return readWithModels(h, READ_SPLIT_TIMEOUT_MS, false, deadlineAt).catch(function () { return []; });
-          })).then(function (parts) {
-            var merged = mergeNames(parts[0] || [], parts[1] || []);
-            if (!merged.length) throw firstErr;
-            return merged;
-          });
-        });
-      });
+      /* مفيش وضع «دفعتين»: القراءة على دفعتين ضيّعت ٣ سطور من ١٦ في التجربة،
+         والنتيجة الناقصة في صمت أخطر من الفشل الظاهر. لو الموديلين وقعوا، الرسالة تطلع. */
+      return readWithModels(dataUrl, READ_TIMEOUT_MS, true, deadlineAt);
     });
   }
 
