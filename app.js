@@ -6,7 +6,7 @@
   var DB = window.WHDB;
 
   var APP_VERSION = '2.19.0';
-  var APP_EDITS = 112;
+  var APP_EDITS = 113;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -3633,19 +3633,20 @@
   function bridgeIndexOf(corpus) {
     if (state.bridgeIndex && state.bridgeIndexLen === corpus.length) return state.bridgeIndex;
     var bySkel = {};
-    function addKey(kk, id, doses, forms) {
+    function addKey(kk, id, doses, nums, forms) {
       if (!kk.k || !kk.sk || kk.sk.length < 3) return;
       var rec = bySkel[kk.sk];
-      if (!rec) { rec = bySkel[kk.sk] = { sk: kk.sk, keys: {}, ids: [], doses: {}, forms: {} }; }
+      if (!rec) { rec = bySkel[kk.sk] = { sk: kk.sk, keys: {}, ids: [], doses: {}, nums: {}, forms: {} }; }
       rec.keys[kk.k] = 1;
       if (rec.ids.indexOf(id) === -1) rec.ids.push(id);
       for (var j = 0; j < doses.length; j++) rec.doses[doses[j]] = 1;
+      for (var n = 0; n < nums.length; n++) rec.nums[nums[n]] = 1;
       for (var f = 0; f < forms.length; f++) rec.forms[forms[f]] = 1;
     }
     for (var i = 0; i < corpus.length; i++) {
       var it = corpus[i];
       var p2 = brSplit(it.n);
-      addKey(brKeysOf(it.n), it.id, Object.keys(brNumSet(p2.doses)), p2.forms);
+      addKey(brKeysOf(it.n), it.id, Object.keys(brNumSet(p2.doses)), Object.keys(brNumSet(p2.nums)), p2.forms);
     }
     state.bridgeIndex = bySkel;
     state.bridgeIndexLen = corpus.length;
@@ -3670,8 +3671,8 @@
       if (d < bestD) bestD = d;
     }
     if (bestD > 2) return null;
-    var kn = Object.keys(rec.doses);
-    var kAll = Object.keys(rec.nums);
+    var kn = Object.keys(rec.doses || {});
+    var kAll = Object.keys(rec.nums || {});
     var qAll = Object.keys(brNumSet(q.nums));
     var doseOk = false;
     if (qDoses.length) {
@@ -3683,7 +3684,7 @@
     var formOk = true;
     if (q.forms.length) {
       formOk = false;
-      for (var f = 0; f < q.forms.length; f++) { if (rec.forms[q.forms[f]]) { formOk = true; break; } }
+      for (var f = 0; f < q.forms.length; f++) { if (rec.forms && rec.forms[q.forms[f]]) { formOk = true; break; } }
     }
     var verdict = (bestD <= 2 && doseOk && formOk) ? 'ok' : 'review';
     var why = (bestD <= 2 && !doseOk) ? 'dose' : ((bestD <= 2 && !formOk) ? 'form' : '');
