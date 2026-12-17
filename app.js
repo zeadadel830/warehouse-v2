@@ -6,7 +6,7 @@
   var DB = window.WHDB;
 
   var APP_VERSION = '2.19.0';
-  var APP_EDITS = 122;
+  var APP_EDITS = 123;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -3163,6 +3163,8 @@
      فبصغّرها هنا قبل الرفع، وده كمان بيحوّل HEIC لـJPEG عشان السيرفر يقدر يقراها. */
   var READ_MAX_SIDE = 1280;
   var READ_QUALITY = 0.8;
+  /* هدف الحجم: أقل من ٣٠٠ كيلوبايت — الصورة الأصغر بتاكل توكنز أقل وبتحافظ على الكوتة */
+  var READ_MAX_BYTES = 300 * 1024;
   /* موديلين بالتبادل: الأول ياخد المحاولة، ولو رجّع 429 أو خد وقته، التاني ياخد مكانه
      فورًا من غير ما زياد يدوس حاجة. «جرّب تاني» للفشل الحقيقي بس. */
   var READ_MODELS = ['gemini-flash-latest', 'gemini-3.7-flash'];
@@ -3200,9 +3202,30 @@
           ctx.fillStyle = '#fff';
           ctx.fillRect(0, 0, w, h);
           ctx.drawImage(img, 0, 0, w, h);
-          var out = c.toDataURL('image/jpeg', quality);
+          var q = quality;
+          var bytesOf = function (d) { return Math.round((String(d).length - 23) * 3 / 4); };
+          var out = c.toDataURL('image/jpeg', q);
+          /* نقلل الجودة لحد ما ننزل تحت الـ٣٠٠ كيلو */
+          while (bytesOf(out) > READ_MAX_BYTES && q > 0.45) {
+            q = Math.round((q - 0.1) * 100) / 100;
+            out = c.toDataURL('image/jpeg', q);
+          }
+          /* لو لسه كبير: نصغّر الأبعاد خطوة كل مرة */
+          var guard = 0;
+          while (bytesOf(out) > READ_MAX_BYTES && guard < 3) {
+            guard++;
+            w = Math.max(1, Math.round(w * 0.85));
+            h = Math.max(1, Math.round(h * 0.85));
+            var c2 = document.createElement('canvas');
+            c2.width = w; c2.height = h;
+            var x2 = c2.getContext('2d');
+            x2.fillStyle = '#fff';
+            x2.fillRect(0, 0, w, h);
+            x2.drawImage(img, 0, 0, w, h);
+            out = c2.toDataURL('image/jpeg', q);
+          }
           done();
-          resolve({ dataUrl: out, width: w, height: h, origW: img.width, origH: img.height });
+          resolve({ dataUrl: out, width: w, height: h, origW: img.width, origH: img.height, bytes: bytesOf(out), quality: q });
         } catch (e) { done(); reject(e); }
       };
       img.onerror = function () {
@@ -3224,11 +3247,13 @@
     } else if (/base64 data URL|image must/i.test(msg)) {
       e.message = 'صيغة الصورة مش مدعومة. جرّب صورة JPEG أو PNG.';
     } else if (/all models failed/i.test(msg)) {
-      e.message = 'السيرفر مش راضي يقرا الصورة دلوقتي — جرّب بعد شوية.';
+      e.message = 'السيرفر مشغول دلوقتي — جرّب بعد دقيقة.';
       e.allDown = true;
+      e.quota = true;
     } else if (/(gemini\s*)?(429|500|502|503|504)|UNAVAILABLE|high demand|overloaded|try again later/i.test(msg)) {
-      e.message = 'السيرفر مش راضي يقرا الصورة دلوقتي — جرّب بعد شوية.';
+      e.message = 'السيرفر مشغول دلوقتي — جرّب بعد دقيقة.';
       e.transient = true;
+      e.quota = /429|quota|rate/i.test(msg);
     } else if (httpStatus && httpStatus !== 200) {
       e.message = 'السيرفر مش راضي يقرا الصورة دلوقتي — جرّب بعد شوية.';
       e.transient = httpStatus >= 500;
@@ -3300,11 +3325,19 @@
   /* موديل ورا موديل على نفس الصورة — من غير تدخل من المستخدم، وفي حدود السقف الزمني */
   function readWithModels(dataUrl, timeoutMs, showStage, deadlineAt) {
     var lastErr = null;
-    function attempt(i) {
-      if (i >= READ_MODELS.length) return Promise.reject(lastErr || readTimeoutErr());
+    function round(r, i) {
+      if (i >= READ_MODELS.length) {
+        /* لو السبب كوتة أو ضغط: استنى ثانيتين وجرّب جولة كاملة كمان مرة قبل ما نقول فشل */
+        var retryable = lastErr && (lastErr.quota || lastErr.transient || lastErr.timeout || lastErr.allDown);
+        if (r < 2 && retryable && (deadlineAt - Date.now()) > 25000) {
+          if (showStage) setBusyStage('السيرفر مشغول — بحاول تاني…', 50);
+          return new Promise(function (res) { setTimeout(res, 2000); }).then(function () { return round(r + 1, 0); });
+        }
+        return Promise.reject(lastErr || readTimeoutErr());
+      }
       var left = deadlineAt - Date.now();
       if (left < 8000) return Promise.reject(lastErr || readTimeoutErr());
-      if (showStage && i > 0) setBusyStage('الموديل الأول مشغول — بحاول بموديل تاني…', 45);
+      if (showStage && (i > 0 || r > 0)) setBusyStage('السيرفر مشغول — بحاول بموديل تاني…', 45);
       return postReadApi(dataUrl, READ_MODELS[i], Math.min(timeoutMs, left)).then(function (body) {
         var list = body.names || body.items || [];
         var names = list.map(function (x) { return typeof x === 'string' ? x : ((x && x.name) || ''); })
@@ -3312,16 +3345,16 @@
         if (!names.length) {
           var e = new Error('السيرفر مش راضي يقرا الصورة دلوقتي — جرّب بعد شوية.');
           lastErr = e;
-          return attempt(i + 1);
+          return round(r, i + 1);
         }
         return names;
       }).catch(function (e) {
         lastErr = e;
-        if (e && (e.transient || e.allDown || e.timeout)) return attempt(i + 1);
+        if (e && (e.transient || e.allDown || e.timeout || e.quota)) return round(r, i + 1);
         throw e;
       });
     }
-    return attempt(0);
+    return round(0, 0);
   }
 
   function readTimeoutErr() {
