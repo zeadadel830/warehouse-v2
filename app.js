@@ -6,7 +6,7 @@
   var DB = window.WHDB;
 
   var APP_VERSION = '2.19.0';
-  var APP_EDITS = 114;
+  var APP_EDITS = 115;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -3439,7 +3439,7 @@
               var qDoses = Object.keys(brNumSet(qB.doses));
               var qAllN = Object.keys(brNumSet(qB.nums));
               function itemOk(it2) {
-                var ik = brKeysOf(it2.n);
+                var ik = brKeysOf(it2.name || it2.n || '');
                 var iAll = Object.keys(brNumSet(ik.nums));
                 var dosePass = qDoses.length ? qDoses.every(function (x) { return iAll.indexOf(x) >= 0; })
                   : (qAllN.length ? qAllN.some(function (x) { return iAll.indexOf(x) >= 0; }) : false);
