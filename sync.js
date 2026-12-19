@@ -932,6 +932,7 @@
         '<h2>ادخل برقم موبايلك</h2>' +
         '<p>اكتب رقم الموبايل اللي مفعّل عند صاحب الأداة.</p>' +
         '<input class="input plain" id="lic-phone" inputmode="tel" placeholder="01xxxxxxxxx" autocomplete="off" />' +
+        '<input class="input plain" id="lic-code" inputmode="numeric" placeholder="كود التفعيل (أول مرة بس)" autocomplete="off" style="margin-top:8px" />' +
         '<div id="lic-res" class="small muted" style="min-height:18px"></div>' +
         '<button class="lic-btn" id="lic-go" type="button">دخول</button>' +
         '<button class="lic-btn ghost" id="lic-owner" type="button">دخول صاحب الأداة بحساب جوجل</button>' +
@@ -939,11 +940,12 @@
           'style="display:block;text-align:center;text-decoration:none;background:#25d366;color:#fff;line-height:1.6">تواصل مع مصمم التطبيق</a>');
       var inp = document.getElementById('lic-phone');
       var res = document.getElementById('lic-res');
+      var codeInp = document.getElementById('lic-code');
       function go() {
         var v = normPhone(inp.value);
         if (v.length < 9) { res.textContent = 'اكتب رقم صح.'; return; }
         res.textContent = 'بنتأكد من الرقم…';
-        licCheck(v);
+        licCheck(v, String((codeInp && codeInp.value) || '').trim());
       }
       document.getElementById('lic-go').addEventListener('click', go);
       var ob = document.getElementById('lic-owner');
@@ -968,7 +970,7 @@
     var r = document.getElementById('lic-retry');
     if (r) r.addEventListener('click', function () {
       setStatus('busy', 'بنراجع التفعيل…');
-      licCheck(licPhone());
+      licPaint('ask');
     });
     var o = document.getElementById('lic-out');
     if (o) o.addEventListener('click', function () {
@@ -977,36 +979,53 @@
     });
   }
 
-  /* بيقرا مستند واحد بس: licenses/{phone} */
-  function licCheck(phone) {
+  /* التفعيل: مفيش قراءة لترخيص مش مربوط. الربط بيحصل بكتابة واحدة فيها كود التفعيل،
+     والقواعد هي اللي بتتأكد إن الكود مطابق وإن الترخيص لسه مش مربوط. */
+  function licCheck(phone, code) {
     var p = normPhone(phone);
     if (!p) { licPaint('ask'); return Promise.resolve(false); }
     if (isOwnerUser()) {
       licCacheSet(p); licPaint('ok'); paint(); return Promise.resolve(true);
     }
     var dev = devId();
-    return S.fs.collection('licenses').doc(p).get().then(function (snap) {
+    var ref = S.fs.collection('licenses').doc(p);
+    var me = (S.user && S.user.uid) ? S.user.uid : '';
+
+    function afterRead(snap) {
       var d = snap && snap.exists ? (snap.data() || {}) : null;
-      if (!d || d.active === false) {
-        licCacheClear(); licPaint('locked'); return false;
-      }
-      var bound = String(d.deviceId || '');
-      if (bound && bound !== dev) {
-        licPaint('other'); return false;
-      }
+      if (!d) { licCacheClear(); licPaint('locked', 'الرقم ده مش مسجل عندنا.'); return false; }
+      if (d.active === false) { licCacheClear(); licPaint('locked', 'الترخيص موقوف. كلم صاحب الأداة.'); return false; }
+      var boundDev = String(d.deviceId || '');
+      if (boundDev && boundDev !== dev) { licPaint('other'); return false; }
       licCacheSet(p); licPaint('ok'); paint();
-      /* بنربط مستند الترخيص بحساب جوجل (uid) عشان القواعد تقدر تحمي القراءة بعد كده */
-      var ownerUid = (S.user && S.user.uid) ? S.user.uid : '';
-      if (!bound) {
-        S.fs.collection('licenses').doc(p).update({ deviceId: dev, lastSeen: Date.now(), uid: ownerUid }).catch(function () { void 0; });
+      if (!boundDev) {
+        ref.update({ deviceId: dev, lastSeen: Date.now() }).catch(function () { void 0; });
       } else {
-        S.fs.collection('licenses').doc(p).update({ lastSeen: Date.now(), uid: ownerUid }).catch(function () { void 0; });
+        ref.update({ lastSeen: Date.now() }).catch(function () { void 0; });
       }
       return true;
-    }).catch(function (e) {
-      var code = String((e && (e.code || e.message)) || '');
-      if (/permission-denied|insufficient/i.test(code)) {
-        licCacheClear(); licPaint('locked'); return false;
+    }
+
+    function bind() {
+      if (!code) {
+        licPaint('ask', 'أول مرة: اكتب كود التفعيل اللي صاحب الأداة بعتهولك.');
+        return Promise.resolve(false);
+      }
+      /* bindProof = الكود اللي المستخدم كتبه؛ القواعد بتقارنه بالكود المسجّل عند صاحب الأداة */
+      return ref.update({ uid: me, deviceId: dev, lastSeen: Date.now(), bindProof: code })
+        .then(function () { return ref.get(); })
+        .then(afterRead)
+        .catch(function () {
+          licCacheClear();
+          licPaint('locked', 'الكود غلط، أو الرقم ده مربوط بحساب تاني. كلم صاحب الأداة.');
+          return false;
+        });
+    }
+
+    return ref.get().then(afterRead).catch(function (e) {
+      var codeStr = String((e && (e.code || e.message)) || '');
+      if (/permission-denied|insufficient/i.test(codeStr)) {
+        return bind();
       }
       var c = licCacheGet();
       var fresh = c && c.phone === p && (Date.now() - (c.ts || 0)) < LIC_DAYS * 86400000;
@@ -1045,6 +1064,7 @@
       '<div id="lic-form" style="display:none;margin-top:10px">' +
         '<input class="input plain" id="lic-name" placeholder="اسم الصيدلية" autocomplete="off" />' +
         '<input class="input plain" id="lic-phone2" inputmode="tel" placeholder="رقم الصيدلية — 01xxxxxxxxx" autocomplete="off" />' +
+        '<input class="input plain" id="lic-code2" inputmode="numeric" placeholder="كود التفعيل اللي هتبعته للعميل" autocomplete="off" />' +
         '<div class="btn-row"><button class="btn small" id="lic-save" type="button">حفظ وتفعيل</button>' +
         '<button class="btn soft small" id="lic-cancel2" type="button">إلغاء</button></div>' +
       '</div>' +
@@ -1070,7 +1090,7 @@
         var rows = [];
         qs.forEach(function (doc) {
           var d = doc.data() || {};
-          rows.push({ phone: doc.id, name: d.name || '', active: d.active !== false, dev: d.deviceId || '', seen: d.lastSeen || 0 });
+          rows.push({ phone: doc.id, name: d.name || '', active: d.active !== false, dev: d.deviceId || '', seen: d.lastSeen || 0, code: d.code || '', uid: d.uid || '' });
         });
         rows.sort(function (a, b) { return b.seen - a.seen; });
         cnt.textContent = rows.length + ' مستخدم' + (rows.length === 1 ? '' : 'ين');
@@ -1082,6 +1102,7 @@
                 '<div class="muted" dir="ltr" style="text-align:right">' + esc(r.phone) + '</div>' +
                 '<div class="muted">آخر ظهور: ' + esc(seenLabel(r.seen)) + '</div>' +
                 '<div class="muted">' + (r.active ? 'مفعّل' : 'موقوف') + ' · جهاز: ' + esc(r.dev ? r.dev.slice(-6) : 'مش مربوط') + '</div>' +
+                '<div class="muted">كود التفعيل: ' + esc(r.code || 'مش متسجل') + (r.uid ? ' · مربوط بحساب' : '') + '</div>' +
               '</div>' +
               '<div style="display:flex;flex-direction:column;gap:6px">' +
                 '<button class="btn soft small" data-act="toggle" data-p="' + esc(r.phone) + '" data-a="' + (r.active ? '0' : '1') + '" type="button">' + (r.active ? 'إيقاف' : 'تفعيل') + '</button>' +
@@ -1113,17 +1134,19 @@
     wrap.querySelector('#lic-save').addEventListener('click', function () {
       var nm = String(wrap.querySelector('#lic-name').value || '').trim();
       var p = normPhone(wrap.querySelector('#lic-phone2').value);
+      var cd = String((wrap.querySelector('#lic-code2') || {}).value || '').trim();
       if (!nm) { res.textContent = 'اكتب اسم الصيدلية.'; return; }
       if (!p || p.length < 9) { res.textContent = 'اكتب رقم صح.'; return; }
+      if (cd.length < 4) { res.textContent = 'اكتب كود تفعيل ٤ أرقام على الأقل.'; return; }
       res.textContent = 'بنحفظ…';
-      S.fs.collection('licenses').doc(p).set({
-        name: nm, phone: p, active: true, deviceId: '', updatedAt: Date.now()
-      }, { merge: true }).then(function () {
+      var payload = { name: nm, phone: p, active: true, updatedAt: Date.now(), code: cd };
+      S.fs.collection('licenses').doc(p).set(payload, { merge: true }).then(function () {
         adminLog('lic-add', p);
         res.textContent = 'اتضافت: ' + nm + ' — ' + p;
         form.style.display = 'none';
         wrap.querySelector('#lic-name').value = '';
         wrap.querySelector('#lic-phone2').value = '';
+        if (wrap.querySelector('#lic-code2')) wrap.querySelector('#lic-code2').value = '';
         paintList();
       }).catch(function (e) { res.textContent = 'مش قادر أحفظ: ' + msgOf(e); });
     });
