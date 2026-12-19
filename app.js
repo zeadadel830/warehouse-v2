@@ -6,7 +6,7 @@
   var DB = window.WHDB;
 
   var APP_VERSION = '2.19.0';
-  var APP_EDITS = 127;
+  var APP_EDITS = 128;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -288,7 +288,7 @@
       '<button class="card big" data-go="shortages">' +
       '<span class="icon">' + ICON_BOX + '</span>' +
       '<h2>نواقصي</h2>' +
-      '<p>ارفع ملف نواقص النهاردة من تيتان، وتشوف خصم كل صنف في مخازنك.</p></button>' +
+      '<p>ارفع ملف نواقصك — من أي برنامج صيدلية أو من موبايلك — ونقولك خصم كل صنف في مخازنك.</p></button>' +
       '</div>' +
       '<p class="home-total" id="home-total"></p>' +
       '<p class="foot">كل حاجة بتتحصل جوه المتصفح على الجهاز ده. مفيش ملفات بتترفع على سيرفر، والمخازن اللي ترفعها بتفضل عندك انت بس.</p>';
