@@ -131,7 +131,7 @@
         '<div class="grow"><div class="sync-title"><span class="dot off"></span>شيتاتك على الجهاز ده بس</div>' +
         '<div class="sync-sub">سجّل دخول بحساب جوجل عشان تفتح نفس الشيتات من أي جهاز.</div></div>' +
         '<button class="sync-btn" id="sync-in" type="button">دخول بحساب جوجل</button>' +
-        (licPhone() === OWNER_PHONE ? '<button class="sync-btn ghost" id="lic-admin-btn" type="button">التراخيص</button>' : '') +
+        (isOwnerUser() ? '<button class="sync-btn ghost" id="lic-admin-btn" type="button">التراخيص</button>' : '') +
         '</div>';
       var b = document.getElementById('sync-in');
       if (b) b.addEventListener('click', signIn);
@@ -149,7 +149,7 @@
       '<div class="grow"><div class="sync-title"><span class="dot ' + dot + '"></span>' + title + '</div>' +
       '<div class="sync-sub' + cls + '">' + esc(S.user.email || '') + ' · ' + esc(sub) + '</div></div>' +
       '<button class="sync-btn" id="sync-now" type="button">اضغط للمزامنة</button>' +
-      ((String(S.user.email || '').toLowerCase() === OWNER_EMAIL || licPhone() === OWNER_PHONE)
+      (isOwnerUser()
         ? '<button class="sync-btn ghost" id="lic-admin-btn" type="button">التراخيص</button>' : '') +
       '<button class="sync-btn ghost" id="sync-out" type="button">خروج</button></div>';
     var o = document.getElementById('sync-out');
@@ -825,8 +825,8 @@
   }
 
   /* ---------- الترخيص (تفعيل برقم الموبايل) ---------- */
-  var OWNER_EMAIL = 'zeadadel830@gmail.com';
-  var OWNER_PHONE = '01091555008';
+  var OWNER_EMAIL = 'zeadadel830@gmail.com'; /* حساب جوجل الموثق للمالك — التحقق الحقيقي في قواعد Firestore */
+  var SUPPORT_WA = '201091555008'; /* رقم التواصل للدعم — للتواصل بس، مش صلاحية */
   var LIC_KEY = 'lic_v1';
   var DEV_KEY = 'dev_id_v1';
   var LIC_DAYS = 7;
@@ -865,15 +865,46 @@
     try { localStorage.removeItem(LIC_KEY); } catch (e) { void e; }
   }
   function licPhone() { var c = licCacheGet(); return c ? c.phone : ''; }
+  /* المالك بقى من مستند admins/{uid} في السيرفر. القواعد هي اللي بتحمي فعليًا،
+     والفحص ده للواجهة بس. لو المستند لسه مااتعملش، بنعتمد على حساب جوجل الموثق (bootstrap مؤقت). */
   function isOwnerUser() {
-    return !!(S.user && String(S.user.email || '').toLowerCase() === OWNER_EMAIL);
+    if (!S.user) return false;
+    if (S.isAdmin === true) return true;
+    if (S.isAdmin === false) return false;
+    return String(S.user.email || '').toLowerCase() === OWNER_EMAIL;
+  }
+  function refreshAdmin() {
+    if (!S.user || !S.fs) { S.isAdmin = false; return Promise.resolve(false); }
+    return S.fs.collection('admins').doc(S.user.uid).get()
+      .then(function (snap) {
+        if (snap && snap.exists) { S.isAdmin = true; return true; }
+        var boot = String(S.user.email || '').toLowerCase() === OWNER_EMAIL;
+        S.isAdmin = boot;
+        if (boot) adminLog('bootstrap-owner');
+        return boot;
+      })
+      .catch(function () { S.isAdmin = null; return isOwnerUser(); })
+      .then(function (v) { try { paint(); } catch (e) { void e; } return v; });
+  }
+  /* سجل العمليات الإدارية — الكتابة فيه مسموحة للأدمن بس حسب القواعد */
+  function adminLog(action, target) {
+    try {
+      if (!S.fs || !S.user) return;
+      S.fs.collection('admin_log').add({
+        uid: S.user.uid,
+        email: String(S.user.email || ''),
+        action: String(action || ''),
+        target: String(target || ''),
+        ts: Date.now()
+      }).catch(function () { void 0; });
+    } catch (e) { void 0; }
   }
 
   /* رابط واتساب مصمم التطبيق برسالة جاهزة */
   function waHref(phone) {
     var msg = 'التطبيق مش مفعّل عندي، عايز أفعّل حسابي';
     if (phone) msg += ' — رقمي: ' + phone;
-    return 'https://wa.me/201091555008?text=' + encodeURIComponent(msg);
+    return 'https://wa.me/' + SUPPORT_WA + '?text=' + encodeURIComponent(msg);
   }
 
   function licCard(html) {
@@ -950,7 +981,7 @@
   function licCheck(phone) {
     var p = normPhone(phone);
     if (!p) { licPaint('ask'); return Promise.resolve(false); }
-    if (isOwnerUser() || p === OWNER_PHONE) {
+    if (isOwnerUser()) {
       licCacheSet(p); licPaint('ok'); paint(); return Promise.resolve(true);
     }
     var dev = devId();
@@ -964,10 +995,12 @@
         licPaint('other'); return false;
       }
       licCacheSet(p); licPaint('ok'); paint();
+      /* بنربط مستند الترخيص بحساب جوجل (uid) عشان القواعد تقدر تحمي القراءة بعد كده */
+      var ownerUid = (S.user && S.user.uid) ? S.user.uid : '';
       if (!bound) {
-        S.fs.collection('licenses').doc(p).update({ deviceId: dev, lastSeen: Date.now() }).catch(function () { void 0; });
+        S.fs.collection('licenses').doc(p).update({ deviceId: dev, lastSeen: Date.now(), uid: ownerUid }).catch(function () { void 0; });
       } else {
-        S.fs.collection('licenses').doc(p).update({ lastSeen: Date.now() }).catch(function () { void 0; });
+        S.fs.collection('licenses').doc(p).update({ lastSeen: Date.now(), uid: ownerUid }).catch(function () { void 0; });
       }
       return true;
     }).catch(function (e) {
@@ -997,6 +1030,8 @@
   }
 
   function openLicAdmin() {
+    if (!isOwnerUser()) { adminLog('admin-denied'); return; }
+    adminLog('open-admin');
     var old = document.getElementById('lic-admin');
     if (old && old.parentNode) old.parentNode.removeChild(old);
     var wrap = document.createElement('div');
@@ -1066,6 +1101,7 @@
             else if (act === 'toggle') job = S.fs.collection('licenses').doc(p).update({ active: b.getAttribute('data-a') === '1', updatedAt: Date.now() });
             else job = S.fs.collection('licenses').doc(p).delete();
             job.then(function () {
+              adminLog(act === 'del' ? 'lic-delete' : (act === 'unbind' ? 'lic-unbind' : 'lic-toggle'), p);
               res.textContent = act === 'del' ? 'اتحذف: ' + p : (act === 'unbind' ? 'اتفك الربط: ' + p : 'اتغيّرت الحالة: ' + p);
               paintList();
             }).catch(function (e) { res.textContent = 'مش قادر: ' + msgOf(e); });
@@ -1083,6 +1119,7 @@
       S.fs.collection('licenses').doc(p).set({
         name: nm, phone: p, active: true, deviceId: '', updatedAt: Date.now()
       }, { merge: true }).then(function () {
+        adminLog('lic-add', p);
         res.textContent = 'اتضافت: ' + nm + ' — ' + p;
         form.style.display = 'none';
         wrap.querySelector('#lic-name').value = '';
@@ -1093,10 +1130,23 @@
     paintList();
   }
 
+  /* سطر التواصل في الفوتر: بيتعمر من رقم الدعم (مش من index.html) */
+  function fillFooter() {
+    try {
+      var box = document.getElementById('foot-contact');
+      var a = document.getElementById('foot-wa');
+      if (!box || !a || !SUPPORT_WA) return;
+      a.href = 'https://wa.me/' + SUPPORT_WA;
+      a.textContent = '0' + SUPPORT_WA.replace(/^20/, '');
+      box.hidden = false;
+    } catch (e) { void 0; }
+  }
+
   /* ---------- تشغيل ---------- */
   function start() {
     if (S.started) return;
     S.started = true;
+    fillFooter();
     if (!window.firebase || !window.firebase.initializeApp) { paint(); return; }
     try {
       if (!window.firebase.apps || !window.firebase.apps.length) window.firebase.initializeApp(CFG);
@@ -1144,6 +1194,8 @@
         switchAccountDb(user.uid).then(function (ch) {
           if (ch && ch.switched) reloadUi();
           return loadPending();
+        }).then(function () {
+          return refreshAdmin();
         }).then(function () {
           if (isOwnerUser()) { licPaint('ok'); return true; }
           return licCheck(licPhone());
