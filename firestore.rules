@@ -1,0 +1,51 @@
+rules_version = '2';
+// قواعد Firestore لأداة خصومات المخازن — مرحلة P0-01
+// المالك بيتحدد بحساب جوجل موثق (email_verified) — مش برقم موبايل.
+// ملاحظة مهمة: الملف ده لسه مااتنشرش. النشر بيحصل من Firebase Console بعد موافقة صاحب الحساب.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn()  { return request.auth != null; }
+    function verified()  { return signedIn() && request.auth.token.email_verified == true; }
+    function isOwner()   { return verified() && request.auth.token.email == 'zeadadel830@gmail.com'; }
+
+    // مزامنة الشيتات: كل مستخدم في مساره هو بس
+    match /users/{uid}/{doc=**} {
+      allow read, write: if signedIn() && request.auth.uid == uid;
+    }
+
+    // التراخيص
+    // المرحلة (أ) — الحالية بعد نشر الملف ده:
+    //   الكتابة (إضافة/تعديل/حذف) للمالك بس.
+    //   القراءة والتحديث المحدود لصاحب الترخيص نفسه: بعد ما العميل يكتب uid في المستند.
+    match /licenses/{phone} {
+      allow get, list: if isOwner()
+        || (signedIn() && resource.data.uid == request.auth.uid);
+      allow create, delete: if isOwner();
+      allow update: if isOwner()
+        || (signedIn() && resource.data.uid == request.auth.uid
+            && request.resource.data.diff(resource.data).affectedKeys()
+                 .hasOnly(['deviceId', 'lastSeen']));
+    }
+
+    // الأدمنز: كل واحد يقرا مستنده هو بس، والمالك يدير الكل
+    match /admins/{uid} {
+      allow get: if signedIn() && (request.auth.uid == uid || isOwner());
+      allow list, write: if isOwner();
+    }
+
+    // سجل العمليات الإدارية: كتابة وقراءة للمالك بس، ومفيش تعديل ولا حذف
+    match /admin_log/{id} {
+      allow create, read: if isOwner();
+      allow update, delete: if false;
+    }
+
+    // إعدادات عامة (رقم الدعم مثلًا): قراءة للكل، كتابة للمالك
+    match /config/{id} {
+      allow read: if true;
+      allow write: if isOwner();
+    }
+
+    match /{document=**} { allow read, write: if false; }
+  }
+}
