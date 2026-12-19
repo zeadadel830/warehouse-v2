@@ -40,7 +40,7 @@ jobs:
 
       - name: Unpack android project (committed as base64)
         run: |
-          cat android-src.part1.b64 android-src.part2.b64 android-src.part3.b64 android-src.part4.b64 | base64 -d > /tmp/android-src.tgz
+          base64 -d android-src-v2.tar.gz.b64 > /tmp/android-src.tgz
           wc -c /tmp/android-src.tgz
           tar xzf /tmp/android-src.tgz
           ls -la android | head
@@ -100,11 +100,15 @@ jobs:
         if: ${{ inputs.publish_release == 'true' }}
         run: |
           APK_URL="https://github.com/${{ github.repository }}/releases/download/v${{ inputs.version_name }}/warehouse-${{ inputs.version_name }}.apk"
-          printf '{"version":"%s","apkUrl":"%s"}\n' "${{ inputs.version_name }}" "$APK_URL" > update.json
+          SHA=$(sha256sum "warehouse-${{ inputs.version_name }}.apk" | cut -d' ' -f1)
+          SIZE=$(stat -c%s "warehouse-${{ inputs.version_name }}.apk")
+          printf '{"version":"%s","apkUrl":"%s","sha256":"%s","size":%s}\n' "${{ inputs.version_name }}" "$APK_URL" "$SHA" "$SIZE" > update.json
           # ملاحظة: مش بنلمس version.json — رقم نسخة الـAPK مكانه update.json بس،
           # وأي تغيير في version.json بيخلي زرار التحديث في الويب يفصل.
           git config user.name "apk-bot"
           git config user.email "apk-bot@users.noreply.github.com"
+          git pull --rebase --autostash || true
           git add update.json
           git commit -m "update.json -> ${{ inputs.version_name }}" || echo "no changes"
+          git push || (git pull --rebase --autostash && git push)
           git push
