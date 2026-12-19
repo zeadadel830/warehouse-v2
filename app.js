@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.20.22';
-  var APP_EDITS = 133;
+  var APP_VERSION = '2.20.23';
+  var APP_EDITS = 134;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -455,22 +455,57 @@
     return true;
   }
 
-  /* أسماء الأصناف من عمود B + أفضل مورد/خصم من تيتان لو موجودين */
-  function titanRows(rows) {
-    var start = 0;
-    for (var i = 0; i < Math.min(rows.length, 8); i++) {
-      var line = (rows[i] || []).join(' ').toLowerCase();
-      if (/drug|item|اسم|صنف/.test(line)) { start = i + 1; break; }
+  /* بنحدد عمود الصنف من عناوين الشيت، ولو مفيش عناوين من شكل البيانات — مش من عمود ثابت */
+  function titanCols(rows) {
+    var cols = { item: -1, disc: 7, sup: 8, start: 0 };
+    var width = 0;
+    rows.slice(0, 40).forEach(function (r) { if (r && r.length > width) width = r.length; });
+    for (var i = 0; i < Math.min(rows.length, 10); i++) {
+      var cells = rows[i] || [];
+      var hitItem = -1, hitDisc = -1, hitSup = -1;
+      for (var c = 0; c < cells.length; c++) {
+        var t = String(cells[c] === undefined || cells[c] === null ? '' : cells[c]).toLowerCase().trim();
+        if (!t) continue;
+        if (hitItem < 0 && /(اسم|صنف|بيان|item|drug|name|product|desc)/.test(t)) hitItem = c;
+        if (hitDisc < 0 && /(خصم|discount|disc|off|%)/.test(t)) hitDisc = c;
+        if (hitSup < 0 && /(مورد|supplier|vendor)/.test(t)) hitSup = c;
+      }
+      if (hitItem >= 0) {
+        cols.item = hitItem;
+        if (hitDisc >= 0) cols.disc = hitDisc;
+        if (hitSup >= 0) cols.sup = hitSup;
+        cols.start = i + 1;
+        return cols;
+      }
     }
+    var textLen = [], numHit = [];
+    for (var k = 0; k < width; k++) { textLen[k] = 0; numHit[k] = 0; }
+    rows.slice(0, 60).forEach(function (r) {
+      for (var c2 = 0; c2 < width; c2++) {
+        var v = r ? r[c2] : null;
+        if (v === null || v === undefined || v === '') continue;
+        if (P.toNumber(v) !== null && /^\s*[\d٠-٩.,%٪\s-]+\s*$/.test(String(v))) numHit[c2]++;
+        else textLen[c2] += String(v).length;
+      }
+    });
+    var best = -1, bestLen = 0;
+    for (var m = 0; m < width; m++) { if (textLen[m] > bestLen) { bestLen = textLen[m]; best = m; } }
+    cols.item = best >= 0 ? best : 1;
+    return cols;
+  }
+
+  /* أسماء الأصناف من العمود اللي اتحدد + أفضل مورد/خصم من تيتان لو موجودين */
+  function titanRows(rows) {
+    var cols = titanCols(rows);
     var out = [];
-    for (var r = start; r < rows.length; r++) {
+    for (var r = cols.start; r < rows.length; r++) {
       var row = rows[r] || [];
-      var raw = row[1];
+      var raw = row[cols.item];
       var name = String(raw === undefined || raw === null ? '' : raw).replace(/\s+/g, ' ').trim();
       if (!name) continue;
       if (/^(total|الاجمالي|الإجمالي)/i.test(name)) continue;
-      var td = row[7] === undefined || row[7] === null || row[7] === '' ? null : P.toDiscount(row[7]);
-      var sup = String(row[8] === undefined || row[8] === null ? '' : row[8]).trim();
+      var td = row[cols.disc] === undefined || row[cols.disc] === null || row[cols.disc] === '' ? null : P.toDiscount(row[cols.disc]);
+      var sup = String(row[cols.sup] === undefined || row[cols.sup] === null ? '' : row[cols.sup]).trim();
       out.push({ name: name, titanDisc: td, titanSup: sup });
     }
     return out;
@@ -479,7 +514,7 @@
   function runShortages(rows, out) {
     var list = titanRows(rows);
     if (!list.length) {
-      out.innerHTML = '<div class="empty">مفيش أسماء أصناف في العمود B من الملف ده.</div>';
+      out.innerHTML = '<div class="empty">مفيش أسماء أصناف واضحة في الملف ده — جرّب ملف فيه عمود أسماء.</div>';
       return Promise.resolve();
     }
     return loadSearchCorpus().then(function (corpus) {
@@ -613,7 +648,8 @@
       ' · مختلف ' + arNum(counts.diff) + ' · محتاج مراجعة ' + arNum(counts.review || 0) +
       ' · مش لاقيه ' + arNum(counts.none) +
       (counts.review ? ' · <span class="sh-note">~ أرقام تقريبية للمراجعة بس، مش توصية</span>' : '') + '</p>' +
-      '<div class="mx-wrap"><table class="mx"><thead>' + head + '</thead><tbody>' + body + '</tbody></table></div>';
+      '<div class="sh-wrap"><table class="sh-table"><thead>' + head + '</thead><tbody>' + body + '</tbody></table></div>' +
+      '<p class="sh-hint">اسحب الجدول يمين وشمال تشوف باقي الأعمدة</p>';
   }
 
   /* ---------- رفع شيت ---------- */
