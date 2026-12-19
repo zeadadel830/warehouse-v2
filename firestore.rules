@@ -1,31 +1,33 @@
 rules_version = '2';
 // قواعد Firestore لأداة خصومات المخازن — مرحلة P0-01
 // المالك بيتحدد بحساب جوجل موثق (email_verified) — مش برقم موبايل.
-// ملاحظة مهمة: الملف ده لسه مااتنشرش. النشر بيحصل من Firebase Console بعد موافقة صاحب الحساب.
+// نسخة انتقالية: ماتكسرش تفعيل أي عميل قديم لسه مستنده مافيهوش uid.
 service cloud.firestore {
   match /databases/{database}/documents {
 
     function signedIn()  { return request.auth != null; }
     function verified()  { return signedIn() && request.auth.token.email_verified == true; }
     function isOwner()   { return verified() && request.auth.token.email == 'zeadadel830@gmail.com'; }
+    function boundToMe() { return signedIn() && resource.data.get('uid', '') == request.auth.uid; }
+    function unbound()   { return signedIn() && resource.data.get('uid', '') == ''; }
 
     // مزامنة الشيتات: كل مستخدم في مساره هو بس
-    match /users/{uid}/{doc=**} {
+    match /users/{uid}/{document=**} {
       allow read, write: if signedIn() && request.auth.uid == uid;
     }
 
     // التراخيص
-    // المرحلة (أ) — الحالية بعد نشر الملف ده:
-    //   الكتابة (إضافة/تعديل/حذف) للمالك بس.
-    //   القراءة والتحديث المحدود لصاحب الترخيص نفسه: بعد ما العميل يكتب uid في المستند.
+    // - قراءة: المالك، أو صاحب الترخيص بعد ما يتربط بـuid، أو مستخدم مسجّل لمستند لسه مش مربوط (انتقالي)
+    // - كتابة/حذف/إضافة: المالك بس
+    // - تعديل: صاحب الترخيص على deviceId/lastSeen بس، أو ربط uid مرة واحدة وهو فاضي
     match /licenses/{phone} {
-      allow get, list: if isOwner()
-        || (signedIn() && resource.data.uid == request.auth.uid);
+      allow get: if isOwner() || boundToMe() || unbound();
+      allow list: if isOwner();
       allow create, delete: if isOwner();
       allow update: if isOwner()
-        || (signedIn() && resource.data.uid == request.auth.uid
-            && request.resource.data.diff(resource.data).affectedKeys()
-                 .hasOnly(['deviceId', 'lastSeen']));
+        || (boundToMe() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['deviceId', 'lastSeen']))
+        || (unbound() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['deviceId', 'lastSeen', 'uid'])
+            && request.resource.data.get('uid', '') == request.auth.uid);
     }
 
     // الأدمنز: كل واحد يقرا مستنده هو بس، والمالك يدير الكل
@@ -34,7 +36,7 @@ service cloud.firestore {
       allow list, write: if isOwner();
     }
 
-    // سجل العمليات الإدارية: كتابة وقراءة للمالك بس، ومفيش تعديل ولا حذف
+    // سجل العمليات الإدارية: إنشاء وقراءة للمالك بس، ومفيش تعديل ولا حذف
     match /admin_log/{id} {
       allow create, read: if isOwner();
       allow update, delete: if false;
