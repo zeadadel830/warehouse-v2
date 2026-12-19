@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.20.23';
-  var APP_EDITS = 134;
+  var APP_VERSION = '2.20.24';
+  var APP_EDITS = 135;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -3959,7 +3959,7 @@
     var html = dbBanner() + '<h1>أصناف الطلبية</h1>' +
       '<p class="sub">قريت ' + fmtInt(rows.length) + ' سطر من الصورة: ' +
         fmtInt(rows.filter(function (r) { return !r.review && r.done !== 'del'; }).length) + ' اتطابقوا · ' +
-        fmtInt(rows.filter(function (r) { return r.review && r.item && r.done !== 'del'; }).length) + ' محتاجين مراجعة · ' +
+        fmtInt(rows.filter(function (r) { return r.review && r.item && r.done !== 'del'; }).length) + ' مطابقة ضعيفة · ' +
         fmtInt(rows.filter(function (r) { return r.review && !r.item && r.done !== 'del'; }).length) + ' مفيش ليهم مطابقة · ' +
         fmtInt(rows.filter(function (r) { return r.done === 'del'; }).length) + ' اتشالوا.</p>' +
       (live.length ? '<p class="sub small">فاضل ' + fmtInt(live.length) + ' لسه محتاجين قرار منك.</p>' : '');
