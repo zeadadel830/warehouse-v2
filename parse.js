@@ -47,13 +47,42 @@
   function toNumber(v) {
     if (v === null || v === undefined || v === '') return null;
     if (typeof v === 'number') return isFinite(v) ? v : null;
-    var s = String(v).replace(/[٠-٩]/g, function (d) { return String(AR_DIGITS.indexOf(d)); })
+    var s = String(v)
+      .replace(/[٠-٩]/g, function (d) { return String(AR_DIGITS.indexOf(d)); })
       .replace(/[۰-۹]/g, function (d) { return String(FA_DIGITS.indexOf(d)); })
-      .replace(/[٫،,]/g, '.')
-      .replace(/[^\d.\-]/g, '');
-    if (s === '' || s === '-' || s === '.') return null;
+      .replace(/[٫،]/g, ',')
+      .replace(/[^\d.,\-]/g, '');
+    if (s === '' || s === '-' || s === '.' || s === ',') return null;
+    var neg = s.charAt(0) === '-';
+    s = s.replace(/-/g, '');
+    var lastDot = s.lastIndexOf('.'), lastCom = s.lastIndexOf(',');
+    if (lastDot >= 0 && lastCom >= 0) {
+      /* الاتنين موجودين: الأخير هو العلامة العشرية والتاني فاصل آلاف */
+      var decIsDot = lastDot > lastCom;
+      s = decIsDot ? s.split(',').join('') : s.split('.').join('');
+      if (!decIsDot) s = s.split(',').join('.');
+      var bits = s.split('.');
+      if (bits.length > 2) { var lastB = bits.pop(); s = bits.join('') + '.' + lastB; }
+    } else if (lastCom >= 0) {
+      var afterC = s.length - lastCom - 1;
+      var intC = s.slice(0, lastCom);
+      if (afterC === 3 && s.indexOf(',') === lastCom && intC !== '0' && intC !== '') {
+        s = s.split(',').join('');            /* 1,250 = ألف ومئتين */
+      } else {
+        s = s.split(',').join('.');           /* 44,5 = 44.5 */
+        var bitsC = s.split('.');
+        if (bitsC.length > 2) { var lastC = bitsC.pop(); s = bitsC.join('') + '.' + lastC; }
+      }
+    } else if (lastDot >= 0) {
+      var afterD = s.length - lastDot - 1;
+      var intD = s.slice(0, lastDot);
+      if (afterD === 3 && s.indexOf('.') === lastDot && intD !== '0' && intD !== '') {
+        s = s.split('.').join('');            /* 1.250 = ألف ومئتين */
+      }
+    }
     var n = parseFloat(s);
-    return isFinite(n) ? n : null;
+    if (!isFinite(n)) return null;
+    return neg ? -n : n;
   }
 
   /* الخصم بيرجع كنسبة مئوية (35 يعني 35%). لو القيمة كسر صغير (0.35) بتتحول. */
@@ -141,7 +170,15 @@
       if (k === nameCol || k === discCol) continue;
       if (numHit[k] > 0 && (priceCol < 0 || numHit[k] > numHit[priceCol])) priceCol = k;
     }
-    return { index: -1, score: 0, cols: { name: nameCol, discount: discCol, price: priceCol, oldDiscount: -1, oldPrice: -1, code: -1 } };
+    /* لو أكتر من عمود شكله خصم (٥–٦٠) بنعتبر التخمين غير مؤكد */
+    var discCands = 0;
+    for (var q = 0; q < width; q++) {
+      if (q === nameCol) continue;
+      if (numSmall[q] >= Math.max(3, numHit[q] * 0.5)) discCands++;
+    }
+    var uncertain = (discCands > 1) || discCol < 0 || nameCol < 0;
+    return { index: -1, score: 0, uncertain: uncertain,
+      cols: { name: nameCol, discount: discCol, price: priceCol, oldDiscount: -1, oldPrice: -1, code: -1 } };
   }
 
   /* ---------- الصفوف ---------- */
@@ -178,9 +215,11 @@
     var startRow = header.index + 1;
     var headerFound = !!cols;
 
+    var guessUncertain = false;
     if (!cols || cols.name < 0) {
       var guessed = guessColumns(rows);
       cols = guessed.cols;
+      guessUncertain = !!guessed.uncertain;
       if (!headerFound) startRow = 0;
     }
 
@@ -210,6 +249,7 @@
       if (price === null) flags.push('السعر ناقص');
       if (looksCut(name)) flags.push('الاسم مقطوع');
 
+      if (guessUncertain) flags.push('تخمين الأعمدة مش مؤكد');
       var needsReview = flags.length > 0;
       if (needsReview) flagCount++;
 
