@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.19.0';
-  var APP_EDITS = 128;
+  var APP_VERSION = '2.20.18';
+  var APP_EDITS = 129;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -4320,6 +4320,10 @@
   function isNativeApp() {
     return !!(window.Capacitor && typeof window.Capacitor.isNativePlatform === 'function' && window.Capacitor.isNativePlatform());
   }
+  /* جوّه الـAPK اللي بيحمّل ملفاته من جوّاه (مش من السيرفر) */
+  function isBundledNative() {
+    return isNativeApp() && !/^https?:/i.test(String(location.protocol || ''));
+  }
 
   vrefresh.addEventListener('click', function () {
     if (vrefresh.classList.contains('busy')) return;
@@ -4328,7 +4332,8 @@
        صفر خطوات على المستخدم — مفيش «امسح الكاش» ولا «اقفل وافتح». */
     paintRefresh('busy');
     toast('بيجيب آخر نسخة…');
-    if (isNativeApp()) {
+    if (isBundledNative()) {
+      /* التطبيق شايل ملفاته جوّاه (مفيش server.url): الحل الوحيد إنه ينزّل APK جديد */
       fetch(remoteUrl('update.json') + '?_=' + Date.now(), { cache: 'no-store', mode: 'cors' })
         .then(function (r) { return r.ok ? r.json() : null; })
         .then(function (u) {
