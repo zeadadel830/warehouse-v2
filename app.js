@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.20.21';
-  var APP_EDITS = 132;
+  var APP_VERSION = '2.20.22';
+  var APP_EDITS = 133;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -4369,8 +4369,9 @@
                 if (nat.requestPermission) nat.requestPermission();
                 return;
               }
-              nat.install(u.apkUrl, v);
-              toast('بنزّل النسخة ' + v + '… التثبيت هيفتح لوحده');
+              nat.install(u.apkUrl, v, u.sha256 || '', u.size || 0);
+              toast('بنزّل النسخة ' + v + '…');
+              watchDownload(nat, v);
               return;
             } catch (e) { /* نكمل بالطريقة العادية */ }
           }
@@ -4384,6 +4385,51 @@
     }
     hardReload();
   });
+
+  /* متابعة تنزيل التحديث جوه الـAPK: نسبة التنزيل، التحقق، والانقطاع */
+  function watchDownload(nat, ver) {
+    var ticks = 0;
+    var iv = setInterval(function () {
+      ticks++;
+      var p = null;
+      try { p = JSON.parse(nat.progress()); } catch (e) { p = null; }
+      if (!p) { if (ticks > 5) clearInterval(iv); return; }
+      var t = document.getElementById('vrefresh-txt');
+      if (p.state === 'downloading') {
+        var pct = (p.total > 0) ? Math.min(99, Math.round(p.bytes * 100 / p.total)) : 0;
+        if (t) t.textContent = pct > 0 ? ('بنزّل ' + pct + '%') : 'بنزّل…';
+      } else if (p.state === 'verifying') {
+        if (t) t.textContent = 'بنتحقق من الملف…';
+      } else if (p.state === 'ready') {
+        clearInterval(iv);
+        if (t) t.textContent = 'افتح التثبيت';
+        toast('الملف سليم — شاشة التثبيت هتفتح');
+      } else if (p.state === 'failed') {
+        clearInterval(iv);
+        paintRefresh('unknown');
+        var why = p.error === 'hash' ? 'الملف المنزّل مش مطابق للبصمة فاترفض'
+          : (p.error === 'size' ? 'حجم الملف المنزّل مش مطابق فاترفض' : 'التنزيل اتقطع');
+        toast(why + ' — جرّب تاني.', true);
+      } else if (ticks > 900) {
+        clearInterval(iv);
+      }
+    }, 800);
+  }
+
+  /* رسالة مرة واحدة بعد ما التطبيق يتحدّث فعليًا */
+  function announceUpdate() {
+    try {
+      if (!isNativeApp() || !window.NativeUpdate || typeof window.NativeUpdate.appVersion !== 'function') return;
+      var cur = String(window.NativeUpdate.appVersion() || '');
+      var seen = '';
+      try { seen = localStorage.getItem('wh_seen_apk_ver') || ''; } catch (e) { seen = ''; }
+      if (!seen) { try { localStorage.setItem('wh_seen_apk_ver', cur); } catch (e2) { void e2; } return; }
+      if (cur && cur !== seen) {
+        try { localStorage.setItem('wh_seen_apk_ver', cur); } catch (e3) { void e3; }
+        setTimeout(function () { toast('اتحدّثت للنسخة ' + cur); }, 1200);
+      }
+    } catch (e) { void 0; }
+  }
 
   /* تحديث كامل من غير أي تدخل: كسر كاش + إلغاء SW + مسح الكاش + إعادة تحميل */
   function hardReload() {
@@ -4445,6 +4491,7 @@
   function init() {
     paintBadge();
     paintRefresh('ok');
+    announceUpdate();
     recentMigrate();
     checkVersion();
     setInterval(checkVersion, 5 * 60 * 1000);
