@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.20.19';
-  var APP_EDITS = 130;
+  var APP_VERSION = '2.20.20';
+  var APP_EDITS = 131;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -4333,10 +4333,12 @@
     paintRefresh('busy');
     toast('بيجيب آخر نسخة…');
     if (isBundledNative()) {
-      /* التطبيق شايل ملفاته جوّاه: الحل الوحيد إنه ينزّل نسخة APK جديدة.
-         بنستخدم جسر أندرويد (NativeUpdate) اللي بينزّل ويفتح التثبيت لوحده. */
+      /* التطبيق شايل ملفاته جوّاه: تحديث الويب مستحيل من غير APK جديد.
+         مصدر الحقيقة هنا update.json (نسخة الـAPK) — مش version.json. */
       var vt = document.getElementById('vrefresh-txt');
-      if (vt) vt.textContent = 'بينزّل نسخة جديدة…';
+      if (vt) vt.textContent = 'بيدوّر على تحديث…';
+      var nat = (window.NativeUpdate && typeof window.NativeUpdate.install === 'function') ? window.NativeUpdate : null;
+      var inst = (nat && typeof nat.appVersion === 'function') ? String(nat.appVersion()) : null;
       fetch(remoteUrl('update.json') + '?_=' + Date.now(), { cache: 'no-store', mode: 'cors' })
         .then(function (r) { return r.ok ? r.json() : null; })
         .then(function (u) {
@@ -4346,12 +4348,28 @@
             return;
           }
           var v = u.version || '';
-          if (window.NativeUpdate && typeof window.NativeUpdate.install === 'function') {
+          if (inst && !versionNewer(v, inst)) {
+            /* نسخة الـAPK على الجهاز هي الأحدث: نعيد فحص الموقع ونقول الحقيقة */
+            return fetch(remoteUrl('version.json') + '?_=' + Date.now(), { cache: 'no-store', mode: 'cors' })
+              .then(function (r) { return r.ok ? r.json() : null; })
+              .then(function (j) {
+                if (j && typeof j.edits === 'number' && j.edits > APP_EDITS) {
+                  paintRefresh('unknown');
+                  toast('فيه تحديث على الموقع لسه ماتبناش في نسخة جديدة — هجهزه.', true);
+                } else {
+                  paintRefresh('ok');
+                  toast('انت على آخر نسخة (v' + inst + ')');
+                }
+              });
+          }
+          if (nat) {
             try {
-              if (typeof window.NativeUpdate.canInstall === 'function' && !window.NativeUpdate.canInstall()) {
-                window.NativeUpdate.requestPermission();
+              if (typeof nat.canInstall === 'function' && !nat.canInstall()) {
+                toast('اسمح للتطبيق إنه يثبّت تطبيقات، وبعدين اضغط تحديث تاني', true);
+                if (nat.requestPermission) nat.requestPermission();
+                return;
               }
-              window.NativeUpdate.install(u.apkUrl, v);
+              nat.install(u.apkUrl, v);
               toast('بنزّل النسخة ' + v + '… التثبيت هيفتح لوحده');
               return;
             } catch (e) { /* نكمل بالطريقة العادية */ }
@@ -4360,7 +4378,7 @@
         })
         .catch(function () {
           paintRefresh('unknown');
-          toast('التحديث مكمّلش. جرّب تاني.', true);
+          toast('مش قادر أوصل للتحديث — اتأكد من النت', true);
         });
       return;
     }
