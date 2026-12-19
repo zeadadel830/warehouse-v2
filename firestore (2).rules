@@ -1,0 +1,56 @@
+rules_version = '2';
+// قواعد Firestore لأداة خصومات المخازن — مرحلة P0-01
+// المالك بيتحدد بحساب جوجل موثق (email_verified) — مش برقم موبايل.
+// نسخة انتقالية: ماتكسرش تفعيل أي عميل قديم لسه مستنده مافيهوش uid.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn()  { return request.auth != null; }
+    function verified()  { return signedIn() && request.auth.token.email_verified == true; }
+    function isOwner()   { return verified() && request.auth.token.email == 'zeadadel830@gmail.com'; }
+    function boundToMe() { return signedIn() && resource.data.get('uid', '') == request.auth.uid; }
+    function unbound()   { return signedIn() && resource.data.get('uid', '') == ''; }
+
+    // مزامنة الشيتات: كل مستخدم في مساره هو بس
+    match /users/{uid}/{document=**} {
+      allow read, write: if signedIn() && request.auth.uid == uid;
+    }
+
+    // التراخيص
+    // - قراءة: المالك، أو صاحب الترخيص بعد ما يتربط بـuid — مفيش قراءة لترخيص مش مربوط
+    // - كتابة/حذف/إضافة: المالك بس
+    // - تعديل: صاحب الترخيص على deviceId/lastSeen بس، أو ربط أول مرة بكود التفعيل الصحيح
+    match /licenses/{phone} {
+      allow get: if isOwner() || boundToMe();
+      allow list: if isOwner();
+      allow create, delete: if isOwner();
+      allow update: if isOwner()
+        || (boundToMe() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['deviceId', 'lastSeen']))
+        || (unbound()
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['deviceId', 'lastSeen', 'uid', 'bindProof'])
+            && request.resource.data.get('uid', '') == request.auth.uid
+            && resource.data.get('code', '') != ''
+            && request.resource.data.get('bindProof', '') == resource.data.get('code', ''));
+    }
+
+    // الأدمنز: كل واحد يقرا مستنده هو بس، والمالك يدير الكل
+    match /admins/{uid} {
+      allow get: if signedIn() && (request.auth.uid == uid || isOwner());
+      allow list, write: if isOwner();
+    }
+
+    // سجل العمليات الإدارية: إنشاء وقراءة للمالك بس، ومفيش تعديل ولا حذف
+    match /admin_log/{id} {
+      allow create, read: if isOwner();
+      allow update, delete: if false;
+    }
+
+    // إعدادات عامة (رقم الدعم مثلًا): قراءة للكل، كتابة للمالك
+    match /config/{id} {
+      allow read: if true;
+      allow write: if isOwner();
+    }
+
+    match /{document=**} { allow read, write: if false; }
+  }
+}
