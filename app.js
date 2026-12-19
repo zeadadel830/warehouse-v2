@@ -6,7 +6,7 @@
   var DB = window.WHDB;
 
   var APP_VERSION = '2.19.0';
-  var APP_EDITS = 125;
+  var APP_EDITS = 126;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -4281,29 +4281,39 @@
     return false;
   }
 
-  /* حالة زرار التحديث: أخضر = مفيش تحديث · أحمر = فيه تحديث · برتقالي = بيرفع التحديث */
+  /* على الموبايل (APK) التطبيق شغال من ملفاته المحلية، فأي fetch نسبي بيرجع النسخة القديمة اللي جوه الـAPK.
+     فحص التحديث لازم يضرب السيرفر الحقيقي بالعنوان الكامل، وإلا يقول «محدَّث» وهو متأخر. */
+  var REMOTE_BASE = 'https://zeadadel830.github.io/warehouse-v2/';
+  function remoteUrl(name) { return (isNativeApp() ? REMOTE_BASE : '') + name; }
+
+  /* حالة زرار التحديث: أخضر = مفيش تحديث · أحمر = فيه تحديث · برتقالي = بيرفع التحديث · رمادي = مش متأكد */
   function paintRefresh(mode, ver) {
     if (!vrefresh) return;
     vrefresh.classList.toggle('red', mode === 'new');
     vrefresh.classList.toggle('busy', mode === 'busy');
+    vrefresh.classList.toggle('unknown', mode === 'unknown');
     var t = document.getElementById('vrefresh-txt');
-    if (t) t.textContent = mode === 'busy' ? 'جاري رفع التحديث…' : (mode === 'new' ? 'يوجد تحديث جديد' : 'محدَّث');
+    if (t) t.textContent = mode === 'busy' ? 'جاري رفع التحديث…' : (mode === 'new' ? 'يوجد تحديث جديد' : (mode === 'unknown' ? 'مش متأكد' : 'محدَّث'));
     vrefresh.title = mode === 'busy' ? 'بيجيب النسخة الجديدة…'
-      : (mode === 'new' ? ('فيه تحديث ' + (ver || '') + ' — اضغط للتحديث') : ('محدَّث — النسخة v' + APP_VERSION + ')'));
+      : (mode === 'new' ? ('فيه تحديث ' + (ver || '') + ' — اضغط للتحديث')
+      : (mode === 'unknown' ? 'مش قادر أتأكد من آخر نسخة — اضغط للمحاولة' : ('محدَّث — النسخة v' + APP_VERSION + ')')));
   }
 
   function checkVersion() {
-    /* النسخة اللي بنقارن بيها لازم تيجي من غير كاش، وبنفس الرقم اللي في الشارة */
-    fetch('version.json?_=' + Date.now(), { cache: 'no-store' })
+    /* بنجيب رقم النسخة الحقيقي من السيرفر من غير كاش، وبنيقارن باللي شغال على الجهاز */
+    fetch(remoteUrl('version.json') + '?_=' + Date.now(), { cache: 'no-store', mode: 'cors' })
       .then(function (r) { return r.ok ? r.json() : null; })
       .then(function (v) {
-        if (!v || !v.version) return;
+        if (!v || (!v.version && typeof v.edits !== 'number')) {
+          if (vrefresh && !vrefresh.classList.contains('busy')) paintRefresh('unknown');
+          return;
+        }
         if (vrefresh.classList.contains('busy')) return;
-        /* المقارنة برقم تعديلات الموقع نفسه — مش برقم نسخة الـAPK */
+        /* المقارنة بعدد تعديلات الموقع نفسه — مش برقم نسخة الـAPK */
         var newer = (typeof v.edits === 'number') ? (v.edits > APP_EDITS) : versionNewer(v.version, APP_VERSION);
         paintRefresh(newer ? 'new' : 'ok', (typeof v.edits === 'number') ? ('V.' + (V1_EDITS + v.edits)) : v.version);
       })
-      .catch(function () { /* فحص التحديث مش حرج: بيسيب الزرار زي ما هو */ });
+      .catch(function () { if (vrefresh && !vrefresh.classList.contains('busy')) paintRefresh('unknown'); });
   }
 
   /* جوه تطبيق الأندرويد بس (Capacitor) — على الويب مفيش تنزيل ملفات */
@@ -4318,7 +4328,7 @@
         /* جوه الـAPK: نجيب لينك آخر نسخة ونفتحه */
         paintRefresh('busy');
         toast('بنجيب آخر نسخة…');
-        fetch('update.json?_=' + Date.now(), { cache: 'no-store' })
+        fetch(remoteUrl('update.json') + '?_=' + Date.now(), { cache: 'no-store', mode: 'cors' })
           .then(function (r) { return r.ok ? r.json() : null; })
           .then(function (u) {
             if (u && u.apkUrl) { window.location.href = u.apkUrl; return; }
