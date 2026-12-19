@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.20.18';
-  var APP_EDITS = 129;
+  var APP_VERSION = '2.20.19';
+  var APP_EDITS = 130;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -4333,14 +4333,35 @@
     paintRefresh('busy');
     toast('بيجيب آخر نسخة…');
     if (isBundledNative()) {
-      /* التطبيق شايل ملفاته جوّاه (مفيش server.url): الحل الوحيد إنه ينزّل APK جديد */
+      /* التطبيق شايل ملفاته جوّاه: الحل الوحيد إنه ينزّل نسخة APK جديدة.
+         بنستخدم جسر أندرويد (NativeUpdate) اللي بينزّل ويفتح التثبيت لوحده. */
+      var vt = document.getElementById('vrefresh-txt');
+      if (vt) vt.textContent = 'بينزّل نسخة جديدة…';
       fetch(remoteUrl('update.json') + '?_=' + Date.now(), { cache: 'no-store', mode: 'cors' })
         .then(function (r) { return r.ok ? r.json() : null; })
         .then(function (u) {
-          if (u && u.apkUrl) { window.location.href = u.apkUrl; return; }
-          return hardReload();
+          if (!u || !u.apkUrl) {
+            paintRefresh('unknown');
+            toast('مش لاقي رابط النسخة الجديدة. جرّب تاني.', true);
+            return;
+          }
+          var v = u.version || '';
+          if (window.NativeUpdate && typeof window.NativeUpdate.install === 'function') {
+            try {
+              if (typeof window.NativeUpdate.canInstall === 'function' && !window.NativeUpdate.canInstall()) {
+                window.NativeUpdate.requestPermission();
+              }
+              window.NativeUpdate.install(u.apkUrl, v);
+              toast('بنزّل النسخة ' + v + '… التثبيت هيفتح لوحده');
+              return;
+            } catch (e) { /* نكمل بالطريقة العادية */ }
+          }
+          window.location.href = u.apkUrl;
         })
-        .catch(function () { return hardReload(); });
+        .catch(function () {
+          paintRefresh('unknown');
+          toast('التحديث مكمّلش. جرّب تاني.', true);
+        });
       return;
     }
     hardReload();
