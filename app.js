@@ -6,7 +6,7 @@
   var DB = window.WHDB;
 
   var APP_VERSION = '2.19.0';
-  var APP_EDITS = 126;
+  var APP_EDITS = 127;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -4323,44 +4323,53 @@
 
   vrefresh.addEventListener('click', function () {
     if (vrefresh.classList.contains('busy')) return;
-    if (vrefresh.classList.contains('red')) {
-      if (isNativeApp()) {
-        /* جوه الـAPK: نجيب لينك آخر نسخة ونفتحه */
-        paintRefresh('busy');
-        toast('بنجيب آخر نسخة…');
-        fetch(remoteUrl('update.json') + '?_=' + Date.now(), { cache: 'no-store', mode: 'cors' })
-          .then(function (r) { return r.ok ? r.json() : null; })
-          .then(function (u) {
-            if (u && u.apkUrl) { window.location.href = u.apkUrl; return; }
-            paintRefresh('new');
-            toast('مفيش لينك نسخة جديدة دلوقتي.', true);
-          })
-          .catch(function () { paintRefresh('new'); toast('التحديث مكمّلش. جرّب تاني.', true); });
-        return;
-      }
-      /* على الويب: نحدّث الملفات من السيرفر ونعمل reload — مفيش أي تحميل ملفات */
-      var files = ['index.html', 'styles.css', 'app.js', 'db.js', 'parse.js', 'sync.js', 'version.json'];
-      paintRefresh('busy');
-      toast('بيجيب النسخة الجديدة…');
-      var jobs = files.map(function (u) {
-        return fetch(u + '?_=' + Date.now(), { cache: 'reload' }).catch(function () { return null; });
-      });
-      var swClear = Promise.resolve();
-      if (window.caches && caches.keys) {
-        swClear = caches.keys().then(function (keys) {
-          return Promise.all(keys.map(function (k) { return caches.delete(k); }));
-        }).catch(function () { return null; });
-      }
-      Promise.all([Promise.all(jobs), swClear]).then(function () {
-        location.replace(location.pathname + '?v=' + Date.now());
-      }).catch(function () {
-        paintRefresh('new');
-        toast('التحديث مكمّلش. جرّب تاني.', true);
-      });
-    } else {
-      toast('انت على آخر نسخة (v' + APP_VERSION + ')');
-      checkVersion();
+    /* الزرار بيعمل التحديث بنفسه مهما كانت حالته: يلغي الـservice worker،
+       يمسح الكاش، يجيب الملفات من السيرفر، ويعيد التحميل برابط فيه كسر كاش.
+       صفر خطوات على المستخدم — مفيش «امسح الكاش» ولا «اقفل وافتح». */
+    paintRefresh('busy');
+    toast('بيجيب آخر نسخة…');
+    if (isNativeApp()) {
+      fetch(remoteUrl('update.json') + '?_=' + Date.now(), { cache: 'no-store', mode: 'cors' })
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (u) {
+          if (u && u.apkUrl) { window.location.href = u.apkUrl; return; }
+          return hardReload();
+        })
+        .catch(function () { return hardReload(); });
+      return;
     }
+    hardReload();
+  });
+
+  /* تحديث كامل من غير أي تدخل: كسر كاش + إلغاء SW + مسح الكاش + إعادة تحميل */
+  function hardReload() {
+    var files = ['index.html', 'styles.css', 'app.js', 'db.js', 'parse.js', 'sync.js', 'version.json'];
+    var jobs = files.map(function (u) {
+      return fetch(u + '?_=' + Date.now(), { cache: 'reload' }).catch(function () { return null; });
+    });
+    var swClear = Promise.resolve();
+    if (navigator.serviceWorker && navigator.serviceWorker.getRegistrations) {
+      swClear = navigator.serviceWorker.getRegistrations().then(function (rs) {
+        return Promise.all(rs.map(function (r) { return r.unregister(); }));
+      }).catch(function () { return null; });
+    }
+    var cacheClear = Promise.resolve();
+    if (window.caches && caches.keys) {
+      cacheClear = caches.keys().then(function (keys) {
+        return Promise.all(keys.map(function (k) { return caches.delete(k); }));
+      }).catch(function () { return null; });
+    }
+    return Promise.all([Promise.all(jobs), swClear, cacheClear]).then(function () {
+      location.replace(location.pathname + '?v=' + Date.now());
+    }).catch(function () {
+      paintRefresh('unknown');
+      toast('التحديث مكمّلش. جرّب تاني.', true);
+    });
+  }
+
+  /* كل ما التطبيق يرجع للشاشة، نتأكد من النسخة تاني */
+  document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState === 'visible' && vrefresh && !vrefresh.classList.contains('busy')) checkVersion();
   });
 
   /* ---------- أخطاء عامة ---------- */
