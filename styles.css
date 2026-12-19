@@ -546,3 +546,23 @@ table.ord .ord-nm { font-weight: 700; }
 .lic-btn { display: block; width: 100%; margin-top: 8px; padding: 11px; border: 0; border-radius: 12px; background: #0f6b5a; color: #fff; font-weight: 800; font-size: 14px; font-family: inherit; cursor: pointer; }
 .lic-btn.ghost { background: #eef3f1; color: #0f6b5a; }
 #lic-admin.sheet { z-index: 9500; }
+
+/* ---------- جدول نواقصي: كلاس مستقل، تمرير ظاهر، ومايتكسرش على الموبايل ---------- */
+.sh-wrap {
+  overflow-x: auto; background: #fff; border: 1px solid #e6eae6; border-radius: 18px;
+  -webkit-overflow-scrolling: touch;
+}
+.sh-wrap::-webkit-scrollbar { height: 8px; }
+.sh-wrap::-webkit-scrollbar-thumb { background: #cfd8d2; border-radius: 8px; }
+.sh-wrap::-webkit-scrollbar-track { background: #f2f5f3; }
+.sh-table { border-collapse: separate; border-spacing: 0; width: max-content; min-width: 100%; font-size: 13px; }
+.sh-table th, .sh-table td { padding: 10px 12px; text-align: right; white-space: nowrap; }
+.sh-table thead th { background: #f4f7f5; font-weight: 700; font-size: 12.5px; }
+.sh-table tbody tr:nth-child(even) { background: #fbfcfb; }
+.sh-hint { display: none; font-size: 12px; color: #79837d; margin: 6px 4px 0; }
+@media (max-width: 480px) {
+  .sh-table { font-size: 12.5px; }
+  .sh-table th, .sh-table td { padding: 8px 10px; }
+  .sh-wrap { border-radius: 14px; }
+  .sh-hint { display: block; }
+}
