@@ -90,7 +90,6 @@ assert s.count(old) == 2
 open(p, 'w', encoding='utf8').write(s.replace(old, ''))
 PY
 cp "$(dirname "$0")/www-extra/lic.js" "$HERE/www/lic.js"
-cp "$(dirname "$0")/www-extra/native-update.js" "$HERE/www/native-update.js"
 
 # index.html: نفس الماركب، مصادر سكربتات محلية
 python3 - "$TMP/site/index.html" "$HERE/www/index.html" <<'PY'
@@ -108,7 +107,7 @@ for f in ['app', 'auth', 'firestore']:
 import re as _re
 if 'lic.js' not in s:
     s = _re.sub(r'(<script src="parse\.js[^"]*"></script>)',
-                '<script src="lic.js"></script>\n<script src="native-update.js"></script>\n\\1', s, count=1)
+                '<script src="lic.js"></script>\n\\1', s, count=1)
 assert 'gstatic' not in s and 'jsdelivr' not in s
 open(sys.argv[2], 'w', encoding='utf8').write(s)
 PY
