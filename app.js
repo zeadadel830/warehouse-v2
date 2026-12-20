@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.20.25';
-  var APP_EDITS = 136;
+  var APP_VERSION = '2.20.30';
+  var APP_EDITS = 137;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -3566,7 +3566,7 @@
             }
             if (sc > 0) scored.push({ id: it.id, sc: sc });
           }
-          scored.sort(function (x, y) { return y.sc - x.sc; });
+          scored.sort(function (x, y) { return (y.sc - x.sc) || (x.id < y.id ? -1 : (x.id > y.id ? 1 : 0)); });
           return { raw: n, ids: scored.slice(0, 40), best: scored[0] || null, br: br };
         });
         var allIds = [];
@@ -4235,6 +4235,42 @@
     return (s && s.fp === blkFp(file)) ? s : null;
   }
 
+  /* نفس الفكرة بس لصفحات محددة بالرقم — لإعادة محاولة الصفحات اللي فشلت */
+  function blkPdfPages(file, pageNumbers) {
+    return blkLoadPdf().then(function (lib) {
+      return new Promise(function (resolve, reject) {
+        var fr = new FileReader();
+        fr.onload = function () {
+          lib.getDocument({ data: new Uint8Array(fr.result) }).promise.then(function (doc) {
+            var out = [];
+            var list = pageNumbers.slice();
+            function step(k) {
+              if (k >= list.length) return resolve({ pages: out, totalPages: doc.numPages });
+              var n = list[k];
+              if (n < 1 || n > doc.numPages) { step(k + 1); return; }
+              doc.getPage(n).then(function (page) {
+                var vp = page.getViewport({ scale: 2 });
+                var c = document.createElement('canvas');
+                c.width = Math.round(vp.width);
+                c.height = Math.round(vp.height);
+                var ctx = c.getContext('2d');
+                ctx.fillStyle = '#fff';
+                ctx.fillRect(0, 0, c.width, c.height);
+                return page.render({ canvasContext: ctx, viewport: vp }).promise.then(function () {
+                  out.push({ page: n, dataUrl: c.toDataURL('image/jpeg', 0.86) });
+                  step(k + 1);
+                });
+              }).catch(reject);
+            }
+            step(0);
+          }).catch(reject);
+        };
+        fr.onerror = function () { reject(new Error('مش قادر أقرا الملف')); };
+        fr.readAsArrayBuffer(file);
+      });
+    });
+  }
+
   function blkImageFromFile(file) {
     return new Promise(function (resolve, reject) {
       var fr = new FileReader();
@@ -4298,10 +4334,12 @@
       var saved = blkSavedFor(f);
       var box = document.getElementById('blk-choice');
       if (saved && saved.nextPage && saved.totalPages && saved.nextPage <= saved.totalPages) {
-        var left = saved.totalPages - (saved.nextPage - 1);
+        var readN = (saved.donePages || []).length;
+        var left = saved.totalPages - readN;
+        var whyF = (saved.failed && saved.failed.length) ? ('<p class="sub small">صفحات فشلت: ' + esc(saved.failed.map(function (f) { return 'ص' + f.page + (f.msg ? (' (' + f.msg + ')') : ''); }).join('، ')) + '</p>') : '';
         if (box) {
           box.innerHTML = '<div class="card"><p class="sub small">عندك قراءة محفوظة للملف ده: قريت ' +
-            arNum(saved.nextPage - 1) + ' صفحة، فاضل ' + arNum(left) + ' صفحة.</p>' +
+            arNum(readN) + ' صفحة، فاضل ' + arNum(left) + ' صفحة.</p>' + whyF +
             '<div class="scan-actions">' +
             '<button class="scan-ok" id="blk-resume">كمّل من صفحة ' + arNum(saved.nextPage) + '</button>' +
             '<button class="scan-del" id="blk-restart">ابدأ من الأول</button></div></div>';
@@ -4318,7 +4356,7 @@
     imgInp.addEventListener('change', function () { start(imgInp.files && imgInp.files[0]); });
   }
 
-  function runBlocksScan(file, resume) {
+  function runBlocksScan(file, resume, onlyPages) {
     var startedAt = Date.now();
     var ticker = null;
     var stage = 'بنجهّز الصفحات…';
@@ -4335,8 +4373,17 @@
     var startPage = (saved && saved.nextPage) ? saved.nextPage : 1;
     var prevItems = (saved && saved.items) ? saved.items : [];
     var prevWarnings = (saved && saved.warnings) ? saved.warnings : [];
+    /* الصفحات المقروءة بتتحسب من الصفوف المحفوظة نفسها — مش من عدّاد قد يكون بايت */
+    var prevDone = (function () {
+      var m = {};
+      prevItems.forEach(function (x) { if (x && x.page) m[x.page] = 1; });
+      return Object.keys(m).map(Number).sort(function (p, q) { return p - q; });
+    })();
     var isPdf = /pdf$/i.test(file.type) || /\.pdf$/i.test(file.name || '');
-    var pagesP = isPdf ? blkPdfToImages(file, startPage, BLOCKS_MAX_PAGES) : blkImageFromFile(file).then(function (p) { return { pages: p, totalPages: 1 }; });
+    var retryPages = (onlyPages && onlyPages.length) ? onlyPages.slice() : null;
+    var pagesP = isPdf
+      ? (retryPages ? blkPdfPages(file, retryPages) : blkPdfToImages(file, startPage, BLOCKS_MAX_PAGES))
+      : blkImageFromFile(file).then(function (p) { return { pages: p, totalPages: 1 }; });
 
     pagesP.then(function (res) {
       var pages = res.pages;
@@ -4347,14 +4394,26 @@
         if (i >= pages.length) return Promise.resolve();
         stage = 'بنقرا صفحة ' + arNum(pages[i].page) + '…';
         return blkPostPage(pages[i].dataUrl).then(function (body) {
+          var got = (body.items || []).length;
+          if (!got) {
+            /* صفحة رجعت صفر أصناف = فاشلة، مش مقروءة */
+            failedPages.push({ page: pages[i].page, msg: 'الصفحة رجعت صفر أصناف' });
+            return step(i + 1);
+          }
+          if (prevDone.indexOf(pages[i].page) < 0) prevDone.push(pages[i].page);
           (body.items || []).forEach(function (it) {
             items.push({
               name: String(it.item_name || ''),
               price: (it.price === null || it.price === undefined) ? null : it.price,
               discount: (it.discount === null || it.discount === undefined) ? null : it.discount,
               block: it.block || 0,
-              page: (it.page_number || pages[i].page)
+              /* الصفحة بتتكتب من الصفحة اللي طلبناها فعلاً — رقم السيرفر للعرض والتشخيص بس */
+              page: pages[i].page,
+              pageReported: (it.page_number === null || it.page_number === undefined) ? null : it.page_number
             });
+            if (it.page_number && Number(it.page_number) !== Number(pages[i].page)) {
+              warnings.push({ page: pages[i].page, block: it.block || 0, raw: 'page_number=' + it.page_number, why: 'رقم صفحة مختلف من السيرفر — اتسجل رقم الصفحة المطلوبة' });
+            }
           });
           (body.warnings || []).forEach(function (w) {
             warnings.push({ page: pages[i].page, block: (w && w.block) || 0, raw: String((w && w.raw) || ''), why: String((w && w.why) || '') });
@@ -4366,20 +4425,58 @@
         });
       }
       return step(0).then(function () {
-        var allItems = prevItems.concat(items);
+        var retried = {};
+        var gotPages = {};
+        items.forEach(function (x) { gotPages[x.page] = 1; });
+        (retryPages || []).forEach(function (p) { if (gotPages[p]) retried[p] = 1; });
+        var baseItems = retryPages ? prevItems.filter(function (x) { return !retried[x.page]; }) : prevItems;
+        /* منع التكرار: مفتاح فريد لكل صف */
+        var seenKey = {};
+        var allItems = [];
+        baseItems.concat(items).forEach(function (x) {
+          var k = [x.page, x.name, x.price, x.discount, x.block].join('~');
+          if (seenKey[k]) return;
+          seenKey[k] = 1;
+          allItems.push(x);
+        });
+        /* الصفحة بتتحسب مقروءة لو واخدة صف واحد على الأقل — من البيانات نفسها مش من عدّاد */
+        var pageSet = {};
+        allItems.forEach(function (x) { pageSet[x.page] = 1; });
+        var derivedDone = Object.keys(pageSet).map(Number).sort(function (p, q) { return p - q; });
+        prevDone = derivedDone.slice();
+        failedPages = failedPages.filter(function (f) { return !pageSet[f.page]; });
         var allWarn = prevWarnings.concat(warnings);
         var lastPage = pages.length ? pages[pages.length - 1].page : (startPage - 1);
-        var nextPage = lastPage + 1;
+        /* نكمّل من أول صفحة ناقصة — مش من بعد آخر صفحة، عشان صفحة فشلت في النص ماتتخطاش */
+        var nextPage = res.totalPages + 1;
+        for (var pp = 1; pp <= res.totalPages; pp++) {
+          if (!pageSet[pp]) { nextPage = pp; break; }
+        }
+        var attempts = (saved && saved.attempts) ? saved.attempts : {};
+        failedPages.forEach(function (f) { attempts[f.page] = (attempts[f.page] || 0) + 1; });
         blkSavePartial({
           fp: blkFp(file),
           name: String(file.name || ''),
           totalPages: res.totalPages,
           nextPage: nextPage,
+          donePages: prevDone,
+          failed: failedPages,
+          attempts: attempts,
           items: allItems,
           warnings: allWarn,
           updatedAt: Date.now()
         });
-        return { items: allItems, warnings: allWarn, failed: failedPages, totalPages: res.totalPages, readPages: lastPage, nextPage: nextPage, done: nextPage > res.totalPages };
+        var retryable = failedPages.filter(function (f) { return (attempts[f.page] || 0) < 2; });
+        return {
+          items: allItems,
+          warnings: allWarn,
+          failed: failedPages,
+          retryable: retryable,
+          totalPages: res.totalPages,
+          readPages: derivedDone.length,
+          nextPage: nextPage,
+          done: derivedDone.length >= res.totalPages
+        };
       });
     }).then(function (agg) {
       if (ticker) clearInterval(ticker);
@@ -4429,7 +4526,7 @@
             why: why
           };
         });
-        state.blocksScan = { rows: out, warnings: agg.warnings, failed: agg.failed, totalPages: agg.totalPages, readPages: agg.readPages, nextPage: agg.nextPage, done: agg.done, fp: blkFp(file), name: String(file.name || ''), ms: Date.now() - startedAt };
+        state.blocksScan = { rows: out, warnings: agg.warnings, failed: agg.failed, retryable: agg.retryable, totalPages: agg.totalPages, readPages: agg.readPages, nextPage: agg.nextPage, done: agg.done, fp: blkFp(file), name: String(file.name || ''), ms: Date.now() - startedAt };
         go('blocks-scan');
       });
     }).catch(function (e) {
@@ -4466,7 +4563,7 @@
       ((data.totalPages && data.readPages && data.totalPages > data.readPages) ? ('<p class="sub small"><b>لسه فيه ' + fmtInt(data.totalPages - data.readPages) + ' صفحة ماتقرتش</b> — التقرير ده مش كامل.</p>') : '') +
       (data.done ? '<p class="sub small">خلصنا الملف كله — مفيش صفحات فاضلة.</p>' : '') +
       (blocksTxt ? '<p class="sub small">' + esc(blocksTxt) + '</p>' : '') +
-      (data.failed && data.failed.length ? '<p class="sub small">صفحات ماقريتش: ' + fmtInt(data.failed.length) + ' — ' + esc(data.failed.map(function (f) { return 'ص' + f.page; }).join('، ')) + '</p>' : '');
+      (data.failed && data.failed.length ? ('<p class="sub small">صفحات فشلت: ' + fmtInt(data.failed.length) + ' — ' + esc(data.failed.map(function (f) { return 'ص' + f.page + (f.msg ? (' (' + f.msg + ')') : ''); }).join('، ')) + '</p>') : '');
     if (rev.length) {
       html += '<h2 class="sec">محتاج مراجعة (' + fmtInt(rev.length) + ')</h2>' +
         '<p class="sub small">أسماء مش لاقية مطابقة في كتالوج المخازن، أو فيها خلط حروف أو رموز غريبة. راجعها قبل ما تعتمدها.</p>' +
@@ -4480,15 +4577,25 @@
       html += '<h2 class="sec">واضحين (' + fmtInt(ok.length) + ')</h2>' +
         '<div class="sh-table"><table><thead><tr><th>الصنف</th><th>الخصم</th><th>السعر</th><th>صفحة</th></tr></thead><tbody>' +
         ok.map(function (r) {
-          return '<tr><td class="sh-name">' + esc(P.canonName((r.item && r.item.name) || r.name)) + '</td><td>' + esc(r.discount === null ? '—' : fmtPct(r.discount)) + '</td><td>' + esc(r.price === null ? '—' : fmtPrice(r.price)) + '</td><td>' + arNum(r.block) + '</td><td>' + arNum(r.page) + '</td></tr>';
+          return '<tr><td class="sh-name">' + esc(P.canonName((r.item && r.item.name) || r.name)) + '</td><td>' + esc(r.discount === null ? '—' : fmtPct(r.discount)) + '</td><td>' + esc(r.price === null ? '—' : fmtPrice(r.price)) + '</td><td>' + arNum(r.page) + '</td></tr>';
         }).join('') +
         '</tbody></table></div>';
     }
     if (!rows.length) html += '<div class="empty">مفيش أصناف.</div>';
     html += '<div class="scan-actions">' +
+      ((data.retryable && data.retryable.length) ? '<button class="scan-ok" id="blk-retry">جرّب الصفحات اللي فشلت (' + fmtInt(data.retryable.length) + ')</button>' : '') +
       ((data.done || !data.nextPage) ? '' : '<button class="scan-ok" id="blk-continue">كمّل من صفحة ' + arNum(data.nextPage) + '</button>') +
       '<button class="scan-ok" id="blk-copy-csv">انسخ CSV</button></div>';
     main.innerHTML = html;
+    var retryBtn = document.getElementById('blk-retry');
+    if (retryBtn) {
+      retryBtn.addEventListener('click', function () {
+        var f = state.blocksFile;
+        if (!f) { toast('ارفع نفس الملف تاني وهنجرّب الصفحات اللي فشلت', true); return; }
+        var nums = (data.failed || []).map(function (x) { return x.page; });
+        if (nums.length) runBlocksScan(f, true, nums);
+      });
+    }
     var contBtn = document.getElementById('blk-continue');
     if (contBtn) {
       contBtn.addEventListener('click', function () {
