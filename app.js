@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.20.32';
-  var APP_EDITS = 138;
+  var APP_VERSION = '2.20.34';
+  var APP_EDITS = 139;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -4347,7 +4347,8 @@
       '<input type="file" id="blk-pdf-input" accept=".pdf,application/pdf" hidden />' +
       '<input type="file" id="blk-img-input" accept="image/*" hidden />' +
       '<p class="sub small" id="blk-note">بنقرا ٥ صفحات في المرة — كل صفحة بتاخد حوالي دقيقة، والنتيجة بتتحفظ على الجهاز فتكمّل من مكانك.</p>' +
-      '<div id="blk-choice"></div>';
+      '<div id="blk-choice"></div>' +
+      '<label class="sub small" style="display:flex;gap:8px;align-items:center;justify-content:center;margin:10px 0 0"><input type="checkbox" id="blk-double" /> دقة عالية: كل صفحة تتقري مرتين (أبطأ، أدق)</label>';
     var pdfBtn = document.getElementById('blk-pdf');
     var imgBtn = document.getElementById('blk-img');
     var pdfInp = document.getElementById('blk-pdf-input');
@@ -4395,6 +4396,10 @@
 
     state.blocksFile = file;
     var saved = resume ? blkSavedFor(file) : null;
+    var cbDouble = document.getElementById('blk-double');
+    if (cbDouble) state.blocksDouble = !!cbDouble.checked;
+    /* الحفظ الجزئي هو الحاكم: تشغيل بدأ مزدوج بيفضل مزدوج في إعادة المحاولة */
+    var double = (saved && saved.double !== undefined) ? !!saved.double : !!state.blocksDouble;
     var startPage = (saved && saved.nextPage) ? saved.nextPage : 1;
     var prevItems = (saved && saved.items) ? saved.items : [];
     var prevWarnings = (saved && saved.warnings) ? saved.warnings : [];
@@ -4413,15 +4418,30 @@
     var corpusInfo = null;
     blkPrepareCorpus().then(function (ci) { corpusInfo = ci; stage = 'بنجهّز الصفحات…'; return pagesP; }).then(function (res) {
       var pages = res.pages;
-      var pinnedModel = null;
-      var modelsUsed = [];
+      /* نكمل بنفس الموديل المحفوظ — عشان إعادة المحاولة متغيّرش الموديل */
+      var pinnedModel = (saved && saved.model) ? String(saved.model) : null;
+      var modelsUsed = pinnedModel ? [pinnedModel] : [];
       var items = [];
       var warnings = [];
       var failedPages = [];
+      var doublePages = [];
+      var pageMs = {};
       function step(i) {
         if (i >= pages.length) return Promise.resolve();
-        stage = 'بنقرا صفحة ' + arNum(pages[i].page) + '…';
-        return blkPostPage(pages[i].dataUrl, pinnedModel).then(function (body) {
+        var pnum = pages[i].page;
+        stage = 'بنقرا صفحة ' + arNum(pnum) + '…' + (double ? ' (قراءتين)' : '');
+        var tPage = Date.now();
+        function one() { return blkPostPage(pages[i].dataUrl, pinnedModel); }
+        var readsP = one().then(function (r1) {
+          if (!double) return [r1];
+          stage = 'بنقرا صفحة ' + arNum(pnum) + ' تاني (قراءة ٢ من ٢)…';
+          return one().then(function (r2) { return [r1, r2]; }, function (e2) {
+            warnings.push({ page: pnum, block: 0, raw: String((e2 && e2.message) || e2), why: 'القراءة التانية فشلت — كل صفوف الصفحة محتاجة مراجعة' });
+            return [r1, null];
+          });
+        });
+        return readsP.then(function (reads) {
+          var body = reads[0];
           if (!pinnedModel && body && body.model) { pinnedModel = String(body.model); modelsUsed.push(pinnedModel); }
           var got = (body.items || []).length;
           if (!got) {
@@ -4430,8 +4450,32 @@
             return step(i + 1);
           }
           if (prevDone.indexOf(pages[i].page) < 0) prevDone.push(pages[i].page);
-          (body.items || []).forEach(function (it) {
+          var readA = (body.items || []);
+          var readB = (reads[1] && reads[1].items) ? reads[1].items : null;
+          function rowKey(x) {
+            var nm = '';
+            try { nm = P.normalize(String(x.item_name || x.name || '')); } catch (e) { nm = String(x.item_name || x.name || ''); }
+            var pr = (x.price === null || x.price === undefined) ? '' : String(x.price);
+            var di = (x.discount === null || x.discount === undefined) ? '' : String(x.discount);
+            return nm + '~' + pr + '~' + di;
+          }
+          var agree = {};
+          if (readB) {
+            var bKeys = {};
+            readB.forEach(function (x) { bKeys[rowKey(x)] = 1; });
+            readA.forEach(function (x) { agree[rowKey(x)] = bKeys[rowKey(x)] ? 1 : 0; });
+            /* صفوف ظهرت في القراءة التانية بس — بتدخل كمراجعة، مش بتضيع */
+            var aKeys = {};
+            readA.forEach(function (x) { aKeys[rowKey(x)] = 1; });
+            readB.forEach(function (x) {
+              if (!aKeys[rowKey(x)]) { readA = readA.concat([x]); agree[rowKey(x)] = 0; }
+            });
+            doublePages.push({ page: pnum, a: (body.items || []).length, b: readB.length, agreed: readA.filter(function (x) { return agree[rowKey(x)] === 1; }).length });
+          }
+          pageMs[pnum] = Date.now() - tPage;
+          readA.forEach(function (it) {
             items.push({
+              agree: readB ? (agree[rowKey(it)] === 1) : null,
               name: String(it.item_name || ''),
               price: (it.price === null || it.price === undefined) ? null : it.price,
               discount: (it.discount === null || it.discount === undefined) ? null : it.discount,
@@ -4489,7 +4533,9 @@
           totalPages: res.totalPages,
           nextPage: nextPage,
           donePages: prevDone,
+          double: double,
           failed: failedPages,
+          model: pinnedModel,
           attempts: attempts,
           items: allItems,
           warnings: allWarn,
@@ -4501,6 +4547,9 @@
           warnings: allWarn,
           corpus: corpusInfo,
           model: pinnedModel,
+          double: !!double,
+          doublePages: doublePages,
+          pageMs: pageMs,
           failed: failedPages,
           retryable: retryable,
           totalPages: res.totalPages,
@@ -4542,7 +4591,8 @@
           var row = byIdx[i] || {};
           var ruleWhy = blkRuleWhy(it.name);
           var why = '';
-          if (!row.item) why = 'nomatch';
+          if (it.agree === false) why = 'double';
+          else if (!row.item) why = 'nomatch';
           else if (row.review) why = row.why || 'weak';
           else if (ruleWhy) why = ruleWhy;
           return {
@@ -4557,7 +4607,7 @@
             why: why
           };
         });
-        state.blocksScan = { rows: out, warnings: agg.warnings, corpus: agg.corpus, model: agg.model, failed: agg.failed, retryable: agg.retryable, totalPages: agg.totalPages, readPages: agg.readPages, nextPage: agg.nextPage, done: agg.done, fp: blkFp(file), name: String(file.name || ''), ms: Date.now() - startedAt };
+        state.blocksScan = { rows: out, warnings: agg.warnings, corpus: agg.corpus, model: agg.model, double: agg.double, doublePages: agg.doublePages, pageMs: agg.pageMs, failed: agg.failed, retryable: agg.retryable, totalPages: agg.totalPages, readPages: agg.readPages, nextPage: agg.nextPage, done: agg.done, fp: blkFp(file), name: String(file.name || ''), ms: Date.now() - startedAt };
         go('blocks-scan');
       });
     }).catch(function (e) {
@@ -4568,6 +4618,7 @@
   }
 
   function blkWhyLabel(why) {
+    if (why === 'double') return 'قراءتين مختلفتين';
     if (why === 'nomatch') return 'مفيش مطابقة';
     if (why === 'mixed') return 'خلط عربي/لاتيني';
     if (why === 'chars') return 'رموز غريبة';
@@ -4595,6 +4646,20 @@
       (data.done ? '<p class="sub small">خلصنا الملف كله — مفيش صفحات فاضلة.</p>' : '') +
       (blocksTxt ? '<p class="sub small">' + esc(blocksTxt) + '</p>' : '') +
       (data.model ? ('<p class="sub small">الموديل: ' + esc(data.model) + '</p>') : '') +
+      (data.double ? ('<p class="sub small">دقة عالية: قراءتين لكل صفحة' + (function () {
+        var dp = data.doublePages || [];
+        if (!dp.length) return '';
+        var agreed = 0, total = 0;
+        dp.forEach(function (x) { agreed += x.agreed || 0; total += x.a || 0; });
+        return ' — اتفقت القراءتين على ' + fmtInt(agreed) + ' من ' + fmtInt(total);
+      })() + '</p>') : '') +
+      (data.pageMs ? (function () {
+        var ks = Object.keys(data.pageMs);
+        if (!ks.length) return '';
+        var sum = 0;
+        ks.forEach(function (k) { sum += data.pageMs[k] || 0; });
+        return '<p class="sub small">متوسط زمن الصفحة: ' + arNum(Math.round(sum / ks.length / 1000)) + ' ث</p>';
+      })() : '') +
       (data.corpus ? ('<p class="sub small">الكتالوج المستخدم: ' + fmtInt(data.corpus.count) + ' صنف · بصمة ' + data.corpus.hash + '</p>') : '') +
       (data.failed && data.failed.length ? ('<p class="sub small">صفحات فشلت: ' + fmtInt(data.failed.length) + ' — ' + esc(data.failed.map(function (f) { return 'ص' + f.page + (f.msg ? (' (' + f.msg + ')') : ''); }).join('، ')) + '</p>') : '');
     if (rev.length) {
