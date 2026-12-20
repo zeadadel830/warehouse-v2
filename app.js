@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.20.30';
-  var APP_EDITS = 137;
+  var APP_VERSION = '2.20.32';
+  var APP_EDITS = 138;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -4230,6 +4230,28 @@
     try { localStorage.removeItem(BLK_STORE_KEY); } catch (e) { void 0; }
   }
 
+  /* نسخة واحدة من الكتالوج قبل ما القراءة تبدأ: نستنى المزامنة، نبني الكتالوج،
+     ونرجع بصمة النسخة عشان تشغيلين يبقوا قابلين للمقارنة */
+  function blkPrepareCorpus() {
+    var canSync = !!(window.WHSync && typeof window.WHSync.syncNow === 'function' &&
+      window.WHSync.status && window.WHSync.status().user);
+    var p = canSync ? window.WHSync.syncNow().catch(function () { return null; }) : Promise.resolve(null);
+    return p.then(function () {
+      state.searchCorpus = null;
+      state.bridgeIndex = null;
+      state.bridgeIndexLen = 0;
+      return loadSearchCorpus();
+    }).then(function (corpus) {
+      var ids = (corpus || []).map(function (c) { return String(c.id); }).sort();
+      var s = ids.join(',');
+      var h = 0;
+      for (var i = 0; i < s.length; i++) { h = (h * 31 + s.charCodeAt(i)) | 0; }
+      return { count: (corpus || []).length, hash: h, synced: canSync };
+    }).catch(function () {
+      return { count: 0, hash: 0, synced: false };
+    });
+  }
+
   function blkSavedFor(file) {
     var s = blkLoadSaved();
     return (s && s.fp === blkFp(file)) ? s : null;
@@ -4280,13 +4302,16 @@
     });
   }
 
-  function blkPostPage(dataUrl) {
+  function blkPostPage(dataUrl, model) {
     var ctl = (typeof AbortController === 'function') ? new AbortController() : null;
     var timer = ctl ? setTimeout(function () { try { ctl.abort(); } catch (e) {} }, 240000) : null;
+    var payload = { image: dataUrl, kind: 'blocks' };
+    /* نثبّت نفس الموديل لكل صفحات التشغيل — كل موديل بيقرا الصورة بنص مختلف */
+    if (model) payload.model = model;
     var opts = {
       method: 'POST',
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: JSON.stringify({ image: dataUrl, kind: 'blocks' })
+      body: JSON.stringify(payload)
     };
     if (ctl) opts.signal = ctl.signal;
     return fetch(READ_API, opts).then(function (r) {
@@ -4385,15 +4410,19 @@
       ? (retryPages ? blkPdfPages(file, retryPages) : blkPdfToImages(file, startPage, BLOCKS_MAX_PAGES))
       : blkImageFromFile(file).then(function (p) { return { pages: p, totalPages: 1 }; });
 
-    pagesP.then(function (res) {
+    var corpusInfo = null;
+    blkPrepareCorpus().then(function (ci) { corpusInfo = ci; stage = 'بنجهّز الصفحات…'; return pagesP; }).then(function (res) {
       var pages = res.pages;
+      var pinnedModel = null;
+      var modelsUsed = [];
       var items = [];
       var warnings = [];
       var failedPages = [];
       function step(i) {
         if (i >= pages.length) return Promise.resolve();
         stage = 'بنقرا صفحة ' + arNum(pages[i].page) + '…';
-        return blkPostPage(pages[i].dataUrl).then(function (body) {
+        return blkPostPage(pages[i].dataUrl, pinnedModel).then(function (body) {
+          if (!pinnedModel && body && body.model) { pinnedModel = String(body.model); modelsUsed.push(pinnedModel); }
           var got = (body.items || []).length;
           if (!got) {
             /* صفحة رجعت صفر أصناف = فاشلة، مش مقروءة */
@@ -4470,6 +4499,8 @@
         return {
           items: allItems,
           warnings: allWarn,
+          corpus: corpusInfo,
+          model: pinnedModel,
           failed: failedPages,
           retryable: retryable,
           totalPages: res.totalPages,
@@ -4526,7 +4557,7 @@
             why: why
           };
         });
-        state.blocksScan = { rows: out, warnings: agg.warnings, failed: agg.failed, retryable: agg.retryable, totalPages: agg.totalPages, readPages: agg.readPages, nextPage: agg.nextPage, done: agg.done, fp: blkFp(file), name: String(file.name || ''), ms: Date.now() - startedAt };
+        state.blocksScan = { rows: out, warnings: agg.warnings, corpus: agg.corpus, model: agg.model, failed: agg.failed, retryable: agg.retryable, totalPages: agg.totalPages, readPages: agg.readPages, nextPage: agg.nextPage, done: agg.done, fp: blkFp(file), name: String(file.name || ''), ms: Date.now() - startedAt };
         go('blocks-scan');
       });
     }).catch(function (e) {
@@ -4563,6 +4594,8 @@
       ((data.totalPages && data.readPages && data.totalPages > data.readPages) ? ('<p class="sub small"><b>لسه فيه ' + fmtInt(data.totalPages - data.readPages) + ' صفحة ماتقرتش</b> — التقرير ده مش كامل.</p>') : '') +
       (data.done ? '<p class="sub small">خلصنا الملف كله — مفيش صفحات فاضلة.</p>' : '') +
       (blocksTxt ? '<p class="sub small">' + esc(blocksTxt) + '</p>' : '') +
+      (data.model ? ('<p class="sub small">الموديل: ' + esc(data.model) + '</p>') : '') +
+      (data.corpus ? ('<p class="sub small">الكتالوج المستخدم: ' + fmtInt(data.corpus.count) + ' صنف · بصمة ' + data.corpus.hash + '</p>') : '') +
       (data.failed && data.failed.length ? ('<p class="sub small">صفحات فشلت: ' + fmtInt(data.failed.length) + ' — ' + esc(data.failed.map(function (f) { return 'ص' + f.page + (f.msg ? (' (' + f.msg + ')') : ''); }).join('، ')) + '</p>') : '');
     if (rev.length) {
       html += '<h2 class="sec">محتاج مراجعة (' + fmtInt(rev.length) + ')</h2>' +
