@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.20.24';
-  var APP_EDITS = 135;
+  var APP_VERSION = '2.20.25';
+  var APP_EDITS = 136;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -232,6 +232,8 @@
     else if (view === 'order') renderOrder();
     else if (view === 'order-upload') renderOrderUpload();
     else if (view === 'order-scan') renderOrderScan();
+    else if (view === 'blocks-upload') renderBlocksUpload();
+    else if (view === 'blocks-scan') renderBlocksScan();
     else renderHome();
     /* شريط الرجوع في سلوت بره main، عشان ما يتمسحش لما الشاشة ترسم نفسها */
     paintBackBar(view !== 'home');
@@ -281,6 +283,10 @@
       '<span class="icon">' + ICON_UPLOAD + '</span>' +
       '<h2>ارفع الطلبية</h2>' +
       '<p>PDF أو صورة من الجهاز — نطلّع لك خصومات أصناف الطلبية.</p></button>' +
+      '<button class="card big" data-go="blocks-upload">' +
+      '<span class="icon">' + ICON_UPLOAD + '</span>' +
+      '<h2>تقرير مخزون بأعمدة</h2>' +
+      '<p>صفحات فيها أكتر من بلوك أعمدة (اسم/خصم/سعر) — بنقراها بلوك بلوك من غير دمج.</p></button>' +
       '<button class="card big" data-go="warehouses">' +
       '<span class="icon">' + ICON_BOX + '</span>' +
       '<h2>رفع شيتات المخازن</h2>' +
@@ -4128,6 +4134,381 @@
       rows.forEach(function (r) { r.done = null; });
       go('order-scan');
     });
+  }
+
+  /* ================= تقرير مخزون بأعمدة متجاورة (بلوكات) ================= */
+  /* صفحات فيها ٢ أو ٣ بلوكات (اسم الصنف | الخصم | السعر) جنب بعض.
+     كل صفحة بتتبعت للسيرفر بوضع kind='blocks' اللي بيرجّع الأصناف مقسومة على بلوكات،
+     وممنوع أي دمج بين بلوكين. بعدها كل اسم بيتطابق مع كتالوج المخازن،
+     وأي اسم مش لاقي مطابقة أو فيه خلط حروف/رموز غريبة بيتعلم «محتاج مراجعة». */
+
+  var BLOCKS_MAX_PAGES = 5;
+
+  function blkMixedScript(name) {
+    var s = String(name || '');
+    return /[\u0600-\u06FF]/.test(s) && /[A-Za-z]/.test(s);
+  }
+
+  function blkOddChars(name) {
+    var s = String(name || '');
+    /* المسموح: عربي، لاتيني، أرقام، مسافة، و % * - . ( ) + , : / */
+    return /[^\u0600-\u06FFA-Za-z0-9\s%*\-\.\(\)\+,\/:]/.test(s);
+  }
+
+  function blkRuleWhy(name) {
+    if (blkMixedScript(name)) return 'mixed';
+    if (blkOddChars(name)) return 'chars';
+    return '';
+  }
+
+  function blkLoadPdf() {
+    if (window.pdfjsLib) return Promise.resolve(window.pdfjsLib);
+    return new Promise(function (resolve, reject) {
+      var s = document.createElement('script');
+      s.src = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js';
+      s.onload = function () {
+        if (!window.pdfjsLib) { reject(new Error('مكتبة PDF محمّلتش')); return; }
+        window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js';
+        resolve(window.pdfjsLib);
+      };
+      s.onerror = function () { reject(new Error('مش قادر أحمل مكتبة قراءة PDF (محتاجة إنترنت)')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  /* PDF → صورة لكل صفحة في المدى المطلوب (الطبقة النصية مشفرة، فبنقراها كصورة) */
+  function blkPdfToImages(file, fromPage, count) {
+    return blkLoadPdf().then(function (lib) {
+      return new Promise(function (resolve, reject) {
+        var fr = new FileReader();
+        fr.onload = function () {
+          lib.getDocument({ data: new Uint8Array(fr.result) }).promise.then(function (doc) {
+            var start = Math.max(1, fromPage || 1);
+            var total = Math.min(doc.numPages, start + (count || BLOCKS_MAX_PAGES) - 1);
+            var out = [];
+            function step(n) {
+              if (n > total) return resolve({ pages: out, totalPages: doc.numPages });
+              doc.getPage(n).then(function (page) {
+                var vp = page.getViewport({ scale: 2 });
+                var c = document.createElement('canvas');
+                c.width = Math.round(vp.width);
+                c.height = Math.round(vp.height);
+                var ctx = c.getContext('2d');
+                ctx.fillStyle = '#fff';
+                ctx.fillRect(0, 0, c.width, c.height);
+                return page.render({ canvasContext: ctx, viewport: vp }).promise.then(function () {
+                  out.push({ page: n, dataUrl: c.toDataURL('image/jpeg', 0.86) });
+                  step(n + 1);
+                });
+              }).catch(reject);
+            }
+            step(start);
+          }).catch(reject);
+        };
+        fr.onerror = function () { reject(new Error('مش قادر أقرا الملف')); };
+        fr.readAsArrayBuffer(file);
+      });
+    });
+  }
+
+  var BLK_STORE_KEY = 'whBlocksPartial:v1';
+
+  function blkFp(file) {
+    return [String(file.name || ''), String(file.size || 0), String(file.lastModified || 0)].join('|');
+  }
+
+  function blkLoadSaved() {
+    try { return JSON.parse(localStorage.getItem(BLK_STORE_KEY) || 'null'); } catch (e) { return null; }
+  }
+
+  function blkSavePartial(obj) {
+    try { localStorage.setItem(BLK_STORE_KEY, JSON.stringify(obj)); return true; }
+    catch (e) { toast('مقدرتش أحفظ النتيجة على الجهاز — التخزين ممتلئ', true); return false; }
+  }
+
+  function blkDropSaved() {
+    try { localStorage.removeItem(BLK_STORE_KEY); } catch (e) { void 0; }
+  }
+
+  function blkSavedFor(file) {
+    var s = blkLoadSaved();
+    return (s && s.fp === blkFp(file)) ? s : null;
+  }
+
+  function blkImageFromFile(file) {
+    return new Promise(function (resolve, reject) {
+      var fr = new FileReader();
+      fr.onload = function () { resolve([{ page: 1, dataUrl: String(fr.result) }]); };
+      fr.onerror = function () { reject(new Error('مش قادر أقرا الصورة')); };
+      fr.readAsDataURL(file);
+    });
+  }
+
+  function blkPostPage(dataUrl) {
+    var ctl = (typeof AbortController === 'function') ? new AbortController() : null;
+    var timer = ctl ? setTimeout(function () { try { ctl.abort(); } catch (e) {} }, 240000) : null;
+    var opts = {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({ image: dataUrl, kind: 'blocks' })
+    };
+    if (ctl) opts.signal = ctl.signal;
+    return fetch(READ_API, opts).then(function (r) {
+      if (timer) clearTimeout(timer);
+      return r.text().then(function (txt) {
+        var body = null;
+        try { body = JSON.parse(txt); } catch (e) { body = null; }
+        if (!r.ok || !body || body.error) {
+          var e2 = new Error((body && body.error) ? ('السيرفر: ' + body.error) : 'رد غير مفهوم من السيرفر');
+          e2.transient = true;
+          throw e2;
+        }
+        return body;
+      });
+    }, function (netErr) {
+      if (timer) clearTimeout(timer);
+      var e3 = new Error('مش قادر أوصل للسيرفر');
+      e3.transient = true;
+      throw e3;
+    });
+  }
+
+  function renderBlocksUpload() {
+    setTopChip('');
+    main.innerHTML =
+      '<h1>تقرير مخزون بأعمدة</h1>' +
+      '<p class="sub">ارفع صفحات تقرير المخزون اللي فيها أكتر من بلوك أعمدة (اسم الصنف | الخصم | السعر) جنب بعض. ' +
+      'بنقرا كل بلوك لوحده من غير دمج، وأي صنف مش واضح بيتعلم للمراجعة.</p>' +
+      '<div class="pick-stack">' +
+      '<button class="pick-btn" id="blk-pdf">PDF من الجهاز</button>' +
+      '<button class="pick-btn" id="blk-img">صورة أو كاميرا</button>' +
+      '</div>' +
+      '<input type="file" id="blk-pdf-input" accept=".pdf,application/pdf" hidden />' +
+      '<input type="file" id="blk-img-input" accept="image/*" hidden />' +
+      '<p class="sub small" id="blk-note">بنقرا ٥ صفحات في المرة — كل صفحة بتاخد حوالي دقيقة، والنتيجة بتتحفظ على الجهاز فتكمّل من مكانك.</p>' +
+      '<div id="blk-choice"></div>';
+    var pdfBtn = document.getElementById('blk-pdf');
+    var imgBtn = document.getElementById('blk-img');
+    var pdfInp = document.getElementById('blk-pdf-input');
+    var imgInp = document.getElementById('blk-img-input');
+    pdfBtn.addEventListener('click', function () { pdfInp.click(); });
+    imgBtn.addEventListener('click', function () { imgInp.click(); });
+    function start(f) {
+      if (!f) return;
+      var saved = blkSavedFor(f);
+      var box = document.getElementById('blk-choice');
+      if (saved && saved.nextPage && saved.totalPages && saved.nextPage <= saved.totalPages) {
+        var left = saved.totalPages - (saved.nextPage - 1);
+        if (box) {
+          box.innerHTML = '<div class="card"><p class="sub small">عندك قراءة محفوظة للملف ده: قريت ' +
+            arNum(saved.nextPage - 1) + ' صفحة، فاضل ' + arNum(left) + ' صفحة.</p>' +
+            '<div class="scan-actions">' +
+            '<button class="scan-ok" id="blk-resume">كمّل من صفحة ' + arNum(saved.nextPage) + '</button>' +
+            '<button class="scan-del" id="blk-restart">ابدأ من الأول</button></div></div>';
+          var rb = document.getElementById('blk-resume');
+          var sb = document.getElementById('blk-restart');
+          if (rb) rb.addEventListener('click', function () { box.innerHTML = ''; runBlocksScan(f, true); });
+          if (sb) sb.addEventListener('click', function () { box.innerHTML = ''; blkDropSaved(); runBlocksScan(f, false); });
+        }
+        return;
+      }
+      runBlocksScan(f, false);
+    }
+    pdfInp.addEventListener('change', function () { start(pdfInp.files && pdfInp.files[0]); });
+    imgInp.addEventListener('change', function () { start(imgInp.files && imgInp.files[0]); });
+  }
+
+  function runBlocksScan(file, resume) {
+    var startedAt = Date.now();
+    var ticker = null;
+    var stage = 'بنجهّز الصفحات…';
+    showBusy(stage, function () { if (ticker) clearInterval(ticker); hideBusy(); toast('اتلغت القراءة'); });
+    ticker = setInterval(function () {
+      var el = document.getElementById('busy-text');
+      if (!el) return;
+      var sec = Math.round((Date.now() - startedAt) / 1000);
+      el.textContent = stage + ' · ' + arNum(sec) + ' ث';
+    }, 1000);
+
+    state.blocksFile = file;
+    var saved = resume ? blkSavedFor(file) : null;
+    var startPage = (saved && saved.nextPage) ? saved.nextPage : 1;
+    var prevItems = (saved && saved.items) ? saved.items : [];
+    var prevWarnings = (saved && saved.warnings) ? saved.warnings : [];
+    var isPdf = /pdf$/i.test(file.type) || /\.pdf$/i.test(file.name || '');
+    var pagesP = isPdf ? blkPdfToImages(file, startPage, BLOCKS_MAX_PAGES) : blkImageFromFile(file).then(function (p) { return { pages: p, totalPages: 1 }; });
+
+    pagesP.then(function (res) {
+      var pages = res.pages;
+      var items = [];
+      var warnings = [];
+      var failedPages = [];
+      function step(i) {
+        if (i >= pages.length) return Promise.resolve();
+        stage = 'بنقرا صفحة ' + arNum(pages[i].page) + '…';
+        return blkPostPage(pages[i].dataUrl).then(function (body) {
+          (body.items || []).forEach(function (it) {
+            items.push({
+              name: String(it.item_name || ''),
+              price: (it.price === null || it.price === undefined) ? null : it.price,
+              discount: (it.discount === null || it.discount === undefined) ? null : it.discount,
+              block: it.block || 0,
+              page: (it.page_number || pages[i].page)
+            });
+          });
+          (body.warnings || []).forEach(function (w) {
+            warnings.push({ page: pages[i].page, block: (w && w.block) || 0, raw: String((w && w.raw) || ''), why: String((w && w.why) || '') });
+          });
+          return step(i + 1);
+        }).catch(function (e) {
+          failedPages.push({ page: pages[i].page, msg: String((e && e.message) || e) });
+          return step(i + 1);
+        });
+      }
+      return step(0).then(function () {
+        var allItems = prevItems.concat(items);
+        var allWarn = prevWarnings.concat(warnings);
+        var lastPage = pages.length ? pages[pages.length - 1].page : (startPage - 1);
+        var nextPage = lastPage + 1;
+        blkSavePartial({
+          fp: blkFp(file),
+          name: String(file.name || ''),
+          totalPages: res.totalPages,
+          nextPage: nextPage,
+          items: allItems,
+          warnings: allWarn,
+          updatedAt: Date.now()
+        });
+        return { items: allItems, warnings: allWarn, failed: failedPages, totalPages: res.totalPages, readPages: lastPage, nextPage: nextPage, done: nextPage > res.totalPages };
+      });
+    }).then(function (agg) {
+      if (ticker) clearInterval(ticker);
+      if (!agg.items.length) {
+        hideBusy();
+        var why = (agg.failed && agg.failed.length) ? String(agg.failed[0].msg || '') : '';
+        showError(
+          'مفيش أصناف',
+          (why ? ('السيرفر رجّع: ' + why) : 'مقدرتش أطلع أصناف من الملف ده. اتأكد إن الصفحات واضحة وفيها بلوكات اسم/خصم/سعر.'),
+          ''
+        );
+        return;
+      }
+      var names = agg.items.map(function (x) { return x.name; });
+      /* المطابقة على دفعات — كل دفعة ١٢٠ اسم، عشان ماتقفلش الصفحة على ملفات كبيرة */
+      var CHUNK = 120;
+      var rowsAll = [];
+      function matchChunk(from) {
+        var part = names.slice(from, from + CHUNK);
+        if (!part.length) return Promise.resolve(rowsAll);
+        stage = 'بنطابق الأسماء ' + arNum(from + 1) + '–' + arNum(from + part.length) + ' من ' + arNum(names.length) + '…';
+        return matchScannedNames(part).then(function (rows) {
+          rowsAll = rowsAll.concat(rows || []);
+          return matchChunk(from + part.length);
+        });
+      }
+      return matchChunk(0).then(function (rows) {
+        hideBusy();
+        var byIdx = {};
+        rows.forEach(function (r, i) { byIdx[i] = r; });
+        var out = agg.items.map(function (it, i) {
+          var row = byIdx[i] || {};
+          var ruleWhy = blkRuleWhy(it.name);
+          var why = '';
+          if (!row.item) why = 'nomatch';
+          else if (row.review) why = row.why || 'weak';
+          else if (ruleWhy) why = ruleWhy;
+          return {
+            name: it.name,
+            price: it.price,
+            discount: it.discount,
+            block: it.block,
+            page: it.page,
+            item: row.item || null,
+            cells: row.cells || [],
+            review: !!why,
+            why: why
+          };
+        });
+        state.blocksScan = { rows: out, warnings: agg.warnings, failed: agg.failed, totalPages: agg.totalPages, readPages: agg.readPages, nextPage: agg.nextPage, done: agg.done, fp: blkFp(file), name: String(file.name || ''), ms: Date.now() - startedAt };
+        go('blocks-scan');
+      });
+    }).catch(function (e) {
+      if (ticker) clearInterval(ticker);
+      hideBusy();
+      showError('القراءة وقفت', String((e && e.message) || e), '');
+    });
+  }
+
+  function blkWhyLabel(why) {
+    if (why === 'nomatch') return 'مفيش مطابقة';
+    if (why === 'mixed') return 'خلط عربي/لاتيني';
+    if (why === 'chars') return 'رموز غريبة';
+    if (why === 'dose') return 'محتاج تأكيد الجرعة';
+    if (why === 'form') return 'محتاج تأكيد الشكل';
+    return 'مطابقة ضعيفة';
+  }
+
+  function renderBlocksScan() {
+    setTopChip('');
+    var data = state.blocksScan || { rows: [], warnings: [], failed: [], totalPages: 0, ms: 0 };
+    var rows = data.rows || [];
+    var rev = rows.filter(function (r) { return r.review; });
+    var ok = rows.filter(function (r) { return !r.review; });
+    var withPrice = rows.filter(function (r) { return r.price !== null && r.price !== undefined; }).length;
+    var withDisc = rows.filter(function (r) { return r.discount !== null && r.discount !== undefined; }).length;
+    var blocks = {};
+    rows.forEach(function (r) { blocks[r.block] = (blocks[r.block] || 0) + 1; });
+    var blocksTxt = Object.keys(blocks).sort().map(function (b) { return 'بلوك ' + arNum(Number(b)) + ': ' + fmtInt(blocks[b]); }).join(' · ');
+    var html = '<h1>أصناف التقرير</h1>' +
+      '<p class="sub">قريت ' + fmtInt(rows.length) + ' صنف من ' + fmtInt(data.readPages || data.totalPages) + ' صفحة' + ((data.totalPages && data.readPages && data.totalPages > data.readPages) ? (' (من أصل ' + fmtInt(data.totalPages) + ')') : '') + ': ' +
+      fmtInt(ok.length) + ' واضحين · ' + fmtInt(rev.length) + ' محتاجين مراجعة · ' +
+      fmtInt(withPrice) + ' لهم سعر · ' + fmtInt(withDisc) + ' لهم خصم.</p>' +
+      ((data.totalPages && data.readPages && data.totalPages > data.readPages) ? ('<p class="sub small"><b>لسه فيه ' + fmtInt(data.totalPages - data.readPages) + ' صفحة ماتقرتش</b> — التقرير ده مش كامل.</p>') : '') +
+      (data.done ? '<p class="sub small">خلصنا الملف كله — مفيش صفحات فاضلة.</p>' : '') +
+      (blocksTxt ? '<p class="sub small">' + esc(blocksTxt) + '</p>' : '') +
+      (data.failed && data.failed.length ? '<p class="sub small">صفحات ماقريتش: ' + fmtInt(data.failed.length) + ' — ' + esc(data.failed.map(function (f) { return 'ص' + f.page; }).join('، ')) + '</p>' : '');
+    if (rev.length) {
+      html += '<h2 class="sec">محتاج مراجعة (' + fmtInt(rev.length) + ')</h2>' +
+        '<p class="sub small">أسماء مش لاقية مطابقة في كتالوج المخازن، أو فيها خلط حروف أو رموز غريبة. راجعها قبل ما تعتمدها.</p>' +
+        '<div class="sh-table"><table><thead><tr><th>الصنف</th><th>الخصم</th><th>السعر</th><th>السبب</th><th>صفحة</th></tr></thead><tbody>' +
+        rev.map(function (r) {
+          return '<tr><td class="sh-name">' + esc(r.name) + '</td><td>' + esc(r.discount === null ? '—' : fmtPct(r.discount)) + '</td><td>' + esc(r.price === null ? '—' : fmtPrice(r.price)) + '</td><td>' + esc(blkWhyLabel(r.why)) + '</td><td>' + arNum(r.page) + '</td></tr>';
+        }).join('') +
+        '</tbody></table></div>';
+    }
+    if (ok.length) {
+      html += '<h2 class="sec">واضحين (' + fmtInt(ok.length) + ')</h2>' +
+        '<div class="sh-table"><table><thead><tr><th>الصنف</th><th>الخصم</th><th>السعر</th><th>صفحة</th></tr></thead><tbody>' +
+        ok.map(function (r) {
+          return '<tr><td class="sh-name">' + esc(P.canonName((r.item && r.item.name) || r.name)) + '</td><td>' + esc(r.discount === null ? '—' : fmtPct(r.discount)) + '</td><td>' + esc(r.price === null ? '—' : fmtPrice(r.price)) + '</td><td>' + arNum(r.block) + '</td><td>' + arNum(r.page) + '</td></tr>';
+        }).join('') +
+        '</tbody></table></div>';
+    }
+    if (!rows.length) html += '<div class="empty">مفيش أصناف.</div>';
+    html += '<div class="scan-actions">' +
+      ((data.done || !data.nextPage) ? '' : '<button class="scan-ok" id="blk-continue">كمّل من صفحة ' + arNum(data.nextPage) + '</button>') +
+      '<button class="scan-ok" id="blk-copy-csv">انسخ CSV</button></div>';
+    main.innerHTML = html;
+    var contBtn = document.getElementById('blk-continue');
+    if (contBtn) {
+      contBtn.addEventListener('click', function () {
+        var f = state.blocksFile;
+        if (!f) { toast('ارفع نفس الملف تاني من «تقرير مخزون بأعمدة» وهنكمّل من صفحة ' + arNum(data.nextPage), true); return; }
+        runBlocksScan(f, true);
+      });
+    }
+    var csvBtn = document.getElementById('blk-copy-csv');
+    if (csvBtn) {
+      csvBtn.addEventListener('click', function () {
+        var head = 'item_name,price,discount,page_number';
+        var lines = rows.map(function (r) {
+          var nm = String(r.name).replace(/"/g, '""');
+          return '"' + nm + '",' + (r.price === null ? '' : r.price) + ',' + (r.discount === null ? '' : r.discount) + ',' + r.page;
+        });
+        copyText([head].concat(lines).join('\n')).then(function () { toast('اتنسخ'); })
+          .catch(function () { toast('مقدرتش أنسخ — جرّب تاني', true); });
+      });
+    }
   }
 
   /* قراءة أسماء الأصناف من PDF فيه نص (من غير OCR) */
