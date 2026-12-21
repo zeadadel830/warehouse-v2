@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.20.35';
-  var APP_EDITS = 140;
+  var APP_VERSION = '2.20.36';
+  var APP_EDITS = 141;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -2870,29 +2870,13 @@
             (w.missing ? ' (ناقص ' + arNum(w.missing) + ' صنف)' : '') + '\n';
         });
       }
-      copyText(text);
+      copyText(text).then(function () {
+        toast('اتنسخ الطلب — ابعته للمخزن زي ما هو');
+      }).catch(function () {
+        toast('مش قادر أنسخ تلقائيًا', true);
+      });
     });
     document.getElementById('ord-back').addEventListener('click', function () { go('cart'); });
-  }
-
-  function copyText(text) {
-    function fallback() {
-      var ta = document.createElement('textarea');
-      ta.value = text;
-      ta.style.position = 'fixed';
-      ta.style.opacity = '0';
-      document.body.appendChild(ta);
-      ta.select();
-      var ok = false;
-      try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
-      document.body.removeChild(ta);
-      toast(ok ? 'اتنسخ الطلب — ابعته للمخزن زي ما هو' : 'مش قادر أنسخ تلقائيًا', !ok);
-    }
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(text).then(function () {
-        toast('اتنسخ الطلب — ابعته للمخزن زي ما هو');
-      }).catch(fallback);
-    } else fallback();
   }
 
   /* ================= رفع الطلبية (PDF / صورة / أي ملف) ================= */
