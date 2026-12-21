@@ -1,0 +1,28 @@
+name: apply-v264
+on:
+  push:
+    paths:
+      - '.github/workflows/apply-v264.yml'
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: move files into place
+        run: |
+          set -e
+          for f in tmp264/*; do
+            case "$f" in
+              *.js) git mv -f "$f" app.js ;;
+              *html*) git mv -f "$f" index.html ;;
+              *json*) git mv -f "$f" version.json ;;
+            esac
+          done
+          rm -rf tmp264
+          git rm -q -f .github/workflows/apply-v264.yml
+          git config user.name "apk-bot"
+          git config user.email "apk-bot@users.noreply.github.com"
+          git commit -m "V.264 — البحث بالإنجليزي بيلاقي الأصناف العربية (جسر صوتي)"
+          git push
