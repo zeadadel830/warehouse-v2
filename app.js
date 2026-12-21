@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.20.34';
-  var APP_EDITS = 139;
+  var APP_VERSION = '2.20.35';
+  var APP_EDITS = 140;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -232,7 +232,7 @@
     else if (view === 'order') renderOrder();
     else if (view === 'order-upload') renderOrderUpload();
     else if (view === 'order-scan') renderOrderScan();
-    else if (view === 'blocks-upload') renderBlocksUpload();
+    else if (view === 'blocks-upload') { state.view = 'warehouses'; return renderWarehouses(); }
     else if (view === 'blocks-scan') renderBlocksScan();
     else renderHome();
     /* شريط الرجوع في سلوت بره main، عشان ما يتمسحش لما الشاشة ترسم نفسها */
@@ -283,18 +283,10 @@
       '<span class="icon">' + ICON_UPLOAD + '</span>' +
       '<h2>ارفع الطلبية</h2>' +
       '<p>PDF أو صورة من الجهاز — نطلّع لك خصومات أصناف الطلبية.</p></button>' +
-      '<button class="card big" data-go="blocks-upload">' +
-      '<span class="icon">' + ICON_UPLOAD + '</span>' +
-      '<h2>تقرير مخزون بأعمدة</h2>' +
-      '<p>صفحات فيها أكتر من بلوك أعمدة (اسم/خصم/سعر) — بنقراها بلوك بلوك من غير دمج.</p></button>' +
       '<button class="card big" data-go="warehouses">' +
       '<span class="icon">' + ICON_BOX + '</span>' +
       '<h2>رفع شيتات المخازن</h2>' +
       '<p id="home-counts">ارفع شيت كل مخزن، والمخازن المحفوظة تحت.</p></button>' +
-      '<button class="card big" data-go="shortages">' +
-      '<span class="icon">' + ICON_BOX + '</span>' +
-      '<h2>نواقصي</h2>' +
-      '<p>ارفع ملف نواقصك — من أي برنامج صيدلية أو من موبايلك — ونقولك خصم كل صنف في مخازنك.</p></button>' +
       '</div>' +
       '<p class="home-total" id="home-total"></p>' +
       '<p class="foot">كل حاجة بتتحصل جوه المتصفح على الجهاز ده. مفيش ملفات بتترفع على سيرفر، والمخازن اللي ترفعها بتفضل عندك انت بس.</p>';
@@ -1197,12 +1189,14 @@
       var items = saved.reduce(function (s, w) { return s + (typeof w.rowCount === 'number' ? w.rowCount : 0); }, 0);
     var html = dbBanner() + '<h1>رفع شيتات المخازن</h1>' +
       '<label class="picker" id="wh-picker">' +
-      '<input type="file" id="wh-file" accept=".xlsx,.xls,.csv,.txt,.json,.pdf" />' +
+      '<input type="file" id="wh-file" accept=".xlsx,.xls,.csv,.txt,.json,.pdf,.png,.jpg,.jpeg,.webp,image/*" />' +
       '<span class="picker-cta" id="wh-cta">اختار ملف الشيت</span>' +
-      '<span class="picker-hint" id="wh-hint">Excel · CSV · TXT · JSON · PDF</span></label>' +
-      '<div class="field"><span class="field-label">اسم المخزن</span>' +
+      '<span class="picker-hint" id="wh-hint">Excel · CSV · TXT · JSON · PDF · صورة</span></label>' +
+      '<div class="field" id="wh-name-wrap"><span class="field-label">اسم المخزن</span>' +
       '<input class="input plain" id="wh-name2" placeholder="مثال: كلاود" /></div>' +
       '<button class="btn" id="wh-read" disabled>اقرا الشيت</button>' +
+      '<label class="sub small" id="wh-double-wrap" style="display:none;gap:8px;align-items:center;justify-content:center;margin:12px 0 0">' +
+      '<input type="checkbox" id="blk-double" /> دقة عالية: كل صفحة تتقري مرتين (أبطأ، أدق)</label>' +
       '<div class="facts"><div class="fact hi"><span class="k">مخازن محفوظة</span><span class="v">' + fmtInt(saved.length) + '</span></div>' +
       '<div class="fact"><span class="k">أصناف</span><span class="v">' + fmtInt(items) + '</span></div></div>';
 
@@ -1336,21 +1330,30 @@
     var readBtn = document.getElementById('wh-read');
     if (!input || !readBtn) return;
     var chosen = null;
+    var chosenScan = false;
     input.addEventListener('change', function () {
       var f = input.files && input.files[0];
       if (!f) return;
       chosen = f;
       var fmt = P.detectFormat(f.name);
       var kb = f.size / 1024;
+      /* الشكل بيتحدد من الملف نفسه: PDF/صورة = مسار قراءة الصفحات (بلوكات أو عمود واحد)، والباقي شيت عادي */
+      chosenScan = isPageFile(f);
       document.getElementById('wh-cta').textContent = f.name;
-      document.getElementById('wh-hint').textContent = (fmt ? fmt.toUpperCase() : 'ملف') + ' · ' +
+      document.getElementById('wh-hint').textContent = (chosenScan ? 'تقرير صفحات' : (fmt ? fmt.toUpperCase() : 'ملف')) + ' · ' +
         (kb >= 1024 ? (kb / 1024).toFixed(1) + ' م.ب' : Math.max(1, Math.round(kb)) + ' ك.ب');
       picker.classList.add('has-file');
-      if (!nameInput.value.trim()) nameInput.value = f.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim();
+      var nameWrap = document.getElementById('wh-name-wrap');
+      var dblWrap = document.getElementById('wh-double-wrap');
+      if (nameWrap) nameWrap.style.display = chosenScan ? 'none' : '';
+      if (dblWrap) dblWrap.style.display = chosenScan ? 'flex' : 'none';
+      readBtn.textContent = chosenScan ? 'اقرا التقرير' : 'اقرا الشيت';
+      if (!chosenScan && !nameInput.value.trim()) nameInput.value = f.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim();
       readBtn.disabled = false;
     });
     readBtn.addEventListener('click', function () {
       if (!chosen) { toast('اختار ملف الأول', true); return; }
+      if (chosenScan) { readBtn.disabled = false; runBlocksScan(chosen, false); return; }
       var name = (nameInput.value || '').trim();
       if (!name) { toast('اكتب اسم المخزن', true); nameInput.focus(); return; }
       readBtn.disabled = true;
@@ -2906,7 +2909,11 @@
       '<label class="src-card"><input type="file" id="src-any" accept=".xlsx,.xls,.csv,.txt,.json,.pdf,image/*" hidden />' +
       '<b>أي ملف</b><span>Excel · CSV · TXT · JSON · PDF · صورة</span></label>' +
       '</div>' +
-      '<div id="ord-upload-note" class="note"></div>');
+      '<div id="ord-upload-note" class="note"></div>' +
+      '<p class="sub small" style="margin-top:18px">عندك ملف نواقص وعايز تعرف خصم كل صنف في مخازنك؟ ' +
+      '<button class="link" id="go-shortages">افتح نواقصي</button></p>');
+    var gs = document.getElementById('go-shortages');
+    if (gs) gs.addEventListener('click', function () { go('shortages'); });
 
     ['src-pdf', 'src-img', 'src-any'].forEach(function (id) {
       var input = document.getElementById(id);
@@ -4252,6 +4259,15 @@
     });
   }
 
+  /* الملف ده صفحات (PDF/صورة) ولا شيت جدولي؟ */
+  function isPageFile(f) {
+    if (!f) return false;
+    var n = String(f.name || '').toLowerCase();
+    if (/\.pdf$/.test(n)) return true;
+    if (/^image\//.test(String(f.type || ''))) return true;
+    return /\.(png|jpe?g|webp|heic)$/.test(n);
+  }
+
   function blkSavedFor(file) {
     var s = blkLoadSaved();
     return (s && s.fp === blkFp(file)) ? s : null;
@@ -4698,7 +4714,7 @@
     if (contBtn) {
       contBtn.addEventListener('click', function () {
         var f = state.blocksFile;
-        if (!f) { toast('ارفع نفس الملف تاني من «تقرير مخزون بأعمدة» وهنكمّل من صفحة ' + arNum(data.nextPage), true); return; }
+        if (!f) { toast('ارفع نفس الملف تاني من «رفع شيتات المخازن» وهنكمّل من صفحة ' + arNum(data.nextPage), true); return; }
         runBlocksScan(f, true);
       });
     }
