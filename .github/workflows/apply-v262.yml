@@ -1,0 +1,29 @@
+name: apply-v262
+# تحريك ملفات V.262 لمكانها ومسح الـworkflow نفسه في كوميت واحد
+on:
+  push:
+    paths:
+      - '.github/workflows/apply-v262.yml'
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: move files into place
+        run: |
+          set -e
+          for f in tmp262/*; do
+            case "$f" in
+              *.js) git mv -f "$f" app.js ;;
+              *html*) git mv -f "$f" index.html ;;
+              *json*) git mv -f "$f" version.json ;;
+            esac
+          done
+          rm -rf tmp262
+          git rm -q -f .github/workflows/apply-v262.yml
+          git config user.name "apk-bot"
+          git config user.email "apk-bot@users.noreply.github.com"
+          git commit -m "V.262 — قراءة صورة الطلبية بموديلات شغالة (إصلاح فشل 5:46 م)"
+          git push
