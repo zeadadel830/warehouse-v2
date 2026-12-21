@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.20.41';
-  var APP_EDITS = 146;
+  var APP_VERSION = '2.20.42';
+  var APP_EDITS = 147;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -1225,7 +1225,8 @@
   function dayStartMs(o) { return new Date(o.y, o.m - 1, o.d, 0, 0, 0, 0).getTime(); }
   function dayEndMs(o) { return new Date(o.y, o.m - 1, o.d, 23, 59, 59, 999).getTime(); }
   function todayStartMs() { var n = new Date(); return new Date(n.getFullYear(), n.getMonth(), n.getDate(), 0, 0, 0, 0).getTime(); }
-  function fmtDay(o) { return o ? (pad2(o.d) + '/' + pad2(o.m) + '/' + o.y) : ''; }
+  function arDigits(s) { return String(s).replace(/[0-9]/g, function (d) { return '٠١٢٣٤٥٦٧٨٩'[d]; }); }
+  function fmtDay(o) { return o ? arDigits(pad2(o.d) + '/' + pad2(o.m) + '/' + o.y) : ''; }
   function dayStrOf(o) { return o ? (o.y + '-' + pad2(o.m) + '-' + pad2(o.d)) : ''; }
   /* حالة الشيت بالنسبة لتواريخ العرض */
   function offerStatus(w, nowMs) {
