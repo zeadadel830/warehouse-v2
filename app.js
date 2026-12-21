@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.20.44';
-  var APP_EDITS = 149;
+  var APP_VERSION = '2.20.45';
+  var APP_EDITS = 150;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -2025,6 +2025,7 @@
                 compact: nm.replace(/ /g, ''),
                 words: nm.split(' ').filter(function (x) { return x.length >= 3; }),
                 sk: P.translitSkeleton(nm),
+                soft: P.translitSoft(nm),
                 form: (P.signatureOf(nm) || {}).form || '',
                 nums: (nm.match(/[0-9]+(?:[.][0-9]+)?/g) || []).map(Number),
                 ws: nm.split(/[^\p{L}\p{N}]+/u).map(function (w) {
@@ -2184,6 +2185,7 @@
     if (!q) return Promise.resolve([]);
     var tokens = expandTokens(queryTokens(rawQuery));
     var compact = q.replace(/ /g, '');
+    var qSoft = P.translitSoft(compact);
     return loadSearchCorpus().then(function (corpus) {
       var scored = [];
       for (var i = 0; i < corpus.length; i++) {
@@ -2225,6 +2227,11 @@
           var best = hardCap + 1;
           var dWhole = lev(compact, it.compact, hardCap);
           if (dWhole < best) best = dWhole;
+          /* جسر عربي ↔ إنجليزي: «باراسيتامول» و«paracetamol» بيتقربوا صوتيًا */
+          if (qSoft && it.soft) {
+            var dSoft = lev(qSoft, it.soft, hardCap);
+            if (dSoft < best) best = dSoft;
+          }
           for (var wj = 0; wj < it.words.length && best > 0; wj++) {
             var w = it.words[wj];
             if (Math.abs(w.length - compact.length) > hardCap) continue;
