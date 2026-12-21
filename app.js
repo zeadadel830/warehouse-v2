@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.20.36';
-  var APP_EDITS = 141;
+  var APP_VERSION = '2.20.37';
+  var APP_EDITS = 142;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -107,8 +107,28 @@
     return s.length > 90 ? s.slice(0, 90) : s;
   }
 
+  /* مودال واحد بس في الوقت — بيشيل أي مودال قديم قبل ما يفتح الجديد (بنسيب شاشة الانتظار) */
+  function clearModals() {
+    if (!modalRoot) return;
+    Array.from(modalRoot.querySelectorAll('.sheet')).forEach(function (n) {
+      if (n.id === 'busy') return;
+      if (n.parentNode) n.parentNode.removeChild(n);
+    });
+  }
+
+  /* بيربط مستمع واحد على الزرار: بنستبدل العنصر بنسخة نضيفة قبل الربط
+     عشان أي إعادة رسم ما تتركبش مستمعين متراكمين */
+  function bindOnce(el, fn) {
+    if (!el || !el.parentNode) return null;
+    var fresh = el.cloneNode(true);
+    el.parentNode.replaceChild(fresh, el);
+    fresh.addEventListener('click', fn);
+    return fresh;
+  }
+
   function showError(title, message, detail) {
     state.lastErrorAt = Date.now();
+    clearModals();
     detail = safeDetail(detail);
     var wrap = document.createElement('div');
     wrap.className = 'sheet';
@@ -138,6 +158,7 @@
 
   function confirmDialog(title, text, yesLabel, noLabel) {
     return new Promise(function (resolve) {
+      clearModals();
       var wrap = document.createElement('div');
       wrap.className = 'sheet';
       wrap.innerHTML =
@@ -4687,7 +4708,7 @@
     main.innerHTML = html;
     var retryBtn = document.getElementById('blk-retry');
     if (retryBtn) {
-      retryBtn.addEventListener('click', function () {
+      bindOnce(retryBtn, function () {
         var f = state.blocksFile;
         if (!f) { toast('ارفع نفس الملف تاني وهنجرّب الصفحات اللي فشلت', true); return; }
         var nums = (data.failed || []).map(function (x) { return x.page; });
@@ -4696,7 +4717,7 @@
     }
     var contBtn = document.getElementById('blk-continue');
     if (contBtn) {
-      contBtn.addEventListener('click', function () {
+      bindOnce(contBtn, function () {
         var f = state.blocksFile;
         if (!f) { toast('ارفع نفس الملف تاني من «رفع شيتات المخازن» وهنكمّل من صفحة ' + arNum(data.nextPage), true); return; }
         runBlocksScan(f, true);
@@ -4704,7 +4725,7 @@
     }
     var csvBtn = document.getElementById('blk-copy-csv');
     if (csvBtn) {
-      csvBtn.addEventListener('click', function () {
+      bindOnce(csvBtn, function () {
         var head = 'item_name,price,discount,page_number';
         var lines = rows.map(function (r) {
           var nm = String(r.name).replace(/"/g, '""');
