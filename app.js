@@ -2110,7 +2110,8 @@
     if (a.length < 4 || b.length < 4) return false;
     if (a === b) return true;
     if (b.indexOf(a) === 0) return true;
-    if (a.length >= 6 && Math.abs(a.length - b.length) <= 1 && lev(a, b, 1) <= 1) return true;
+    /* تسامح حرف واحد للأسماء الطويلة بس — عشان «بروستينال» ما تطابقش «باراسيتامول» */
+    if (a.length >= 7 && Math.abs(a.length - b.length) <= 1 && lev(a, b, 1) <= 1) return true;
     return false;
   }
 

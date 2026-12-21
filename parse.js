@@ -728,7 +728,8 @@
          .replace(/p/g, 'b').replace(/v/g, 'f').replace(/j/g, 'g')
          .replace(/y/g, 'i').replace(/w/g, 'u');
     t = t.replace(/(.)\1+/g, '$1');
-    return t.replace(/[aeiou]/g, '');
+    t = t.replace(/[aeiou]/g, '');
+    return t.replace(/(.)\1+/g, '$1');
   }
 
   /* نسخة بتحتفظ بالحركات — بتستخدم عشان نضيّق المطابقة الصوتية */
