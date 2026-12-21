@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.20.42';
-  var APP_EDITS = 147;
+  var APP_VERSION = '2.20.43';
+  var APP_EDITS = 148;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -3715,7 +3715,7 @@
   var READ_MAX_BYTES = 300 * 1024;
   /* موديلين بالتبادل: الأول ياخد المحاولة، ولو رجّع 429 أو خد وقته، التاني ياخد مكانه
      فورًا من غير ما زياد يدوس حاجة. «جرّب تاني» للفشل الحقيقي بس. */
-  var READ_MODELS = ['gemini-flash-latest', 'gemini-3.7-flash'];
+  var READ_MODELS = ['gemini-3-flash-preview', 'gemini-3.5-flash-lite', 'gemini-flash-latest'];
   /* مهلة المحاولة الواحدة قصيرة: ١٥٠ ثانية كانت طويلة على المستخدم.
      المحاولة ٧٥ ثانية، والدفعة الصغيرة ٦٠ ثانية. */
   var READ_TIMEOUT_MS = 75000;
