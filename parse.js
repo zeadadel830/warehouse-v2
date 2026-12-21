@@ -44,49 +44,75 @@
   }
 
   /* ---------- أرقام ---------- */
+  /* تجميع آلاف متسق: أول مجموعة ١-٣ أرقام والباقي ٣ أرقام بالظبط */
+  function validThousands(str, sep) {
+    var g = String(str).split(sep);
+    if (g.length < 2) return false;
+    if (!/^[1-9]\d{0,2}$/.test(g[0])) return false;
+    for (var i = 1; i < g.length; i++) if (!/^\d{3}$/.test(g[i])) return false;
+    return true;
+  }
+
+  /* النص فيه أرقام بس مش رقم مفهوم (تجميع فواصل غلط أو أكتر من علامة عشرية) */
+  function isBadNumberText(v) {
+    if (v === null || v === undefined) return false;
+    var s = String(v).trim();
+    if (!s) return false;
+    if (!/[0-9\u0660-\u0669\u06F0-\u06F9]/.test(s)) return false;
+    return toNumber(v) === null;
+  }
+
   function toNumber(v) {
     if (v === null || v === undefined || v === '') return null;
     if (typeof v === 'number') return isFinite(v) ? v : null;
     var s = String(v)
-      .replace(/[٠-٩]/g, function (d) { return String(AR_DIGITS.indexOf(d)); })
-      .replace(/[۰-۹]/g, function (d) { return String(FA_DIGITS.indexOf(d)); })
-      .replace(/[٫،]/g, ',')
+      .replace(/[\u0660-\u0669]/g, function (d) { return String(AR_DIGITS.indexOf(d)); })
+      .replace(/[\u06F0-\u06F9]/g, function (d) { return String(FA_DIGITS.indexOf(d)); })
+      .replace(/[\u066B\u060C]/g, ',')
       .replace(/[^\d.,\-]/g, '');
     if (s === '' || s === '-' || s === '.' || s === ',') return null;
     var neg = s.charAt(0) === '-';
     s = s.replace(/-/g, '');
-    var lastDot = s.lastIndexOf('.'), lastCom = s.lastIndexOf(',');
-    if (lastDot >= 0 && lastCom >= 0) {
-      /* الاتنين موجودين: الأخير هو العلامة العشرية والتاني فاصل آلاف */
-      var decIsDot = lastDot > lastCom;
-      s = decIsDot ? s.split(',').join('') : s.split('.').join('');
-      if (!decIsDot) s = s.split(',').join('.');
-      var bits = s.split('.');
-      if (bits.length > 2) { var lastB = bits.pop(); s = bits.join('') + '.' + lastB; }
-    } else if (lastCom >= 0) {
-      var afterC = s.length - lastCom - 1;
-      var intC = s.slice(0, lastCom);
-      /* أكتر من فاصلة وكل المجموعات ٣ أرقام = فواصل آلاف: 1,250,000 */
-      if (/^[1-9]\d{0,2}(,\d{3})+$/.test(s)) {
-        s = s.split(',').join('');
-      } else if (afterC === 3 && s.indexOf(',') === lastCom && intC !== '0' && intC !== '') {
-        s = s.split(',').join('');            /* 1,250 = ألف ومئتين */
+    if (!/\d/.test(s)) return null;
+
+    var hasDot = s.indexOf('.') >= 0;
+    var hasCom = s.indexOf(',') >= 0;
+    var out = null;
+
+    if (hasDot && hasCom) {
+      /* الاتنين موجودين: الأخير علامة عشرية والتاني فاصل آلاف — ولازم التجميع يكون متسق */
+      var decIsDot = s.lastIndexOf('.') > s.lastIndexOf(',');
+      var decSep = decIsDot ? '.' : ',';
+      var thouSep = decIsDot ? ',' : '.';
+      var parts = s.split(decSep);
+      if (parts.length !== 2) return null;
+      var intPart = parts[0], decPart = parts[1];
+      if (!/^\d+$/.test(decPart) || decPart.length > 3) return null;
+      if (!validThousands(intPart, thouSep)) return null;
+      out = intPart.split(thouSep).join('') + '.' + decPart;
+    } else if (hasCom || hasDot) {
+      var sep = hasCom ? ',' : '.';
+      var groups = s.split(sep);
+      if (groups.length > 2) {
+        /* أكتر من فاصل = فواصل آلاف، ولازم كل مجموعة ٣ أرقام */
+        if (!validThousands(s, sep)) return null;
+        out = groups.join('');
       } else {
-        s = s.split(',').join('.');           /* 44,5 = 44.5 */
-        var bitsC = s.split('.');
-        if (bitsC.length > 2) { var lastC = bitsC.pop(); s = bitsC.join('') + '.' + lastC; }
+        var intP = groups[0], frac = groups[1];
+        if (!/^\d+$/.test(frac)) return null;
+        if (frac.length === 3) {
+          /* 1,250 / 1.250 = ألف ومئتين وخمسين — بشرط الجزء الصحيح ١-٣ أرقام ومش صفر */
+          if (!/^[1-9]\d{0,2}$/.test(intP)) return null;
+          out = intP + frac;
+        } else {
+          out = (intP === '' ? '0' : intP) + '.' + frac;
+        }
       }
-    } else if (lastDot >= 0) {
-      var afterD = s.length - lastDot - 1;
-      var intD = s.slice(0, lastDot);
-      /* نفس القاعدة للنقط: 1.250.000 = مليون ومئتين وخمسين ألف */
-      if (/^[1-9]\d{0,2}(\.\d{3})+$/.test(s)) {
-        s = s.split('.').join('');
-      } else if (afterD === 3 && s.indexOf('.') === lastDot && intD !== '0' && intD !== '') {
-        s = s.split('.').join('');            /* 1.250 = ألف ومئتين */
-      }
+    } else {
+      out = s;
     }
-    var n = parseFloat(s);
+
+    var n = parseFloat(out);
     if (!isFinite(n)) return null;
     return neg ? -n : n;
   }
@@ -237,8 +263,10 @@
       var rawName = cols.name >= 0 ? row[cols.name] : null;
       var name = rawName === null || rawName === undefined ? '' : String(rawName).replace(/\s+/g, ' ').trim();
 
-      var discount = cols.discount >= 0 ? toDiscount(row[cols.discount]) : null;
-      var price = cols.price >= 0 ? toNumber(row[cols.price]) : null;
+      var discountRaw = cols.discount >= 0 ? row[cols.discount] : null;
+      var priceRaw = cols.price >= 0 ? row[cols.price] : null;
+      var discount = cols.discount >= 0 ? toDiscount(discountRaw) : null;
+      var price = cols.price >= 0 ? toNumber(priceRaw) : null;
       var code = cols.code >= 0 && row[cols.code] !== null && row[cols.code] !== undefined ? String(row[cols.code]).trim() : '';
       var oldDiscount = cols.oldDiscount >= 0 ? toDiscount(row[cols.oldDiscount]) : null;
       var oldPrice = cols.oldPrice >= 0 ? toNumber(row[cols.oldPrice]) : null;
@@ -251,8 +279,12 @@
       }
 
       var flags = [];
-      if (discount === null) flags.push('الخصم مش واضح');
-      if (price === null) flags.push('السعر ناقص');
+      /* نص فيه أرقام بس مش رقم مفهوم (زي 1,25,000) — الصف يروح مراجعة بسبب واضح */
+      var badPrice = isBadNumberText(priceRaw);
+      var badDiscount = isBadNumberText(discountRaw);
+      if (badPrice || badDiscount) flags.push('رقم غير مفهوم');
+      if (discount === null && !badDiscount) flags.push('الخصم مش واضح');
+      if (price === null && !badPrice) flags.push('السعر ناقص');
       if (looksCut(name)) flags.push('الاسم مقطوع');
 
       if (guessUncertain) flags.push('تخمين الأعمدة مش مؤكد');
@@ -868,6 +900,7 @@
     aliasForms: aliasForms,
     searchKeys: searchKeys,
     toNumber: toNumber,
+    isBadNumberText: isBadNumberText,
     toDiscount: toDiscount,
     buildItems: buildItems,
     parseCSV: parseCSV,
