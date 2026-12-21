@@ -66,7 +66,10 @@
     } else if (lastCom >= 0) {
       var afterC = s.length - lastCom - 1;
       var intC = s.slice(0, lastCom);
-      if (afterC === 3 && s.indexOf(',') === lastCom && intC !== '0' && intC !== '') {
+      /* أكتر من فاصلة وكل المجموعات ٣ أرقام = فواصل آلاف: 1,250,000 */
+      if (/^[1-9]\d{0,2}(,\d{3})+$/.test(s)) {
+        s = s.split(',').join('');
+      } else if (afterC === 3 && s.indexOf(',') === lastCom && intC !== '0' && intC !== '') {
         s = s.split(',').join('');            /* 1,250 = ألف ومئتين */
       } else {
         s = s.split(',').join('.');           /* 44,5 = 44.5 */
@@ -76,7 +79,10 @@
     } else if (lastDot >= 0) {
       var afterD = s.length - lastDot - 1;
       var intD = s.slice(0, lastDot);
-      if (afterD === 3 && s.indexOf('.') === lastDot && intD !== '0' && intD !== '') {
+      /* نفس القاعدة للنقط: 1.250.000 = مليون ومئتين وخمسين ألف */
+      if (/^[1-9]\d{0,2}(\.\d{3})+$/.test(s)) {
+        s = s.split('.').join('');
+      } else if (afterD === 3 && s.indexOf('.') === lastDot && intD !== '0' && intD !== '') {
         s = s.split('.').join('');            /* 1.250 = ألف ومئتين */
       }
     }
