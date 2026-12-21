@@ -1,0 +1,21 @@
+name: pre-offer
+# نقطة رجوع قبل ميزة تواريخ العروض — بيتشال لوحده في نفس التشغيل
+on:
+  push:
+    paths:
+      - '.github/workflows/pre-offer.yml'
+permissions:
+  contents: write
+jobs:
+  mark:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: empty marker commit then remove this workflow
+        run: |
+          git config user.name "pre-bot"
+          git config user.email "pre-bot@users.noreply.github.com"
+          git commit --allow-empty -m "نسخة قبل ميزة تواريخ العروض"
+          git rm -q .github/workflows/pre-offer.yml
+          git commit -m "شيل workflow مؤقت (نقطة الرجوع اتعملت)"
+          git push
