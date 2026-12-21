@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.20.40';
-  var APP_EDITS = 145;
+  var APP_VERSION = '2.20.41';
+  var APP_EDITS = 146;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -539,7 +539,8 @@
     }
     return loadSearchCorpus().then(function (corpus) {
       return DB.listWarehouses().then(function (whs) {
-        var saved = whs.filter(function (w) { return w.status !== 'draft' && !w.__broken; });
+        var hidden = whs.filter(function (w) { return w.status !== 'draft' && !w.__broken && !sheetIncluded(w); });
+        var saved = whs.filter(function (w) { return sheetIncluded(w); });
         var whById = {};
         saved.forEach(function (w) { whById[w.id] = w; });
         var cols = saved.slice().sort(function (a, b) { return String(a.name).localeCompare(String(b.name), 'ar'); });
@@ -624,7 +625,7 @@
             } else { same++; }
             rowsOut.push({ t: w.t, form: w.parts ? w.parts.form : '', perWh: perWh, guessWh: guessWh, best: best, bestWh: bestWh, flag: flag });
           });
-          paintShortages(out, cols, rowsOut, { same: same, diff: diff, none: none, review: review });
+          paintShortages(out, cols, rowsOut, { same: same, diff: diff, none: none, review: review }, hidden);
         });
       });
     }).catch(function (e) {
@@ -632,7 +633,7 @@
     });
   }
 
-  function paintShortages(out, cols, rows, counts) {
+  function paintShortages(out, cols, rows, counts, hidden) {
     var head = '<tr><th class="mx-label">الصنف</th>' + cols.map(function (w) {
       return '<th class="mx-store">' + esc(w.name) + '</th>';
     }).join('') + '<th class="mx-store">الأعلى</th><th class="mx-store">تيتان</th><th class="mx-store">ملاحظة</th></tr>';
@@ -664,7 +665,13 @@
         '<td class="sh-cell">' + esc(r.flag) + '</td></tr>';
     }).join('');
 
-    out.innerHTML = '<p class="sub">' + arNum(rows.length) + ' صنف · زي تيتان ' + arNum(counts.same) +
+    var hiddenNote = '';
+    if (hidden && hidden.length) {
+      hiddenNote = '<p class="note">' + arNum(hidden.length) + ' شيت مش داخل الحساب دلوقتي (منتهي أو لسه مبدأش): ' +
+        esc(hidden.map(function (w) { return w.name; }).join(' · ')) +
+        ' — تقدر ترجّعه من «رفع شيتات المخازن».</p>';
+    }
+    out.innerHTML = hiddenNote + '<p class="sub">' + arNum(rows.length) + ' صنف · زي تيتان ' + arNum(counts.same) +
       ' · مختلف ' + arNum(counts.diff) + ' · محتاج مراجعة ' + arNum(counts.review || 0) +
       ' · مش لاقيه ' + arNum(counts.none) +
       (counts.review ? ' · <span class="sh-note">~ أرقام تقريبية للمراجعة بس، مش توصية</span>' : '') + '</p>' +
@@ -732,7 +739,7 @@
     });
   }
 
-  function runImport(file, whName) {
+  function runImport(file, whName, dates) {
     var t0 = performance.now();
     showBusy('بيقرا الملف…');
     return P.readFile(file, function (stage) { setBusyStage(stage, 12); })
@@ -762,7 +769,7 @@
               });
             }).then(function (gate) {
               if (!gate.ok) return null;
-              return saveDraft(whName, file, built, hash, readMs);
+              return saveDraft(whName, file, built, hash, readMs, dates);
             });
           });
         });
@@ -798,13 +805,16 @@
     });
   }
 
-  function saveDraft(whName, file, built, hash, readMs) {
+  function saveDraft(whName, file, built, hash, readMs, dates) {
     var wh = {
       id: uid(),
       name: whName,
       fileName: file.name,
       format: P.detectFormat(file.name),
       hash: hash,
+      offerFrom: (dates && dates.from) || null,
+      offerTo: (dates && dates.to) || null,
+      offerState: 'auto',
       createdAt: Date.now(),
       status: 'draft',
       rowCount: built.items.length,
@@ -1190,6 +1200,115 @@
   }
 
   /* ---------- المخازن المحفوظة ---------- */
+  /* ---------- تواريخ العروض (العرض من / العرض لحد) ----------
+     بتتخزن كتاريخ نصي 'YYYY-MM-DD' (مش timestamp) عشان اليوم يتحسب بتوقيت الجهاز،
+     واليوم بيتحسب من أوله لآخره: الشيت اللي بينتهي النهاردة بيفضل شغال لحد 23:59:59.999. */
+  var AR_DIGITS = '٠١٢٣٤٥٦٧٨٩';
+  function toEnDigits(s) {
+    return String(s == null ? '' : s)
+      .replace(/[٠-٩]/g, function (c) { return String(AR_DIGITS.indexOf(c)); })
+      .replace(/[۰-۹]/g, function (c) { return String('۰۱۲۳۴۵۶۷۸۹'.indexOf(c)); });
+  }
+  function pad2(n) { return (n < 10 ? '0' : '') + n; }
+  /* 'YYYY-MM-DD' (أرقام عربي أو إنجليزي) => {y,m,d} أو null لو مش مفهوم */
+  function parseDayStr(s) {
+    var t = toEnDigits(s).trim();
+    if (!t) return null;
+    var m = t.match(/^(\d{4})[-\/](\d{1,2})[-\/](\d{1,2})$/);
+    if (!m) return null;
+    var y = Number(m[1]), mo = Number(m[2]), d = Number(m[3]);
+    if (!(y >= 2000 && y <= 2100) || mo < 1 || mo > 12 || d < 1 || d > 31) return null;
+    var chk = new Date(y, mo - 1, d);
+    if (chk.getFullYear() !== y || chk.getMonth() !== mo - 1 || chk.getDate() !== d) return null;
+    return { y: y, m: mo, d: d };
+  }
+  function dayStartMs(o) { return new Date(o.y, o.m - 1, o.d, 0, 0, 0, 0).getTime(); }
+  function dayEndMs(o) { return new Date(o.y, o.m - 1, o.d, 23, 59, 59, 999).getTime(); }
+  function todayStartMs() { var n = new Date(); return new Date(n.getFullYear(), n.getMonth(), n.getDate(), 0, 0, 0, 0).getTime(); }
+  function fmtDay(o) { return o ? (pad2(o.d) + '/' + pad2(o.m) + '/' + o.y) : ''; }
+  function dayStrOf(o) { return o ? (o.y + '-' + pad2(o.m) + '-' + pad2(o.d)) : ''; }
+  /* حالة الشيت بالنسبة لتواريخ العرض */
+  function offerStatus(w, nowMs) {
+    var now = typeof nowMs === 'number' ? nowMs : Date.now();
+    var f = parseDayStr(w && w.offerFrom);
+    var t = parseDayStr(w && w.offerTo);
+    if (!f && !t) return { kind: 'none', active: true };
+    if (w && w.offerState === 'force') {
+      return { kind: 'forced', active: true, label: 'مفعّل يدوي' + (t ? ' — كان لحد ' + fmtDay(t) : '') };
+    }
+    if (f && now < dayStartMs(f)) {
+      return { kind: 'future', active: false, label: 'بيبدأ يوم ' + fmtDay(f) };
+    }
+    if (t && now > dayEndMs(t)) {
+      return { kind: 'expired', active: false, label: 'منتهي' + (t ? ' — كان لحد ' + fmtDay(t) : '') };
+    }
+    if (t) {
+      var left = Math.round((new Date(t.y, t.m - 1, t.d).getTime() - todayStartMs()) / 86400000);
+      if (left <= 0) return { kind: 'active', active: true, warn: true, daysLeft: 0, label: 'بيخلص النهاردة' };
+      if (left <= 3) return { kind: 'active', active: true, warn: true, daysLeft: left, label: 'بيخلص بعد ' + arNum(left) + (left === 1 ? ' يوم' : ' أيام') };
+      return { kind: 'active', active: true, daysLeft: left, label: 'لحد ' + fmtDay(t) };
+    }
+    return { kind: 'active', active: true, label: 'من ' + fmtDay(f) };
+  }
+  /* هل الشيت داخل في «خصم صنف» و«نواقصي»؟ (المنتهي واللي لسه مبدأش لأ، إلا لو اتفعّل يدوي) */
+  function sheetIncluded(w) {
+    if (!w) return false;
+    if (w.status === 'draft' || w.__broken) return false;
+    return !!offerStatus(w).active;
+  }
+  function offerChip(w) {
+    var st = offerStatus(w);
+    if (st.kind === 'none') return '';
+    var cls = st.kind === 'expired' ? ' end'
+      : (st.kind === 'future' ? ' wait'
+      : (st.kind === 'forced' ? ' force'
+      : (st.warn ? ' warn' : '')));
+    return '<span class="offer-chip' + cls + '">' + esc(st.label) + '</span>';
+  }
+  /* مودال تعديل تواريخ العرض بعد الرفع */
+  function dateDialog(title, curFrom, curTo) {
+    return new Promise(function (resolve) {
+      clearModals();
+      var wrap = document.createElement('div');
+      wrap.className = 'sheet';
+      wrap.innerHTML =
+        '<div class="sheet-card" role="dialog" aria-modal="true">' +
+        '<div class="sheet-title">' + esc(title) + '</div>' +
+        '<div class="field"><span class="field-label">العرض من</span>' +
+        '<input class="input plain" type="date" id="dd-from" value="' + esc(curFrom || '') + '" /></div>' +
+        '<div class="field"><span class="field-label">العرض لحد</span>' +
+        '<input class="input plain" type="date" id="dd-to" value="' + esc(curTo || '') + '" /></div>' +
+        '<div class="note">اختياري. لو سبتهم فاضيين الشيت بيشتغل زي الأول.</div>' +
+        '<div class="btn-row">' +
+        '<button class="btn" data-ok>حفظ</button>' +
+        '<button class="btn soft" data-cancel>إلغاء</button>' +
+        '</div></div>';
+      modalRoot.appendChild(wrap);
+      function done(v) { if (wrap.parentNode) wrap.parentNode.removeChild(wrap); resolve(v); }
+      wrap.addEventListener('click', function (e) {
+        if (e.target.hasAttribute('data-cancel') || e.target === wrap) return done(null);
+        if (!e.target.hasAttribute('data-ok')) return;
+        var fe = document.getElementById('dd-from'), te = document.getElementById('dd-to');
+        var fr = fe ? fe.value : '', tr = te ? te.value : '';
+        var pf = fr ? parseDayStr(fr) : null, pt = tr ? parseDayStr(tr) : null;
+        if (fr && !pf) { toast('تاريخ البداية مش مفهوم', true); return; }
+        if (tr && !pt) { toast('تاريخ النهاية مش مفهوم', true); return; }
+        if (pf && pt && dayStartMs(pf) > dayStartMs(pt)) { toast('تاريخ البداية بعد النهاية', true); return; }
+        done({ from: dayStrOf(pf), to: dayStrOf(pt) });
+      });
+    });
+  }
+  /* قراءة التواريخ من خانتين في الشاشة + التحقق */
+  function readDateInputs(fromId, toId) {
+    var fe = document.getElementById(fromId), te = document.getElementById(toId);
+    var fr = fe ? fe.value : '', tr = te ? te.value : '';
+    var pf = fr ? parseDayStr(fr) : null, pt = tr ? parseDayStr(tr) : null;
+    if (fr && !pf) return { error: 'تاريخ البداية مش مفهوم' };
+    if (tr && !pt) return { error: 'تاريخ النهاية مش مفهوم' };
+    if (pf && pt && dayStartMs(pf) > dayStartMs(pt)) return { error: 'تاريخ البداية بعد النهاية' };
+    return { from: dayStrOf(pf), to: dayStrOf(pt) };
+  }
+
   /* تحذير إن الشيت قديم: التاريخ من وقت الرفع الفعلي المسجّل، ولو مش معروف مفيش رقم */
   function staleChip(w) {
     var t = typeof w.savedAt === 'number' ? w.savedAt : (typeof w.createdAt === 'number' ? w.createdAt : null);
@@ -1263,6 +1382,9 @@
             createdAt: w.createdAt || null,
             status: w.status || 'saved',
             fileName: w.fileName || '',
+            offerFrom: w.offerFrom || null,
+            offerTo: w.offerTo || null,
+            offerState: w.offerState || 'auto',
             rowCount: items.length,
             items: items.map(function (it) {
               return {
@@ -1440,6 +1562,9 @@
         status: 'saved',
         fileName: p.wh.fileName || '',
         rowCount: p.wh.items.length,
+        offerFrom: p.wh.offerFrom || null,
+        offerTo: p.wh.offerTo || null,
+        offerState: p.wh.offerState || 'auto',
         source: 'backup'
       });
       return ready.then(function () {
@@ -1481,7 +1606,10 @@
             return DB.putWarehouse({
               id: p.local.id, name: p.local.name, createdAt: p.local.createdAt,
               status: p.local.status || 'saved', fileName: p.local.fileName || '',
-              rowCount: n, source: p.local.source || ''
+              rowCount: n, source: p.local.source || '',
+              offerFrom: (p.wh.offerFrom !== undefined && p.wh.offerFrom !== null) ? p.wh.offerFrom : (p.local.offerFrom || null),
+              offerTo: (p.wh.offerTo !== undefined && p.wh.offerTo !== null) ? p.wh.offerTo : (p.local.offerTo || null),
+              offerState: p.wh.offerState || p.local.offerState || 'auto'
             });
           });
         });
@@ -1514,6 +1642,12 @@
       '<span class="picker-hint" id="wh-hint">Excel · CSV · TXT · JSON · PDF · صورة</span></label>' +
       '<div class="field" id="wh-name-wrap"><span class="field-label">اسم المخزن</span>' +
       '<input class="input plain" id="wh-name2" placeholder="مثال: كلاود" /></div>' +
+      '<div class="offer-dates" id="wh-dates">' +
+      '<div class="field"><span class="field-label">العرض من (اختياري)</span>' +
+      '<input class="input plain" type="date" id="wh-from" /></div>' +
+      '<div class="field"><span class="field-label">العرض لحد (اختياري)</span>' +
+      '<input class="input plain" type="date" id="wh-to" /></div>' +
+      '</div>' +
       '<button class="btn" id="wh-read" disabled>اقرا الشيت</button>' +
       '<label class="sub small" id="wh-double-wrap" style="display:none;gap:8px;align-items:center;justify-content:center;margin:12px 0 0">' +
       '<input type="checkbox" id="blk-double" /> دقة عالية: كل صفحة تتقري مرتين (أبطأ، أدق)</label>' +
@@ -1561,9 +1695,20 @@
             '<span class="row-store">' + esc(w.name) + '</span>' +
             '<span class="row-file">' + fmtInt(w.rowCount) + ' صنف · آخر رفع ' + fmtDate(w.savedAt || w.createdAt) +
             (w.reviewCount ? ' · ' + fmtInt(w.reviewCount) + ' محتاج مراجعة' : '') + '</span>' +
-            diffTxt + staleChip(w) +
+            diffTxt + offerChip(w) + (offerStatus(w).kind === 'none' ? staleChip(w) : '') +
             '</div><div class="row-side">' +
             (w.diff ? '<button class="btn soft small" data-diff="' + esc(w.id) + '">التغييرات</button>' : '') +
+            '<button class="btn soft small" data-dates="' + esc(w.id) + '">التواريخ</button>' +
+            (function () {
+              var st = offerStatus(w);
+              if (st.kind === 'expired' || st.kind === 'future') {
+                return '<button class="btn small" data-force="' + esc(w.id) + '">فعّله للمقارنة</button>';
+              }
+              if (st.kind === 'forced') {
+                return '<button class="btn soft small" data-unforce="' + esc(w.id) + '">وقفه</button>';
+              }
+              return '';
+            })() +
             '<button class="btn soft small" data-open="' + esc(w.id) + '">افتح</button>' +
             '<button class="link danger-link" data-del="' + esc(w.id) + '">حذف</button></div></div>';
         });
@@ -1581,6 +1726,47 @@
       });
       main.querySelectorAll('[data-open]').forEach(function (b) {
         b.addEventListener('click', function () { go('review', { wid: b.getAttribute('data-open') }); });
+      });
+      main.querySelectorAll('[data-dates]').forEach(function (b) {
+        b.addEventListener('click', function () {
+          var id = b.getAttribute('data-dates');
+          var w = list.filter(function (x) { return x.id === id; })[0];
+          if (!w) return;
+          dateDialog('تواريخ العرض — ' + w.name, w.offerFrom || '', w.offerTo || '').then(function (v) {
+            if (!v) return;
+            w.offerFrom = v.from || null;
+            w.offerTo = v.to || null;
+            w.offerState = 'auto';
+            DB.putWarehouse(w).then(function () {
+              toast('اتحفظت التواريخ');
+              renderWarehouses();
+            }).catch(function (e) { reportFailure('حفظ التواريخ', e); });
+          });
+        });
+      });
+      main.querySelectorAll('[data-force]').forEach(function (b) {
+        b.addEventListener('click', function () {
+          var id = b.getAttribute('data-force');
+          var w = list.filter(function (x) { return x.id === id; })[0];
+          if (!w) return;
+          w.offerState = 'force';
+          DB.putWarehouse(w).then(function () {
+            toast('الشيت رجع للمقارنة');
+            renderWarehouses();
+          }).catch(function (e) { reportFailure('تفعيل الشيت', e); });
+        });
+      });
+      main.querySelectorAll('[data-unforce]').forEach(function (b) {
+        b.addEventListener('click', function () {
+          var id = b.getAttribute('data-unforce');
+          var w = list.filter(function (x) { return x.id === id; })[0];
+          if (!w) return;
+          w.offerState = 'auto';
+          DB.putWarehouse(w).then(function () {
+            toast('الشيت وقف تاني');
+            renderWarehouses();
+          }).catch(function (e) { reportFailure('إيقاف الشيت', e); });
+        });
       });
       main.querySelectorAll('[data-del]').forEach(function (b) {
         b.addEventListener('click', function () {
@@ -1679,8 +1865,10 @@
       if (chosenScan) { readBtn.disabled = false; runBlocksScan(chosen, false); return; }
       var name = (nameInput.value || '').trim();
       if (!name) { toast('اكتب اسم المخزن', true); nameInput.focus(); return; }
+      var dv = readDateInputs('wh-from', 'wh-to');
+      if (dv.error) { toast(dv.error, true); return; }
       readBtn.disabled = true;
-      runImport(chosen, name).catch(function (e) {
+      runImport(chosen, name, { from: dv.from, to: dv.to }).catch(function (e) {
         hideBusy();
         readBtn.disabled = false;
         reportFailure('قراءة الشيت', e);
@@ -1818,7 +2006,8 @@
     var corpus = [];
     state.searchCorpusLoading = DB.listWarehouses().then(function (list) {
       state.warehouses = list;
-      return list.filter(function (w) { return w.status !== 'draft' && !w.__broken; });
+      /* الشيتات المنتهية أو اللي لسه مبدأتش مش بتدخل البحث */
+      return list.filter(function (w) { return sheetIncluded(w); });
     }).then(function (saved) {
       return saved.reduce(function (chain, w) {
       return chain.then(function () {
@@ -2293,7 +2482,9 @@
     var whById = {};
     // المسودات والسجلات المكسورة مش بتدخل المقارنة
     state.warehouses.forEach(function (w) {
-      if (w.status === 'draft' || w.__broken) return;
+      /* فلترة على مستوى المخزن، وبالتالي على مستوى الصنف: أي صنف تابع لشيت منتهي
+         أو لسه مبدأش مش بيوصل لجدول المقارنة أصلاً (فمش بيأثر على «الأرخص») */
+      if (!sheetIncluded(w)) return;
       whById[w.id] = w;
     });
 

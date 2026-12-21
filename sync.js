@@ -225,10 +225,12 @@
     var stamp = now();
     var ref0 = whRef(wid);
     var idx0 = S.index[wid] || {};
+    var prevMeta = null;   /* الحقول اللي على السحابة قبل الرفع — بنحافظ على اللي مش بنعرفه */
     /* حماية من الكتابة فوق الأحدث: لو السحابة اتغيرت بعد آخر تنزيل عندنا، منزلش فوقها */
     return ref0.get().then(function (cur) {
       if (cur.exists) {
         var cm = cur.data() || {};
+        prevMeta = cm;
         if ((cm.updatedAt || 0) > (idx0.r || 0) && !S.forcePush) {
           S.forcePush = false;
           return pullWarehouse(wid).then(function () { return null; });
@@ -248,17 +250,28 @@
       return page(0).then(function () {
         var chunks = [];
         for (var i = 0; i < items.length; i += CHUNK) chunks.push(items.slice(i, i + CHUNK));
-        var meta = {
-          name: wh.name,
-          createdAt: wh.createdAt,
-          rowCount: items.length,
-          status: wh.status || 'saved',
-          hash: wh.hash || '',
-          schema: wh.schema || 2,
-          chunks: chunks.length,
-          updatedAt: stamp,
-          device: deviceTag()
-        };
+        var meta = {};
+        /* دمج: أي حقل على السحابة مش من حقولنا بنحافظ عليه، عشان جهاز قديم
+           (أو نسخة أقدم من التطبيق) ما يمسحش حقول جديدة زي تواريخ العرض.
+           عدا علامة الحذف: دي مش بتتنقل لسجل شغال. */
+        if (prevMeta && typeof prevMeta === 'object') {
+          Object.keys(prevMeta).forEach(function (k) {
+            if (k === 'deleted') return;
+            meta[k] = prevMeta[k];
+          });
+        }
+        meta.name = wh.name;
+        meta.createdAt = wh.createdAt;
+        meta.rowCount = items.length;
+        meta.status = wh.status || 'saved';
+        meta.hash = wh.hash || '';
+        meta.schema = wh.schema || 2;
+        meta.offerFrom = wh.offerFrom || null;
+        meta.offerTo = wh.offerTo || null;
+        meta.offerState = wh.offerState || 'auto';
+        meta.chunks = chunks.length;
+        meta.updatedAt = stamp;
+        meta.device = deviceTag();
         var ref = whRef(wid);
         return ref.set(meta).then(function () {
           var jobs = chunks.map(function (c, i) { return chRef(wid, i).set({ items: c }); });
@@ -326,7 +339,11 @@
       rowCount: items.length,
       status: meta.status === 'draft' ? 'draft' : 'saved',
       hash: meta.hash || '',
-      schema: meta.schema || 2
+      schema: meta.schema || 2,
+      /* تواريخ العرض: لو مش موجودة (سجل قديم) بتبقى null = الشيت شغال زي الأول */
+      offerFrom: (typeof meta.offerFrom === 'string' && meta.offerFrom) ? meta.offerFrom : null,
+      offerTo: (typeof meta.offerTo === 'string' && meta.offerTo) ? meta.offerTo : null,
+      offerState: meta.offerState === 'force' ? 'force' : 'auto'
     };
     return DB.clearItems(wid).then(function () {
       return DB.putWarehouse(wh);

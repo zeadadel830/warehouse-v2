@@ -566,3 +566,17 @@ table.ord .ord-nm { font-weight: 700; }
   .sh-wrap { border-radius: 14px; }
   .sh-hint { display: block; }
 }
+
+/* ---------- تواريخ العروض ---------- */
+.offer-dates { display: flex; gap: 10px; align-items: flex-start; }
+.offer-dates .field { flex: 1 1 0; min-width: 0; }
+.offer-dates input[type="date"] { width: 100%; box-sizing: border-box; }
+.offer-chip {
+  display: inline-block; margin-top: 4px; margin-inline-start: 6px;
+  background: #eef2f7; color: #445064; border-radius: 999px;
+  padding: 3px 9px; font-size: 11.5px; font-weight: 800;
+}
+.offer-chip.warn { background: #fdf3dc; color: #8a5a00; }
+.offer-chip.end { background: #fdecea; color: #a4483c; }
+.offer-chip.wait { background: #eef2f7; color: #4a5568; }
+.offer-chip.force { background: #e9f5f0; color: #0f6b5a; }
