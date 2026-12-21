@@ -68,3 +68,5 @@ jobs:
           git config user.email "cleanup@users.noreply.github.com"
           git commit -m "تنظيف الريبو"
           git push
+
+# trigger
