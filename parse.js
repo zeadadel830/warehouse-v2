@@ -712,6 +712,25 @@
     return translitSoft(s).replace(/[aeiou]/g, '');
   }
 
+  /* مفتاح صوتي موحّد للعربي والإنجليزي: بيسيب الحروف الساكنة بس.
+     «باراسيتامول» => brstml و«paracetamol» => brstml (نفس المفتاح). */
+  function translitPhon(s) {
+    if (!s) return '';
+    var t = String(s).toLowerCase();
+    t = t.replace(/[\u0600-\u06FF]/g, function (ch) {
+      return AR2LAT[ch] === undefined ? '' : AR2LAT[ch];
+    });
+    t = t.replace(/[^a-z]/g, '');
+    t = t.replace(/ph/g, 'f').replace(/ch/g, 'k').replace(/sh/g, 's')
+         .replace(/th/g, 't').replace(/kh/g, 'k').replace(/gh/g, 'g');
+    t = t.replace(/c(?=[eiy])/g, 's').replace(/c/g, 'k');
+    t = t.replace(/q/g, 'k').replace(/x/g, 'ks').replace(/z/g, 's')
+         .replace(/p/g, 'b').replace(/v/g, 'f').replace(/j/g, 'g')
+         .replace(/y/g, 'i').replace(/w/g, 'u');
+    t = t.replace(/(.)\1+/g, '$1');
+    return t.replace(/[aeiou]/g, '');
+  }
+
   /* نسخة بتحتفظ بالحركات — بتستخدم عشان نضيّق المطابقة الصوتية */
   function translitSoft(s) {
     if (!s) return '';
@@ -897,6 +916,7 @@
     normalize: normalize,
     translitSkeleton: translitSkeleton,
     translitSoft: translitSoft,
+    translitPhon: translitPhon,
     aliasForms: aliasForms,
     searchKeys: searchKeys,
     toNumber: toNumber,

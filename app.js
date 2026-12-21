@@ -2026,10 +2026,11 @@
                 words: nm.split(' ').filter(function (x) { return x.length >= 3; }),
                 sk: P.translitSkeleton(nm),
                 soft: P.translitSoft(nm),
+                phon: P.translitPhon(nm),
                 form: (P.signatureOf(nm) || {}).form || '',
                 nums: (nm.match(/[0-9]+(?:[.][0-9]+)?/g) || []).map(Number),
                 ws: nm.split(/[^\p{L}\p{N}]+/u).map(function (w) {
-                  return { raw: w, sk: P.translitSkeleton(w), soft: P.translitSoft(w) };
+                  return { raw: w, sk: P.translitSkeleton(w), soft: P.translitSoft(w), phon: P.translitPhon(w) };
                 }).filter(function (x) { return x.sk.length >= 3; })
               });
             });
@@ -2084,7 +2085,7 @@
         var sk = P.translitSkeleton(f);
         var sf = P.translitSoft(f);
         if (sk.length < 3) return;
-        group.push({ raw: f, sk: sk, soft: sf });
+        group.push({ raw: f, sk: sk, soft: sf, phon: P.translitPhon(f) });
       });
       if (group.length) words.push(group);
     });
@@ -2103,9 +2104,22 @@
     return false;
   }
 
+  /* مقارنة المفتاح الصوتي: نفس الحروف الساكنة (أو البحث بادئة منها) */
+  function phonMatches(a, b) {
+    if (!a || !b) return false;
+    if (a.length < 4 || b.length < 4) return false;
+    if (a === b) return true;
+    if (b.indexOf(a) === 0) return true;
+    if (a.length >= 6 && Math.abs(a.length - b.length) <= 1 && lev(a, b, 1) <= 1) return true;
+    return false;
+  }
+
   /* مقارنة كلمة بكلمة: الجذر الصوتي متساوي + الحركات قريبة أوي */
   function wordMatches(qw, w) {
-    if (!w || !w.sk) return false;
+    if (!w) return false;
+    /* جسر عربي ↔ إنجليزي: «باراسيتامول» = «paracetamol» */
+    if (qw.phon && w.phon && phonMatches(qw.phon, w.phon)) return true;
+    if (!w.sk) return false;
     if (w.sk.indexOf(qw.sk) !== 0) return false;
     if (w.soft.charAt(0) !== qw.soft.charAt(0)) return false;
     var d = lev(w.soft, qw.soft, 3);
