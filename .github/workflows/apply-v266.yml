@@ -1,0 +1,37 @@
+name: apply-v266
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: move files into place
+        run: |
+          set -e
+          shopt -s nullglob
+          for f in tmp265/*; do
+            b=$(basename "$f")
+            case "$b" in
+              app*) t=app.js ;;
+              parse*) t=parse.js ;;
+              index*) t=index.html ;;
+              version*) t=version.json ;;
+              *) continue ;;
+            esac
+            git mv -f "$f" "$t"
+            echo "$b -> $t"
+          done
+          rm -rf tmp265
+          git rm -f .github/workflows/apply-v266.yml
+          git config user.name zeadadel830
+          git config user.email zeadadel830@gmail.com
+          git add -A
+          git commit -m "V.265 — مفتاح صوتي موحّد للبحث عربي/إنجليزي"
+          git push
