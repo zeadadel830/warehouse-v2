@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.20.39';
-  var APP_EDITS = 144;
+  var APP_VERSION = '2.20.40';
+  var APP_EDITS = 145;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -249,6 +249,7 @@
     else if (view === 'review') renderReview(opts.wid);
     else if (view === 'compare') renderCompare();
     else if (view === 'warehouses') renderWarehouses();
+    else if (view === 'settings') renderSettings();
     else if (view === 'shortages') renderShortages();
     else if (view === 'order') renderOrder();
     else if (view === 'order-upload') renderOrderUpload();
@@ -1198,6 +1199,304 @@
     return '<span class="stale-chip">الشيت قديم: بقاله ' + fmtInt(days) + ' يوم</span>';
   }
 
+  /* ================= الإعدادات — نسخة احتياطية ================= */
+  var BACKUP_FORMAT = 'warehouse-backup';
+  var BACKUP_VERSION = 1;
+
+  function backupFileName() {
+    var d = new Date();
+    function two(n) { return (n < 10 ? '0' : '') + n; }
+    return 'نسخة-المخازن-' + d.getFullYear() + '-' + two(d.getMonth() + 1) + '-' + two(d.getDate()) + '.json';
+  }
+
+  /* كل صفوف مخزن، صفحة ورا صفحة */
+  function collectAllItems(wid) {
+    var out = [];
+    function page(from) {
+      return DB.pageItems(wid, { fromSeq: from, limit: 2000 }).then(function (rows) {
+        if (!rows || !rows.length) return out;
+        rows.forEach(function (r) { out.push(r); });
+        if (rows.length < 2000) return out;
+        return page(rows[rows.length - 1].seq + 1);
+      });
+    }
+    return page(0);
+  }
+
+  function renderSettings() {
+    setTopChip('');
+    main.innerHTML = '<h1>الإعدادات</h1>' +
+      '<div class="card">' +
+      '<h2 style="margin:0 0 6px">نسخة احتياطية</h2>' +
+      '<p class="sub small">بتحفظ كل شيتات المخازن في ملف واحد على جهازك. الملف فيه الشيتات بس — مفيش فيه تراخيص ولا إعدادات.</p>' +
+      '<div class="scan-actions" style="display:flex;gap:10px;flex-wrap:wrap;margin-top:12px">' +
+      '<button class="btn" id="bk-save">حفظ نسخة احتياطية</button>' +
+      '<label class="btn soft" style="cursor:pointer;margin:0">استرجاع من ملف' +
+      '<input type="file" id="bk-file" accept=".json,application/json" hidden /></label>' +
+      '</div>' +
+      '<p class="sub small" style="margin-top:10px">الاسترجاع بيدمج: بيضيف الجديد ويحدّث الموجود — ومش بيمسح أي حاجة عندك.</p>' +
+      '</div>';
+    var saveBtn = document.getElementById('bk-save');
+    if (saveBtn) saveBtn.addEventListener('click', backupExport);
+    var fileInp = document.getElementById('bk-file');
+    if (fileInp) fileInp.addEventListener('change', function () {
+      var f = fileInp.files && fileInp.files[0];
+      fileInp.value = '';
+      if (f) backupRestore(f);
+    });
+  }
+
+  function backupExport() {
+    showBusy('بنجهّز النسخة…');
+    DB.listWarehouses().then(function (list) {
+      var saved = (list || []).filter(function (w) { return w.status !== 'draft' && !w.__broken; });
+      if (!saved.length) { hideBusy(); toast('مفيش شيتات محفوظة تحفظها', true); return; }
+      var payload = { format: BACKUP_FORMAT, formatVersion: BACKUP_VERSION, createdAt: new Date().toISOString(), warehouses: [] };
+      var i = 0;
+      function next() {
+        if (i >= saved.length) return Promise.resolve();
+        var w = saved[i++];
+        setBusyStage('بنقرا شيت «' + w.name + '»…', Math.round((i / saved.length) * 92));
+        return collectAllItems(w.id).then(function (items) {
+          payload.warehouses.push({
+            name: w.name,
+            createdAt: w.createdAt || null,
+            status: w.status || 'saved',
+            fileName: w.fileName || '',
+            rowCount: items.length,
+            items: items.map(function (it) {
+              return {
+                name: it.name,
+                price: it.price === undefined ? null : it.price,
+                discount: it.discount === undefined ? null : it.discount,
+                oldPrice: it.oldPrice === undefined ? null : it.oldPrice,
+                oldDiscount: it.oldDiscount === undefined ? null : it.oldDiscount,
+                needsReview: it.needsReview ? 1 : 0,
+                flag: it.flag || ''
+              };
+            })
+          });
+          return next();
+        });
+      }
+      return next().then(function () {
+        var text = JSON.stringify(payload, null, 1);
+        var name = backupFileName();
+        var blob = new Blob([text], { type: 'application/json' });
+        var file = null;
+        try { file = new File([blob], name, { type: 'application/json' }); } catch (e) { file = null; }
+        hideBusy();
+        if (file && navigator.canShare && navigator.canShare({ files: [file] })) {
+          return navigator.share({ files: [file], title: name }).then(function () {
+            toast('اتحفظت نسخة احتياطية');
+          }).catch(function () { downloadBlob(blob, name); });
+        }
+        downloadBlob(blob, name);
+      });
+    }).catch(function (e) {
+      hideBusy();
+      reportFailure('حفظ النسخة الاحتياطية', e);
+    });
+  }
+
+  function downloadBlob(blob, name) {
+    try {
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement('a');
+      a.href = url;
+      a.download = name;
+      a.rel = 'noopener';
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(function () {
+        if (a.parentNode) a.parentNode.removeChild(a);
+        URL.revokeObjectURL(url);
+      }, 2000);
+      toast('اتحفظت نسخة احتياطية');
+    } catch (e) {
+      toast('مش قادر أحفظ الملف على الجهاز ده', true);
+    }
+  }
+
+  function backupBadFile(msg) {
+    showError('الملف مش نسخة احتياطية', msg || 'الملف اللي اخترته مش ملف نسخة احتياطية من التطبيق. مفيش أي حاجة اتغيرت.', '');
+  }
+
+  function backupRestore(file) {
+    var reader = new FileReader();
+    reader.onload = function () {
+      var data = null;
+      try { data = JSON.parse(String(reader.result || '')); } catch (e) { data = null; }
+      if (!data || typeof data !== 'object' || data.format !== BACKUP_FORMAT) return backupBadFile();
+      if (typeof data.formatVersion !== 'number') return backupBadFile('الملف مش فيه رقم إصدار. مفيش أي حاجة اتغيرت.');
+      if (data.formatVersion !== BACKUP_VERSION) {
+        return backupBadFile('الملف بإصدار ' + arNum(data.formatVersion) + ' والتطبيق بيعرف الإصدار ' + arNum(BACKUP_VERSION) + ' بس. مفيش أي حاجة اتغيرت.');
+      }
+      if (!Array.isArray(data.warehouses)) return backupBadFile('الملف مش فيه شيتات. مفيش أي حاجة اتغيرت.');
+      var clean = data.warehouses.filter(function (w) {
+        return w && typeof w.name === 'string' && w.name.trim() && Array.isArray(w.items);
+      });
+      if (!clean.length) return backupBadFile('الملف مش فيه شيتات فيها أصناف. مفيش أي حاجة اتغيرت.');
+      buildRestorePlan(clean);
+    };
+    reader.onerror = function () { backupBadFile('مش قادر أقرا الملف ده.'); };
+    reader.readAsText(file);
+  }
+
+  /* مقارنة قيم: الفاضي (null/undefined) بيتعامل زي بعضه */
+  function sameNum(a, b) {
+    var x = (a === undefined || a === null || a === '') ? null : a;
+    var y = (b === undefined || b === null || b === '') ? null : b;
+    return x === y;
+  }
+
+  /* خطة الدمج: بنحسب اللي هيتضاف واللي هيتحدّث قبل أي كتابة */
+  function buildRestorePlan(backupWhs) {
+    showBusy('بنراجع الملف…');
+    DB.listWarehouses().then(function (list) {
+      var locals = (list || []).filter(function (w) { return !w.__broken; });
+      var byName = {};
+      locals.forEach(function (w) { byName[P.normalize(w.name)] = w; });
+      var plan = [];
+      var i = 0;
+      function next() {
+        if (i >= backupWhs.length) return Promise.resolve();
+        var bw = backupWhs[i++];
+        setBusyStage('بنراجع شيت «' + bw.name + '»…', Math.round((i / backupWhs.length) * 90));
+        var local = byName[P.normalize(bw.name)] || null;
+        if (!local) {
+          plan.push({ wh: bw, local: null, adds: bw.items.slice(), updates: [], nextSeq: 0 });
+          return next();
+        }
+        return collectAllItems(local.id).then(function (rows) {
+          /* الاسم الواحد ممكن يتكرر أكتر من مرة في نفس المخزن — بنجمعهم في قايمة */
+          var idx = {};
+          var maxSeq = -1;
+          rows.forEach(function (r) {
+            var k = P.normalize(r.name);
+            (idx[k] = idx[k] || []).push(r);
+            if (typeof r.seq === 'number' && r.seq > maxSeq) maxSeq = r.seq;
+          });
+          function sameItem(a, b) {
+            return sameNum(a.price, b.price) && sameNum(a.discount, b.discount) &&
+              sameNum(a.oldPrice, b.oldPrice) && sameNum(a.oldDiscount, b.oldDiscount) &&
+              (!!a.needsReview === !!b.needsReview);
+          }
+          var adds = [], updates = [];
+          bw.items.forEach(function (bi) {
+            if (!bi || typeof bi.name !== 'string' || !bi.name.trim()) return;
+            var cands = idx[P.normalize(bi.name)] || [];
+            if (!cands.length) { adds.push(bi); return; }
+            /* لو فيه نسخة مطابقة بالظبط → مفيش تغيير */
+            for (var z = 0; z < cands.length; z++) if (sameItem(bi, cands[z])) return;
+            updates.push({ cur: cands[0], next: bi });
+          });
+          plan.push({ wh: bw, local: local, adds: adds, updates: updates, nextSeq: maxSeq + 1 });
+          return next();
+        });
+      }
+      return next().then(function () {
+        hideBusy();
+        var addN = 0, updN = 0, newWh = 0;
+        plan.forEach(function (p) { addN += p.adds.length; updN += p.updates.length; if (!p.local) newWh++; });
+        if (!addN && !updN) {
+          showError('مفيش جديد', 'كل اللي في الملف موجود عندك بالفعل بنفس القيم. مفيش أي حاجة اتغيرت.', '');
+          return;
+        }
+        confirmDialog(
+          'استرجاع نسخة احتياطية',
+          'هيتضاف ' + fmtInt(addN) + ' صنف، ويتحدّث ' + fmtInt(updN) + ' صنف، في ' + fmtInt(plan.length) + ' شيت' +
+          (newWh ? (' (منهم ' + fmtInt(newWh) + ' شيت جديد)') : '') + '. مفيش أي حاجة موجودة هتتمسح. نكمّل؟',
+          'أيوه، استرجع',
+          'لا'
+        ).then(function (ok) {
+          if (!ok) return;
+          runRestorePlan(plan, addN + updN);
+        });
+      });
+    }).catch(function (e) {
+      hideBusy();
+      reportFailure('مراجعة ملف النسخة', e);
+    });
+  }
+
+  function runRestorePlan(plan, totalOps) {
+    showBusy('بنسترجع…');
+    var done = 0;
+    var added = 0, updated = 0;
+    function tick(n) {
+      done += n;
+      setBusyStage('بنسترجع… ' + fmtInt(done) + ' من ' + fmtInt(totalOps), Math.round((done / Math.max(1, totalOps)) * 100));
+    }
+    var i = 0;
+    function nextWh() {
+      if (i >= plan.length) return Promise.resolve();
+      var p = plan[i++];
+      var wid = p.local ? p.local.id : uid();
+      var ready = p.local ? Promise.resolve() : DB.putWarehouse({
+        id: wid,
+        name: p.wh.name,
+        createdAt: Date.now(),
+        status: 'saved',
+        fileName: p.wh.fileName || '',
+        rowCount: p.wh.items.length,
+        source: 'backup'
+      });
+      return ready.then(function () {
+        /* التحديثات */
+        var k = 0;
+        function updChunk() {
+          if (k >= p.updates.length) return Promise.resolve();
+          var slice = p.updates.slice(k, k + 400);
+          return Promise.all(slice.map(function (u) {
+            var c = u.cur, nb = u.next;
+            return DB.updateItem({
+              id: c.id, wid: c.wid, seq: c.seq,
+              name: nb.name || c.name,
+              price: nb.price === undefined ? c.price : nb.price,
+              discount: nb.discount === undefined ? c.discount : nb.discount,
+              oldPrice: nb.oldPrice === undefined ? c.oldPrice : nb.oldPrice,
+              oldDiscount: nb.oldDiscount === undefined ? c.oldDiscount : nb.oldDiscount,
+              needsReview: nb.needsReview ? 1 : 0,
+              flag: nb.flag || ''
+            });
+          })).then(function () {
+            k += slice.length;
+            updated += slice.length;
+            tick(slice.length);
+            return updChunk();
+          });
+        }
+        return updChunk().then(function () {
+          if (!p.adds.length) return;
+          return DB.appendItems(wid, p.adds, p.nextSeq || 0, function (n) {
+            var step = n - (p.__added || 0);
+            p.__added = n;
+            added += step;
+            tick(step);
+          });
+        }).then(function () {
+          if (!p.local) return;
+          return DB.countItems(wid).then(function (n) {
+            return DB.putWarehouse({
+              id: p.local.id, name: p.local.name, createdAt: p.local.createdAt,
+              status: p.local.status || 'saved', fileName: p.local.fileName || '',
+              rowCount: n, source: p.local.source || ''
+            });
+          });
+        });
+      }).then(nextWh);
+    }
+    nextWh().then(function () {
+      hideBusy();
+      toast('خلص الاسترجاع — أضفنا ' + fmtInt(added) + ' وحدّثنا ' + fmtInt(updated));
+      go('warehouses');
+    }).catch(function (e) {
+      hideBusy();
+      reportFailure('استرجاع النسخة', e);
+    });
+  }
+
   function renderWarehouses() {
     setTopChip('');
     main.innerHTML = '<h1>المخازن المحفوظة</h1><p class="muted">بيقرا من التخزين…</p>';
@@ -1219,7 +1518,8 @@
       '<label class="sub small" id="wh-double-wrap" style="display:none;gap:8px;align-items:center;justify-content:center;margin:12px 0 0">' +
       '<input type="checkbox" id="blk-double" /> دقة عالية: كل صفحة تتقري مرتين (أبطأ، أدق)</label>' +
       '<div class="facts"><div class="fact hi"><span class="k">مخازن محفوظة</span><span class="v">' + fmtInt(saved.length) + '</span></div>' +
-      '<div class="fact"><span class="k">أصناف</span><span class="v">' + fmtInt(items) + '</span></div></div>';
+      '<div class="fact"><span class="k">أصناف</span><span class="v">' + fmtInt(items) + '</span></div></div>' +
+      '<p class="sub small" style="margin-top:14px">محتاج تحفظ نسخة من شيتاتك أو ترجعها؟ <button class="link" id="go-settings">الإعدادات</button></p>';
 
       if (!list.length) {
         html += '<div class="empty">لسه مفيش شيتات محفوظة.<br/>ارفع أول شيت وابدأ.</div>';
@@ -1372,6 +1672,8 @@
       if (!chosenScan && !nameInput.value.trim()) nameInput.value = f.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim();
       readBtn.disabled = false;
     });
+    var gs = document.getElementById('go-settings');
+    if (gs) gs.addEventListener('click', function () { go('settings'); });
     readBtn.addEventListener('click', function () {
       if (!chosen) { toast('اختار ملف الأول', true); return; }
       if (chosenScan) { readBtn.disabled = false; runBlocksScan(chosen, false); return; }

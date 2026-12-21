@@ -406,6 +406,47 @@
     return step();
   }
 
+  /* إضافة صفوف لمخزن موجود بداية من seq معيّن (للدمج في الاسترجاع) */
+  function appendItems(wid, items, startSeq, onProgress) {
+    if (dbState.readOnly) return Promise.reject(readOnlyError());
+    var CHUNK = 400;
+    var i = 0;
+    var P = window.WHParse;
+    var base = typeof startSeq === 'number' ? startSeq : 0;
+
+    function step() {
+      if (i >= items.length) return Promise.resolve(items.length);
+      var slice = items.slice(i, i + CHUNK);
+      var at = base + i;
+      return run('items', 'readwrite', function (t) {
+        var s = t.objectStore('items');
+        for (var k = 0; k < slice.length; k++) {
+          var it = slice[k];
+          s.add({
+            wid: wid,
+            seq: at + k,
+            name: it.name,
+            price: it.price,
+            discount: it.discount,
+            oldPrice: it.oldPrice,
+            oldDiscount: it.oldDiscount,
+            needsReview: it.needsReview ? 1 : 0,
+            flag: it.flag || '',
+            code: it.code || '',
+            arKey: P.arKeyOf(it.name),
+            enKey: P.enKeyOf(it.name),
+            searchKeys: P.searchKeys([it.name])
+          });
+        }
+      }).then(function () {
+        i += slice.length;
+        if (onProgress) onProgress(i, items.length);
+        return step();
+      });
+    }
+    return step();
+  }
+
   function countItems(wid, reviewOnly) {
     return store('items').then(function (s) {
       var idx = s.index(reviewOnly ? 'widReviewSeq' : 'widSeq');
@@ -639,6 +680,7 @@
     deleteWarehouse: deleteWarehouse,
     clearItems: clearItems,
     importItems: importItems,
+    appendItems: appendItems,
     countItems: countItems,
     pageItems: pageItems,
     updateItem: updateItem,
