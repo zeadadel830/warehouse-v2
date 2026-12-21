@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.20.43';
-  var APP_EDITS = 148;
+  var APP_VERSION = '2.20.44';
+  var APP_EDITS = 149;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -4849,6 +4849,24 @@
     });
   }
 
+  /* نفس فكرة مسار الطلبية: لو الموديل وقع (503/404) بنجرب اللي بعده بدل ما الصفحة تفشل كلها.
+     من غير ده، قراءة الشيت من صورة/PDF كانت بتقع كلها لو موديل واحد وقع. */
+  function blkPostPageAny(dataUrl, pinnedModel) {
+    var order = [];
+    if (pinnedModel) order.push(String(pinnedModel));
+    READ_MODELS.forEach(function (m) { if (order.indexOf(m) === -1) order.push(m); });
+    var lastErr = null;
+    function attempt(i) {
+      if (i >= order.length) return Promise.reject(lastErr || new Error('السيرفر مشغول دلوقتي — جرّب بعد دقيقة.'));
+      return blkPostPage(dataUrl, order[i]).catch(function (e) {
+        lastErr = e;
+        if (i + 1 >= order.length) throw lastErr;
+        return new Promise(function (r) { setTimeout(r, 3000); }).then(function () { return attempt(i + 1); });
+      });
+    }
+    return attempt(0);
+  }
+
   function renderBlocksUpload() {
     setTopChip('');
     main.innerHTML =
@@ -4946,7 +4964,7 @@
         var pnum = pages[i].page;
         stage = 'بنقرا صفحة ' + arNum(pnum) + '…' + (double ? ' (قراءتين)' : '');
         var tPage = Date.now();
-        function one() { return blkPostPage(pages[i].dataUrl, pinnedModel); }
+        function one() { return blkPostPageAny(pages[i].dataUrl, pinnedModel); }
         var readsP = one().then(function (r1) {
           if (!double) return [r1];
           stage = 'بنقرا صفحة ' + arNum(pnum) + ' تاني (قراءة ٢ من ٢)…';
