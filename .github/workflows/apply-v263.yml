@@ -1,0 +1,28 @@
+name: apply-v263
+on:
+  push:
+    paths:
+      - '.github/workflows/apply-v263.yml'
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: move files into place
+        run: |
+          set -e
+          for f in tmp263/*; do
+            case "$f" in
+              *.js) git mv -f "$f" app.js ;;
+              *html*) git mv -f "$f" index.html ;;
+              *json*) git mv -f "$f" version.json ;;
+            esac
+          done
+          rm -rf tmp263
+          git rm -q -f .github/workflows/apply-v263.yml
+          git config user.name "apk-bot"
+          git config user.email "apk-bot@users.noreply.github.com"
+          git commit -m "V.263 — قراءة الشيت من صورة/PDF بموديلات بديلة لو موديل وقع"
+          git push
