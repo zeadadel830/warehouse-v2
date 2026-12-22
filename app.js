@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.20.62';
-  var APP_EDITS = 167;
+  var APP_VERSION = '2.20.63';
+  var APP_EDITS = 168;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -4921,7 +4921,7 @@
                 try {
                   var dbg = (window.__pdfdbg = window.__pdfdbg || { file: file.name, pages: [] });
                   var built = [];
-                  try { built = P.buildItems(res.rows) || []; } catch (e2) { built = []; }
+                  try { var bo = P.buildItems(res.rows); built = (bo && bo.items) ? bo.items : []; } catch (e2) { built = []; }
                   var good = built.filter(function (x) {
                     return x && x.name && x.price !== null && x.price !== undefined &&
                       x.discount !== null && x.discount !== undefined;
@@ -4947,8 +4947,9 @@
   /* فلتر أمان: صفوف طبقة النص بتتقبل بس لو أغلبها كامل (اسم + سعر + خصم) */
   function blkTextItems(rows, pageNo) {
     if (!rows || !rows.length) return null;
-    var its = [];
-    try { its = P.buildItems(rows) || []; } catch (e) { return null; }
+    var built = null;
+    try { built = P.buildItems(rows); } catch (e) { return null; }
+    var its = (built && built.items) ? built.items : [];
     if (!its.length) return null;
     var good = its.filter(function (x) {
       return x && x.name && x.price !== null && x.price !== undefined &&
