@@ -556,8 +556,31 @@
         refreshUi();
         return null;
       }
-      /* تعارض: نسأل قبل أي كتابة */
-      return askConflict(conflicts.length).then(function (answer) {
+      /* تعارض: نسأل قبل أي كتابة — ومعانا تفاصيل كل مخزن (آخر تعديل في كل ناحية وعدد الأصناف) */
+      var rows = [];
+      return Promise.all(conflicts.map(function (wid) {
+        var rm = remote[wid] || {};
+        var idx = S.index[wid] || {};
+        return DB.getWarehouse(wid).then(function (w) { return w; }, function () { return null; }).then(function (w) {
+          rows.push({
+            wid: wid,
+            name: (w && w.name) || rm.name || '',
+            lWhen: idx.u || 0,
+            rWhen: rm.updatedAt || 0,
+            lCount: (w && w.rowCount) || 0,
+            rCount: rm.rowCount || 0
+          });
+        });
+      })).then(function () {
+        rows.sort(function (a, b) { return (b.lWhen || 0) - (a.lWhen || 0); });
+        return askConflict(rows);
+      }).then(function (answer) {
+        if (answer === 'later') {
+          S.busy = false;
+          setStatus('conflict', 'فيه تعارض مستني قرارك — دوس «اضغط للمزامنة» لما تقرر');
+          refreshUi();
+          return;
+        }
         var sub = [];
         conflicts.forEach(function (wid) {
           if (answer === 'pull') {
@@ -601,22 +624,44 @@
     });
   }
 
-  function askConflict(count) {
+  function askConflict(rows) {
+    rows = rows || [];
     return new Promise(function (resolve) {
       var rootEl = document.getElementById('modal-root') || document.body;
       var box = document.createElement('div');
       box.className = 'cfg-modal';
+      var list = rows.map(function (r) {
+        var lw = r.lWhen || 0;
+        var rw = r.rWhen || 0;
+        var newer = lw > rw ? 'local' : (rw > lw ? 'cloud' : 'same');
+        function side(tag, label, when, count) {
+          return '<div class="cf-side' + (newer === tag ? ' cf-new' : '') + '">' +
+            '<div class="cf-where">' + esc(label) +
+              (newer === tag ? ' <span class="cf-tag">الأحدث</span>' : '') + '</div>' +
+            '<div class="cf-when">' + esc(editLabel(when)) + '</div>' +
+            '<div class="cf-count">' + (count ? esc(String(count)) + ' صنف' : 'عدد الأصناف مش معروف') + '</div>' +
+            '</div>';
+        }
+        return '<div class="cf-row">' +
+          '<div class="cf-name">' + esc(r.name || 'مخزن من غير اسم') + '</div>' +
+          '<div class="cf-cols">' + side('local', 'على الجهاز', lw, r.lCount) + side('cloud', 'في السحابة', rw, r.rCount) + '</div>' +
+          '</div>';
+      }).join('');
       box.innerHTML = '<div class="cfg-card">' +
-        '<h3>فيه ' + count + ' مخزن اتغيروا في الجهاز وفي السحابة</h3>' +
-        '<p class="small">مش هكتب فوق حاجة من غير قرارك. تحب تنزّل نسخة السحابة (هتستبدل تعديلاتك على الجهاز)، ولا ترفع نسخة الجهاز (هتستبدل نسخة السحابة)؟</p>' +
+        '<h3>' + (rows.length === 1 ? 'مخزن واحد اتغير في الجهاز وفي السحابة'
+          : esc(String(rows.length)) + ' مخازن اتغيروا في الجهاز وفي السحابة') + '</h3>' +
+        '<p class="small">مش هكتب فوق حاجة من غير قرارك. شوف مين الأحدث واختار:</p>' +
+        (list ? '<div class="cf-list">' + list + '</div>' : '') +
         '<div class="cfg-actions col">' +
-        '<button class="sync-btn" id="cf-pull" type="button">نزّل نسخة السحابة</button>' +
-        '<button class="sync-btn ghost" id="cf-push" type="button">ارفع نسخة الجهاز</button>' +
+        '<button class="sync-btn" id="cf-pull" type="button">نزّل نسخة السحابة (هتستبدل تعديلات الجهاز)</button>' +
+        '<button class="sync-btn ghost" id="cf-push" type="button">ارفع نسخة الجهاز (هتستبدل نسخة السحابة)</button>' +
+        '<button class="sync-btn ghost" id="cf-later" type="button">بعدين — مش دلوقتي</button>' +
         '</div></div>';
       rootEl.appendChild(box);
       function done(v) { box.remove(); resolve(v); }
       document.getElementById('cf-pull').addEventListener('click', function () { done('pull'); });
       document.getElementById('cf-push').addEventListener('click', function () { done('push'); });
+      document.getElementById('cf-later').addEventListener('click', function () { done('later'); });
     });
   }
 
@@ -1329,6 +1374,18 @@
   }
 
   /* شاشة إدارة التراخيص — لصاحب الأداة بس */
+  function editLabel(ts) {
+    if (!ts) return 'مش معروف';
+    var d = new Date(ts);
+    var now = new Date();
+    var hm = d.toLocaleTimeString('ar-EG', { hour: 'numeric', minute: '2-digit' });
+    var sameDay = d.toDateString() === now.toDateString();
+    var y = new Date(now.getTime() - 86400000);
+    if (sameDay) return 'النهاردة ' + hm;
+    if (d.toDateString() === y.toDateString()) return 'امبارح ' + hm;
+    return d.toLocaleDateString('ar-EG') + ' · ' + hm;
+  }
+
   function seenLabel(ts) {
     if (!ts) return 'لسه ما فتحش';
     var d = new Date(ts);
@@ -1353,6 +1410,7 @@
       '<div class="sheet-head"><div class="sheet-title">التراخيص</div>' +
       '<button class="lic-btn ghost" id="lic-x" type="button">إغلاق</button></div>' +
       '<div id="lic-count" class="small muted" style="margin-bottom:8px">…</div>' +
+      '<input class="input plain" id="lic-q" placeholder="دوّر بالاسم أو الرقم" autocomplete="off" style="margin-bottom:8px" />' +
       '<button class="btn small" id="lic-add" type="button" style="width:100%">إضافة صيدلية جديدة</button>' +
       '<div id="lic-form" style="display:none;margin-top:10px">' +
         '<input class="input plain" id="lic-name" placeholder="اسم الصيدلية" autocomplete="off" />' +
@@ -1375,20 +1433,20 @@
     });
     wrap.querySelector('#lic-cancel2').addEventListener('click', function () { form.style.display = 'none'; });
 
-    function paintList() {
+    var ALL = [];
+    var Q = '';
+    function renderList() {
       var box = wrap.querySelector('#lic-list');
       var cnt = wrap.querySelector('#lic-count');
-      box.textContent = 'بنقرا الأرقام…';
-      S.fs.collection('licenses').get().then(function (qs) {
-        var rows = [];
-        qs.forEach(function (doc) {
-          var d = doc.data() || {};
-          rows.push({ phone: doc.id, name: d.name || '', active: d.active !== false, dev: d.deviceId || '', seen: d.lastSeen || 0, code: d.code || '', uid: d.uid || '' });
-        });
-        rows.sort(function (a, b) { return b.seen - a.seen; });
-        cnt.textContent = rows.length + ' مستخدم' + (rows.length === 1 ? '' : 'ين');
-        if (!rows.length) { box.textContent = 'مفيش صيدليات متسجلة.'; return; }
-        box.innerHTML = rows.map(function (r) {
+      var on = ALL.filter(function (r) { return r.active; }).length;
+      cnt.textContent = ALL.length + ' صيدلية · مفعّل ' + on + ' · موقوف ' + (ALL.length - on);
+      var q = String(Q || '').trim().toLowerCase();
+      var rows = q ? ALL.filter(function (r) {
+        return String(r.name || '').toLowerCase().indexOf(q) !== -1 || String(r.phone || '').indexOf(q) !== -1;
+      }) : ALL;
+      if (!ALL.length) { box.textContent = 'مفيش صيدليات متسجلة.'; return; }
+      if (!rows.length) { box.textContent = 'مفيش نتيجة للبحث ده.'; return; }
+      box.innerHTML = rows.map(function (r) {
           return '<div style="padding:10px 0;border-bottom:1px solid #f0f4f2">' +
             '<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px">' +
               '<div><b>' + esc(r.name || 'من غير اسم') + '</b>' +
@@ -1421,8 +1479,25 @@
             }).catch(function (e) { res.textContent = 'مش قادر: ' + msgOf(e); });
           });
         });
+    }
+
+    function paintList() {
+      var box = wrap.querySelector('#lic-list');
+      box.textContent = 'بنقرا الأرقام…';
+      S.fs.collection('licenses').get().then(function (qs) {
+        var rows = [];
+        qs.forEach(function (doc) {
+          var d = doc.data() || {};
+          rows.push({ phone: doc.id, name: d.name || '', active: d.active !== false, dev: d.deviceId || '', seen: d.lastSeen || 0, code: d.code || '', uid: d.uid || '' });
+        });
+        rows.sort(function (a, b) { return b.seen - a.seen; });
+        ALL = rows;
+        renderList();
       }).catch(function (e) { box.textContent = 'مش قادر أقرا الأرقام: ' + msgOf(e); });
     }
+
+    var qEl = wrap.querySelector('#lic-q');
+    if (qEl) qEl.addEventListener('input', function () { Q = qEl.value; renderList(); });
 
     wrap.querySelector('#lic-save').addEventListener('click', function () {
       var nm = String(wrap.querySelector('#lic-name').value || '').trim();
