@@ -173,7 +173,7 @@
     S.status = st;
     if (msg !== undefined) S.msg = msg;
     if (st === 'err') {
-      try { if (window.WHDiag && window.WHDiag.add) window.WHDiag.add('مزامنة/دخول', String(msg || S.msg || '')); } catch (e) { void 0; }
+      try { if (window.WHDiag && window.WHDiag.add) window.WHDiag.add('مزامنة/دخول', window.WHDiag.errCode(String(msg || S.msg || ''))); } catch (e) { void 0; }
     }
     if (st === 'ok') S.lastOk = now();
     paint();

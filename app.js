@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.20.50';
-  var APP_EDITS = 155;
+  var APP_VERSION = '2.20.51';
+  var APP_EDITS = 156;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -150,17 +150,61 @@
 
   /* رسالة فشل موحدة: عنوان + شرح عربي + التفاصيل التقنية */
   function reportFailure(where, err) {
-    diagAdd(where, (err && (err.message || err.name)) ? String(err.message || err.name) : '');
+    diagAdd(where, err);
     var msg = (err && err.message) ? String(err.message) : '';
     /* أي رسالة فيها لاتيني أو كود خطأ تتشال — تتحول لجملة عربية واحدة */
     if (!msg || /[A-Za-z]{2,}/.test(msg)) msg = 'حصل خطأ غير متوقع في الخطوة دي — جرّب تاني، ولو اتكرر بلّغني.';
     showError('فشل: ' + where, msg, '');
   }
 
-  /* ---------- تشخيص: آخر الأخطاء على الجهاز (للمالك بس) ---------- */
-  var DIAG_KEY = 'wh_diag:v1';
+  /* ---------- تشخيص: آخر الأخطاء على الجهاز (للمالك بس) ----------
+     أمان: مفيش أي نص حر في السجل. بنخزّن أكواد من قوايم معروفة بس
+     (اسم العملية + نوع الخطأ + حالة الاتصال + الوقت) — مفيش أسماء ملفات
+     ولا أصناف ولا موردين ولا إيميلات ولا رسائل خطأ خام. */
+  var DIAG_KEY = 'wh_diag:v2';
   var DIAG_MAX = 20;
   var OWNER_EMAIL_APP = 'zeadadel830@gmail.com';
+
+  /* العمليات المعروفة → كود */
+  var DIAG_OPS = {
+    'إيقاف الشيت': 'SHEET_PAUSE',
+    'استرجاع النسخة': 'VERSION_RESTORE',
+    'اعتماد الصنف': 'ITEM_APPROVE',
+    'البحث في الأصناف': 'SEARCH',
+    'تحديث الشاشة': 'UI_REFRESH',
+    'تفعيل الشيت': 'SHEET_ACTIVATE',
+    'حذف المخزن': 'STORE_DELETE',
+    'حذف كل المخازن': 'STORE_DELETE_ALL',
+    'حساب السلة': 'CART_CALC',
+    'حفظ التعديل': 'EDIT_SAVE',
+    'حفظ التواريخ': 'DATES_SAVE',
+    'حفظ السلة': 'CART_SAVE',
+    'حفظ الشيت': 'SHEET_SAVE',
+    'حفظ النسخة الاحتياطية': 'BACKUP_SAVE',
+    'حفظ ربط في القاموس': 'DICT_SAVE',
+    'خطأ غير متوقع': 'UNEXPECTED',
+    'خطأ في الصفحة': 'PAGE_ERROR',
+    'فتح التخزين': 'DB_OPEN',
+    'فتح الشيت': 'SHEET_OPEN',
+    'قراءة الشيت': 'SHEET_READ',
+    'قراءة الطلبية': 'ORDER_READ',
+    'قراءة المخازن': 'STORE_READ',
+    'قراءة صفوف الشيت': 'SHEET_ROWS',
+    'قراءة صورة الطلبية': 'ORDER_IMAGE',
+    'قراءة قائمة المخازن': 'STORE_LIST',
+    'مراجعة ملف النسخة': 'BACKUP_CHECK',
+    'مسح الصف': 'ROW_DELETE',
+    'مسح من القاموس': 'DICT_DELETE',
+    'قراءة صفحة من الطلبية': 'ORDER_PDF_PAGE',
+    'مزامنة/دخول': 'SYNC',
+    'مزامنة': 'SYNC'
+  };
+
+  /* أكواد الأخطاء المسموح بيها بس */
+  var DIAG_ERRS = {
+    MODEL_503: 1, RATE_LIMIT: 1, NOT_FOUND: 1, TIMEOUT: 1, NETWORK: 1,
+    PARSE_FAILED: 1, STORAGE: 1, PERMISSION: 1, ERROR: 1, UNKNOWN: 1
+  };
 
   function diagIsOwner() {
     try {
@@ -169,12 +213,28 @@
     } catch (e) { return false; }
   }
 
-  /* تنظيف: سطر واحد، من غير أرقام (أسعار/كميات) — أسماء عمليات وأخطاء بس */
-  function diagClean(s) {
-    var t = String(s === null || s === undefined ? '' : s).replace(/[\r\n\t]+/g, ' ');
-    t = t.replace(/[0-9\u0660-\u0669]+(?:[.,][0-9\u0660-\u0669]+)?/g, '#');
-    t = t.replace(/\s+/g, ' ').trim();
-    return t.slice(0, 140);
+  /* اسم العملية → كود. أي حاجة مش في القايمة = OTHER (النص بيتشال) */
+  function diagOpCode(where) {
+    var k = String(where === null || where === undefined ? '' : where).trim();
+    return DIAG_OPS[k] || 'OTHER';
+  }
+
+  /* رسالة الخطأ بتتقرا جوه الدالة وبتتحول لكود — النص نفسه مش بيتخزن */
+  function diagErrCode(err) {
+    var m = '';
+    try {
+      m = String((err && (err.message || err.name)) || err || '');
+    } catch (e) { m = ''; }
+    if (!m) return 'UNKNOWN';
+    if (/\b503\b|service unavailable/i.test(m)) return 'MODEL_503';
+    if (/\b429\b|quota|rate.?limit|too many requests/i.test(m)) return 'RATE_LIMIT';
+    if (/\b404\b|not found/i.test(m)) return 'NOT_FOUND';
+    if (/timeout|timed out|deadline/i.test(m)) return 'TIMEOUT';
+    if (/network|offline|failed to fetch|connection/i.test(m)) return 'NETWORK';
+    if (/parse|json|syntax|unexpected token|corrupt/i.test(m)) return 'PARSE_FAILED';
+    if (/quotaexceeded|storage|disk|space/i.test(m)) return 'STORAGE';
+    if (/permission|denied|unauthorized|forbidden|\b403\b/i.test(m)) return 'PERMISSION';
+    return 'ERROR';
   }
 
   function diagList() {
@@ -188,15 +248,13 @@
     try { localStorage.setItem(DIAG_KEY, JSON.stringify((list || []).slice(0, DIAG_MAX))); } catch (e) { void 0; }
   }
 
-  function diagAdd(op, msg) {
+  /* add(اسم العملية أو كودها, الخطأ أو كوده) — كل حاجة بتتحول لكود قبل التخزين */
+  function diagAdd(op, err) {
     try {
+      var opCode = diagOpCode(op);
+      var errCode = DIAG_ERRS[String(err || '')] ? String(err) : diagErrCode(err);
       var list = diagList();
-      list.unshift({
-        t: Date.now(),
-        op: diagClean(op || 'عملية').slice(0, 40) || 'عملية',
-        msg: diagClean(msg) || 'خطأ من غير رسالة',
-        on: (navigator.onLine === false ? 'offline' : 'online')
-      });
+      list.unshift({ t: Date.now(), op: opCode, err: errCode, on: (navigator.onLine === false ? 'offline' : 'online') });
       diagSave(list);
     } catch (e) { void 0; }
   }
@@ -211,8 +269,8 @@
       var d = new Date(x.t);
       var hh = ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2);
       var dd = d.getDate() + '/' + (d.getMonth() + 1);
-      lines.push(arNum(i + 1) + ') ' + dd + ' ' + hh + ' · ' + String(x.op || '') +
-        ' · ' + (x.on === 'offline' ? 'من غير نت' : 'متصل') + ' · ' + String(x.msg || ''));
+      lines.push(arNum(i + 1) + ') ' + dd + ' ' + hh + ' · ' + String(x.op || 'OTHER') +
+        ' · ' + String(x.err || 'UNKNOWN') + ' · ' + (x.on === 'offline' ? 'من غير نت' : 'متصل'));
     });
     return lines.join('\n');
   }
@@ -240,7 +298,10 @@
     if (cl) cl.addEventListener('click', function () { if (wrap.parentNode) wrap.parentNode.removeChild(wrap); });
   }
 
-  window.WHDiag = { add: diagAdd, list: diagList, open: diagOpen, text: diagText };
+  /* سجل النسخة القديمة (كان فيه نص حر) بيتشال خالص */
+  try { localStorage.removeItem('wh_diag:v1'); } catch (e) { void 0; }
+
+  window.WHDiag = { add: diagAdd, list: diagList, open: diagOpen, text: diagText, errCode: diagErrCode, opCode: diagOpCode };
 
   /* الزرار بيترسم في شريط المزامنة (sync.js) — بنمسكه من هنا بالـid */
   document.addEventListener('click', function (e) {
@@ -5140,7 +5201,7 @@
           });
           return step(i + 1);
         }).catch(function (e) {
-          diagAdd('قراءة صفحة من الطلبية', (e && (e.message || e.name)) ? String(e.message || e.name) : '');
+          diagAdd('قراءة صفحة من الطلبية', e);
           failedPages.push({ page: pages[i].page, msg: String((e && e.message) || e) });
           return step(i + 1);
         });
