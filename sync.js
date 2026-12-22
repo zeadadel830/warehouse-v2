@@ -128,13 +128,25 @@
       return;
     }
     if (!S.user) {
-      /* زرار دخول صاحب الأداة مخفي تمامًا — بيظهر بس بعد ٥ دوسات على رقم النسخة */
+      /* مفيش زرار جوجل للعامة:
+         - صاحب الأداة: بعد الإيماءة المخفية (٥ دوسات على رقم النسخة)
+         - عميل مفعّل ترخيصه على الجهاز: «اربط حساب جوجل للمزامنة»
+         - أي حد تاني: مفيش زرار خالص */
+      var licensed = false;
+      try { licensed = !!licPhone(); } catch (e) { licensed = false; }
+      var subTxt = 'مفيش حساب مربوط. الشيتات بتتحفظ على الجهاز ده.';
+      var btnHtml = '';
+      if (S.ownerGesture) {
+        subTxt = 'دخول صاحب الأداة.';
+        btnHtml = '<button class="sync-btn" id="sync-in" type="button">دخول صاحب الأداة بحساب جوجل</button>';
+      } else if (licensed) {
+        subTxt = 'اربط حساب جوجل عشان شيتاتك تفتح من أي جهاز.';
+        btnHtml = '<button class="sync-btn" id="sync-in" type="button">اربط حساب جوجل للمزامنة</button>';
+      }
       el.innerHTML = '<div class="sync-bar">' +
         '<div class="grow"><div class="sync-title"><span class="dot off"></span>شيتاتك على الجهاز ده بس</div>' +
-        '<div class="sync-sub">' + (S.ownerGesture
-          ? 'دخول صاحب الأداة بحساب جوجل.'
-          : 'مفيش حساب مربوط. الشيتات بتتحفظ على الجهاز ده.') + '</div></div>' +
-        (S.ownerGesture ? '<button class="sync-btn" id="sync-in" type="button">دخول صاحب الأداة بحساب جوجل</button>' : '') +
+        '<div class="sync-sub">' + subTxt + '</div></div>' +
+        btnHtml +
         '</div>';
       var b = document.getElementById('sync-in');
       if (b) b.addEventListener('click', signIn);
@@ -1317,14 +1329,12 @@
       if (!licPhone() && !isOwnerUser()) licPaint('ask');
       S.auth.onAuthStateChanged(function (user) {
         S.user = user || null;
-        if (user && !isOwnerEmail()) {
-          /* مش صاحب الأداة: رسالة واضحة وخروج فوري */
+        if (user && !isOwnerEmail() && !licPhone()) {
+          /* إيميل مش بتاع صاحب الأداة ومفيش ترخيص على الجهاز: رسالة واضحة (مش خروج —
+             عشان لو ده عميل عنده كود تفعيل يقدر يفعّل بنفس الحساب) */
           try { if (window.WHDiag && window.WHDiag.add) window.WHDiag.add('دخول جوجل', 'GOOGLE_AUTH_FAILED'); } catch (e) { void 0; }
-          S.user = null;
-          setStatus('err', 'الإيميل ده مش صاحب الأداة.');
+          setStatus('err', 'الإيميل ده مش صاحب الأداة — لو انت مشترك، فعّل برقمك وكود التفعيل.');
           paint();
-          try { S.auth.signOut(); } catch (e) { void 0; }
-          return;
         }
         if (!user) {
           if (S.unsub) { try { S.unsub(); } catch (e) { void e; } S.unsub = null; }
