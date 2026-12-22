@@ -918,7 +918,6 @@
     translitSkeleton: translitSkeleton,
     translitSoft: translitSoft,
     translitPhon: translitPhon,
-    pdfRowsFromItems: pdfRowsFromItems,
     aliasForms: aliasForms,
     searchKeys: searchKeys,
     toNumber: toNumber,
