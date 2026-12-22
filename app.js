@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.20.51';
-  var APP_EDITS = 156;
+  var APP_VERSION = '2.20.52';
+  var APP_EDITS = 157;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -227,12 +227,12 @@
     } catch (e) { m = ''; }
     if (!m) return 'UNKNOWN';
     if (/\b503\b|service unavailable/i.test(m)) return 'MODEL_503';
+    if (/quotaexceeded|storage|disk|space/i.test(m)) return 'STORAGE';
     if (/\b429\b|quota|rate.?limit|too many requests/i.test(m)) return 'RATE_LIMIT';
     if (/\b404\b|not found/i.test(m)) return 'NOT_FOUND';
     if (/timeout|timed out|deadline/i.test(m)) return 'TIMEOUT';
     if (/network|offline|failed to fetch|connection/i.test(m)) return 'NETWORK';
     if (/parse|json|syntax|unexpected token|corrupt/i.test(m)) return 'PARSE_FAILED';
-    if (/quotaexceeded|storage|disk|space/i.test(m)) return 'STORAGE';
     if (/permission|denied|unauthorized|forbidden|\b403\b/i.test(m)) return 'PERMISSION';
     return 'ERROR';
   }
