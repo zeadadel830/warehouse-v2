@@ -128,17 +128,16 @@
       return;
     }
     if (!S.user) {
+      /* زرار دخول صاحب الأداة مخفي تمامًا — بيظهر بس بعد ٥ دوسات على رقم النسخة */
       el.innerHTML = '<div class="sync-bar">' +
         '<div class="grow"><div class="sync-title"><span class="dot off"></span>شيتاتك على الجهاز ده بس</div>' +
-        '<div class="sync-sub">سجّل دخول بحساب جوجل عشان تفتح نفس الشيتات من أي جهاز.</div></div>' +
-        '<button class="sync-btn" id="sync-in" type="button">دخول بحساب جوجل</button>' +
-        (isOwnerUser() ? '<button class="sync-btn ghost" id="lic-admin-btn" type="button">التراخيص</button>' : '') +
-        (isOwnerEmail() ? '<button class="sync-btn ghost" id="diag-btn" type="button">تشخيص</button>' : '') +
+        '<div class="sync-sub">' + (S.ownerGesture
+          ? 'دخول صاحب الأداة بحساب جوجل.'
+          : 'مفيش حساب مربوط. الشيتات بتتحفظ على الجهاز ده.') + '</div></div>' +
+        (S.ownerGesture ? '<button class="sync-btn" id="sync-in" type="button">دخول صاحب الأداة بحساب جوجل</button>' : '') +
         '</div>';
       var b = document.getElementById('sync-in');
       if (b) b.addEventListener('click', signIn);
-      var la2 = document.getElementById('lic-admin-btn');
-      if (la2) la2.addEventListener('click', openLicAdmin);
       return;
     }
     var pendCount = Object.keys(S.pending.push || {}).length + Object.keys(S.pending.del || {}).length;
@@ -162,6 +161,28 @@
     if (la) la.addEventListener('click', openLicAdmin);
     var nb = document.getElementById('sync-now');
     if (nb) nb.addEventListener('click', function () { syncNow(); });
+  }
+
+  /* إيماءة مخفية: ٥ دوسات ورا بعض على رقم النسخة (V.xxx) بتظهر زرار دخول صاحب الأداة */
+  var GESTURE_TAPS = 0;
+  var GESTURE_LAST = 0;
+  function bindOwnerGesture() {
+    var vb = document.getElementById('vbadge');
+    if (!vb || vb.getAttribute('data-gesture') === '1') return;
+    vb.setAttribute('data-gesture', '1');
+    vb.style.cursor = 'pointer';
+    vb.addEventListener('click', function () {
+      var now = Date.now();
+      if (now - GESTURE_LAST > 3000) GESTURE_TAPS = 0;
+      GESTURE_LAST = now;
+      GESTURE_TAPS++;
+      if (GESTURE_TAPS >= 5) {
+        GESTURE_TAPS = 0;
+        S.ownerGesture = true;
+        try { sessionStorage.setItem('wh_owner_gesture', '1'); } catch (e) { void 0; }
+        paint();
+      }
+    });
   }
 
   function clock(t) {
@@ -1245,6 +1266,8 @@
     if (S.started) return;
     S.started = true;
     fillFooter();
+    try { S.ownerGesture = sessionStorage.getItem('wh_owner_gesture') === '1'; } catch (e) { S.ownerGesture = false; }
+    bindOwnerGesture();
     if (!window.firebase || !window.firebase.initializeApp) { paint(); return; }
     try {
       if (!window.firebase.apps || !window.firebase.apps.length) window.firebase.initializeApp(CFG);
@@ -1294,6 +1317,15 @@
       if (!licPhone() && !isOwnerUser()) licPaint('ask');
       S.auth.onAuthStateChanged(function (user) {
         S.user = user || null;
+        if (user && !isOwnerEmail()) {
+          /* مش صاحب الأداة: رسالة واضحة وخروج فوري */
+          try { if (window.WHDiag && window.WHDiag.add) window.WHDiag.add('دخول جوجل', 'GOOGLE_AUTH_FAILED'); } catch (e) { void 0; }
+          S.user = null;
+          setStatus('err', 'الإيميل ده مش صاحب الأداة.');
+          paint();
+          try { S.auth.signOut(); } catch (e) { void 0; }
+          return;
+        }
         if (!user) {
           if (S.unsub) { try { S.unsub(); } catch (e) { void e; } S.unsub = null; }
           setStatus('out', '');
@@ -1380,6 +1412,11 @@
   window.WHSync = {
     start: start,
     signIn: signIn,
+    ownerGesture: function () {
+      S.ownerGesture = true;
+      try { sessionStorage.setItem('wh_owner_gesture', '1'); } catch (e) { void 0; }
+      paint();
+    },
     signOut: signOut,
     syncNow: syncNow,
     status: function () { return { status: S.status, msg: S.msg, user: S.user ? S.user.email : null, lastOk: S.lastOk, index: S.index }; }

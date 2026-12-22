@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.20.53';
-  var APP_EDITS = 158;
+  var APP_VERSION = '2.20.54';
+  var APP_EDITS = 159;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -5597,6 +5597,23 @@
   /* ---------- شارة النسخة + زرار التحديث ---------- */
   function paintBadge() {
     vbadge.textContent = 'V.' + totalEdits();
+    /* الإيماءة المخفية لزرار دخول صاحب الأداة (٥ دوسات على رقم النسخة) */
+    if (!vbadge.getAttribute('data-gesture')) {
+      vbadge.setAttribute('data-gesture', '1');
+      var gTaps = 0, gLast = 0;
+      vbadge.style.cursor = 'pointer';
+      vbadge.addEventListener('click', function () {
+        var now = Date.now();
+        if (now - gLast > 3000) gTaps = 0;
+        gLast = now;
+        gTaps++;
+        if (gTaps >= 5) {
+          gTaps = 0;
+          try { sessionStorage.setItem('wh_owner_gesture', '1'); } catch (e) { void 0; }
+          if (window.WHSync && typeof window.WHSync.ownerGesture === 'function') window.WHSync.ownerGesture();
+        }
+      });
+    }
     vbadge.title = 'إجمالي التعديلات على الأداة: ' + totalEdits();
   }
 
