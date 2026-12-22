@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.20.52';
-  var APP_EDITS = 157;
+  var APP_VERSION = '2.20.53';
+  var APP_EDITS = 158;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -197,13 +197,15 @@
     'مسح من القاموس': 'DICT_DELETE',
     'قراءة صفحة من الطلبية': 'ORDER_PDF_PAGE',
     'مزامنة/دخول': 'SYNC',
+    'دخول جوجل': 'AUTH',
     'مزامنة': 'SYNC'
   };
 
   /* أكواد الأخطاء المسموح بيها بس */
   var DIAG_ERRS = {
     MODEL_503: 1, RATE_LIMIT: 1, NOT_FOUND: 1, TIMEOUT: 1, NETWORK: 1,
-    PARSE_FAILED: 1, STORAGE: 1, PERMISSION: 1, ERROR: 1, UNKNOWN: 1
+    PARSE_FAILED: 1, STORAGE: 1, PERMISSION: 1, ERROR: 1, UNKNOWN: 1,
+    GOOGLE_AUTH_FAILED: 1
   };
 
   function diagIsOwner() {

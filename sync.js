@@ -14,6 +14,7 @@
      عشان بيانات العميل ما تروحش لمشروع زياد. */
   var BUILTIN_HOSTS = ['zeadadel830.github.io', 'localhost', '127.0.0.1'];
   var CFG_KEY = 'wh_fb_cfg_v1';
+  var AUTH_REDIRECT_KEY = 'wh_auth_redirect';
 
   var BUILTIN_CFG = {
     apiKey: 'AIzaSyBt2CF8_x9SE5vLo4oODKZ7lQ_KAZbAQ5M',
@@ -744,18 +745,27 @@
         var opts = {
           client_id: gisClientId(),
           scope: GIS_SCOPE,
-          ux_mode: isMobileLike() ? 'redirect' : 'popup',
+          /* نافذة على كل المنصات — التحويل على iOS Safari بيضيع الجلسة (تقسيم التخزين) */
+          ux_mode: 'popup',
           callback: function (r) {
             clearTimeout(to);
             if (!r || !r.access_token) { reject(new Error('GIS_NO_TOKEN')); return; }
             signInWithGoogleToken(r.access_token).then(resolve, reject);
+          },
+          error_callback: function () {
+            clearTimeout(to);
+            reject(new Error('GIS_POPUP_FAILED'));
           }
         };
-        if (isMobileLike()) opts.redirect_uri = location.origin + location.pathname;
-        /* لو نافذة جوجل علّقت (إعدادات ناقصة مثلًا) منستناش للأبد */
-        var to = setTimeout(function () { reject(new Error('GIS_NO_TOKEN')); }, 6000);
+        /* مهلة واقعية: المستخدم محتاج وقت يختار حسابه — ٦ ثواني كانت بتقطع الدخول */
+        var to = setTimeout(function () { reject(new Error('GIS_TIMEOUT')); }, 120000);
         var tc = window.google.accounts.oauth2.initTokenClient(opts);
-        tc.requestAccessToken();
+        try {
+          tc.requestAccessToken();
+        } catch (e) {
+          clearTimeout(to);
+          reject(new Error('GIS_REQUEST_FAILED'));
+        }
       });
     });
   }
@@ -765,14 +775,23 @@
     var auth = S.auth;
     var provider = new window.firebase.auth.GoogleAuthProvider();
     provider.setCustomParameters({ prompt: 'select_account' });
-    if (isMobileLike()) return auth.signInWithRedirect(provider);
+    /* نافذة الأول حتى على الموبايل: التحويل هو اللي بيرجع صفحة فاضية على iOS */
     return auth.signInWithPopup(provider).catch(function (e) {
       var code = (e && e.code) || '';
-      if (/popup-blocked|operation-not-supported|cancelled-popup-request|web-storage-unsupported/i.test(code)) {
+      if (/popup-blocked|operation-not-supported|web-storage-unsupported|cancelled-popup-request|auth\/internal-error/i.test(code)) {
+        /* آخر حل: تحويل، وبنسجّل إننا جرّبناه عشان لو رجع من غير جلسة نقول له */
+        try { localStorage.setItem(AUTH_REDIRECT_KEY, String(Date.now())); } catch (e2) { void 0; }
         return auth.signInWithRedirect(provider);
       }
       throw e;
     });
+  }
+
+  function authLogFail(why) {
+    try {
+      if (window.WHDiag && window.WHDiag.add) window.WHDiag.add('دخول جوجل', 'GOOGLE_AUTH_FAILED');
+    } catch (e) { void 0; }
+    void why;
   }
 
   function signIn() {
@@ -785,17 +804,45 @@
 
     keep.catch(function () { /* لو المتصفح رفض، بنكمل عادي */ }).then(function () {
       return gisSignIn().catch(function (e) {
-        /* لو جوجل المباشر ما اشتغلش (زي origin مش مسجّل) بنروح للطريقة القديمة */
+        /* لو جوجل المباشر ما اشتغلش (نافذة مقفولة / origin مش مسجّل) بنروح للطريقة القديمة */
         if (S.user) return null;
         return legacySignIn().catch(function (e2) { throw e2 || e; });
       });
     }).then(function () {
-      if (S.user) { setStatus('ok', 'تم تسجيل الدخول · دوس «اضغط للمزامنة»'); paint(); return; }
-      if (S.status === 'busy') { setStatus('err', 'الدخول مكملش. جرّب تاني.'); paint(); }
+      if (S.user) {
+        try { localStorage.removeItem(AUTH_REDIRECT_KEY); } catch (e) { void 0; }
+        setStatus('ok', 'تم تسجيل الدخول · دوس «اضغط للمزامنة»');
+        paint();
+        ownerOnlyNotice();
+        return;
+      }
+      if (S.status === 'busy') {
+        authLogFail('no-user');
+        setStatus('err', 'الدخول مكملش — اضغط «دخول بحساب جوجل» تاني، ولو اتكرر جرّب من متصفح تاني.');
+        paint();
+      }
     }).catch(function (e) {
-      setStatus('err', msgOf(e));
+      authLogFail(e && e.message);
+      setStatus('err', 'الدخول مكملش (' + authErrText(e) + ') — جرّب تاني.');
       paint();
     });
+  }
+
+  /* رسالة واضحة بدل ما الصفحة تفضل ساكتة */
+  function authErrText(e) {
+    var code = String((e && (e.code || e.message)) || '');
+    if (/popup-closed|cancelled-popup|GIS_NO_TOKEN/i.test(code)) return 'نافذة جوجل اتقفلت قبل ما تختار الحساب';
+    if (/popup-blocked/i.test(code)) return 'المتصفح منع نافذة جوجل — اسمح بالنوافذ وجرّب تاني';
+    if (/network/i.test(code)) return 'مشكلة في الاتصال';
+    if (/GIS_LOAD|GIS_POPUP_FAILED|GIS_REQUEST_FAILED/i.test(code)) return 'جوجل محمّلتش على المتصفح ده';
+    return 'سبب غير معروف';
+  }
+
+  /* لو اللي دخل مش صاحب الأداة ومش مرخّص — نقول له بصراحة */
+  function ownerOnlyNotice() {
+    if (isOwnerUser()) return;
+    if (licPhone()) return;
+    setTimeout(function () { licPaint('ask', 'الإيميل ده مش صاحب الأداة — لو انت مشترك، فعّل برقمك وكود التفعيل.'); }, 400);
   }
 
   function signOut() {
@@ -1222,11 +1269,23 @@
     S.auth.getRedirectResult().then(function (res) {
       if (res && res.user) {
         S.user = res.user;
+        try { localStorage.removeItem(AUTH_REDIRECT_KEY); } catch (e) { void 0; }
         setStatus('ok', 'تم تسجيل الدخول · دوس «اضغط للمزامنة»');
+        paint();
+        return;
+      }
+      /* رجعنا من تحويل جوجل من غير جلسة: مانسيبش الصفحة ساكتة */
+      var at = 0;
+      try { at = Number(localStorage.getItem(AUTH_REDIRECT_KEY) || 0); } catch (e) { at = 0; }
+      try { localStorage.removeItem(AUTH_REDIRECT_KEY); } catch (e) { void 0; }
+      if (at && (Date.now() - at) < 10 * 60 * 1000) {
+        authLogFail('redirect-empty');
+        setStatus('err', 'الدخول مكملش — جوجل رجّعك من غير جلسة. اضغط «دخول بحساب جوجل» تاني.');
         paint();
       }
     }).catch(function (e) {
-      setStatus('err', msgOf(e));
+      authLogFail(e && e.message);
+      setStatus('err', 'الدخول مكملش — اضغط «دخول بحساب جوجل» تاني.');
       paint();
     });
 
