@@ -135,6 +135,7 @@
       var licensed = false;
       try { licensed = !!licPhone(); } catch (e) { licensed = false; }
       var subTxt = 'مفيش حساب مربوط. الشيتات بتتحفظ على الجهاز ده.';
+      var subCls = '';
       var btnHtml = '';
       if (S.ownerGesture) {
         subTxt = 'دخول صاحب الأداة.';
@@ -150,14 +151,20 @@
           '<button class="sync-btn" id="em-go" type="button">دخول بالإيميل والباسورد</button>' +
           '</div>';
       }
+      if (S.status === 'err' && S.msg) { subTxt = S.msg; subCls = ' err'; }
       el.innerHTML = '<div class="sync-bar">' +
         '<div class="grow"><div class="sync-title"><span class="dot off"></span>شيتاتك على الجهاز ده بس</div>' +
-        '<div class="sync-sub">' + subTxt + '</div></div>' +
+        '<div class="sync-sub' + subCls + '">' + esc(subTxt) + '</div></div>' +
         btnHtml +
         '</div>';
       var b = document.getElementById('sync-in');
       if (b) b.addEventListener('click', signIn);
       var eg = document.getElementById('em-go');
+      var pwin = document.getElementById('em-pass');
+      if (pwin) {
+        if (EM_PW) pwin.value = EM_PW;
+        pwin.addEventListener('input', function () { EM_PW = pwin.value; });
+      }
       if (eg) eg.addEventListener('click', function () {
         var em = document.getElementById('em-email');
         var pw = document.getElementById('em-pass');
@@ -870,32 +877,33 @@
   }
 
   /* دخول بالإيميل والباسورد (مسار صاحب الأداة — من غير جوجل) */
-  function signInEmail(email, pass) {
+  function signInEmail(email, pass, onMsg) {
+    var say = function (st, m) {
+      setStatus(st, m);
+      if (onMsg) { try { onMsg(st, m); } catch (e) { void 0; } }
+    };
     var em = String(email || '').trim().toLowerCase();
     var pw = String(pass || '');
-    if (!em || pw.length < 6) { setStatus('err', 'اكتب الإيميل والباسورد (٦ حروف على الأقل).'); paint(); return; }
-    setStatus('busy', 'بنسجّل الدخول…');
-    paint();
+    if (!em || pw.length < 6) { say('err', 'اكتب الإيميل والباسورد (٦ حروف على الأقل).'); return; }
+    say('busy', 'بنسجّل الدخول…');
     var keep = S.auth.setPersistence
       ? S.auth.setPersistence(window.firebase.auth.Auth.Persistence.LOCAL)
       : Promise.resolve();
     keep.catch(function () { void 0; }).then(function () {
       return S.auth.signInWithEmailAndPassword(em, pw);
     }).then(function (res) {
-      return afterEmailAuth(res && res.user);
+      return afterEmailAuth(res && res.user, onMsg);
     }).catch(function (e) {
       var code = String((e && e.code) || '');
       if (/user-not-found/i.test(code) && em === OWNER_EMAIL) {
         /* أول مرة: نعمل حساب صاحب الأداة بنفس الباسورد */
-        setStatus('busy', 'بنعمل حساب صاحب الأداة…');
-        paint();
+        say('busy', 'بنعمل حساب صاحب الأداة…');
         return S.auth.createUserWithEmailAndPassword(em, pw).then(function (res) {
-          return afterEmailAuth(res && res.user);
+          return afterEmailAuth(res && res.user, onMsg);
         });
       }
       authLogFail(code);
-      setStatus('err', 'الدخول مكملش (' + emailErrText(code) + ')');
-      paint();
+      say('err', 'الدخول مكملش (' + emailErrText(code) + ')');
     });
   }
 
@@ -912,19 +920,22 @@
   }
 
   /* بعد الدخول: لو الإيميل مش متأكد، نبعت إيميل تأكيد ونقول له */
-  function afterEmailAuth(user) {
+  function afterEmailAuth(user, onMsg) {
+    var say = function (st, m) {
+      setStatus(st, m);
+      if (onMsg) { try { onMsg(st, m); } catch (e) { void 0; } }
+    };
     S.user = user || null;
-    if (!user) { setStatus('err', 'الدخول مكملش'); paint(); return; }
+    if (!user) { say('err', 'الدخول مكملش'); return; }
     if (user.emailVerified === false) {
-      setStatus('err', 'بعتنا إيميل تأكيد على ' + String(user.email || '') + ' — افتح اللينك وبعدها دخل تاني.');
-      paint();
+      say('err', 'بعتنا إيميل تأكيد على ' + String(user.email || '') + ' — افتح اللينك وبعدها دخل تاني.');
       try {
         user.sendEmailVerification().catch(function () { void 0; });
       } catch (e) { void 0; }
       return;
     }
-    setStatus('ok', 'تم تسجيل الدخول · دوس «اضغط للمزامنة»');
-    paint();
+    EM_PW = '';
+    say('ok', 'تم تسجيل الدخول · دوس «اضغط للمزامنة»');
   }
 
   function authLogFail(why) {
@@ -1050,6 +1061,9 @@
 
   /* ---------- الترخيص (تفعيل برقم الموبايل) ---------- */
   var OWNER_EMAIL = 'zeadadel830@gmail.com'; /* حساب جوجل الموثق للمالك — التحقق الحقيقي في قواعد Firestore */
+  /* لينك المالك: ?owner=1 أو #owner — يفتح دخول الإيميل والباسورد من غير شاشة الترخيص */
+  var OWNER_MODE = /(?:[?&#])owner=1(?:&|#|$)/.test(String(location.search || '') + String(location.hash || ''));
+  var EM_PW = ''; /* الباسورد المكتوب — عشان ما يتمسحش لما الشريط يعيد الرسم */
   var SUPPORT_WA = '201091555008'; /* رقم التواصل للدعم — للتواصل بس، مش صلاحية */
   var LIC_KEY = 'lic_v1';
   var DEV_KEY = 'dev_id_v1';
@@ -1147,8 +1161,48 @@
     return el;
   }
 
+  /* دخول صاحب الأداة بالإيميل والباسورد جوه شاشة الترخيص (لينك المالك أو ٥ دوسات على 📱) */
+  function licOwnerForm() {
+    licCard('<div class="lic-ico">🔑</div>' +
+      '<h2>دخول صاحب الأداة</h2>' +
+      '<p>الإيميل والباسورد بتاع حساب صاحب الأداة.</p>' +
+      '<input class="input plain" id="lic-em" type="email" inputmode="email" autocomplete="username" value="' + esc(OWNER_EMAIL) + '" />' +
+      '<input class="input plain" id="lic-pw" type="password" autocomplete="current-password" placeholder="الباسورد" style="margin-top:8px" />' +
+      '<div id="lic-res" class="small muted" style="min-height:18px"></div>' +
+      '<button class="lic-btn" id="lic-own-go" type="button">دخول</button>' +
+      '<button class="lic-btn ghost" id="lic-back" type="button">رجوع</button>');
+    var em = document.getElementById('lic-em');
+    var pw = document.getElementById('lic-pw');
+    var res = document.getElementById('lic-res');
+    if (pw) {
+      if (EM_PW) pw.value = EM_PW;
+      pw.addEventListener('input', function () { EM_PW = pw.value; });
+    }
+    var go = function () {
+      var e2 = em ? em.value : '';
+      var p2 = pw ? pw.value : '';
+      EM_PW = p2;
+      signInEmail(e2, p2, function (st, m) {
+        if (!res) return;
+        res.className = 'small ' + (st === 'err' ? 'err' : 'muted');
+        res.textContent = m || '';
+      });
+    };
+    document.getElementById('lic-own-go').addEventListener('click', go);
+    if (pw) pw.addEventListener('keydown', function (e) { if (e.key === 'Enter') go(); });
+    document.getElementById('lic-back').addEventListener('click', function () { licPaint('ask'); });
+  }
+
   /* شاشة إدخال الرقم / شاشة القفل */
   function licPaint(state, msg) {
+    if (OWNER_MODE) {
+      /* لينك المالك: مفيش شاشة ترخيص خالص */
+      if (state === 'ok') {
+        var og = document.getElementById('lic-gate');
+        if (og && og.parentNode) og.parentNode.removeChild(og);
+      }
+      return;
+    }
     if (state === 'ok') {
       var old = document.getElementById('lic-gate');
       if (old && old.parentNode) old.parentNode.removeChild(old);
@@ -1164,7 +1218,6 @@
         '<input class="input plain" id="lic-code" inputmode="numeric" placeholder="كود التفعيل (أول مرة بس)" autocomplete="off" style="margin-top:8px" />' +
         '<div id="lic-res" class="small muted" style="min-height:18px"></div>' +
         '<button class="lic-btn" id="lic-go" type="button">دخول</button>' +
-        '<button class="lic-btn ghost" id="lic-owner" type="button">دخول صاحب الأداة بحساب جوجل</button>' +
         '<a class="lic-btn wa" id="lic-wa" href="' + waHref(ph) + '" target="_blank" rel="noopener" ' +
           'style="display:block;text-align:center;text-decoration:none;background:#25d366;color:#fff;line-height:1.6">تواصل مع مصمم التطبيق</a>');
       var inp = document.getElementById('lic-phone');
@@ -1177,8 +1230,19 @@
         licCheck(v, String((codeInp && codeInp.value) || '').trim());
       }
       document.getElementById('lic-go').addEventListener('click', go);
-      var ob = document.getElementById('lic-owner');
-      if (ob) ob.addEventListener('click', function () { signIn(); });
+      /* ٥ دوسات على أيقونة 📱 = طريق احتياطي لدخول صاحب الأداة (مفيش زرار ظاهر) */
+      var ic = document.querySelector('#lic-gate .lic-ico');
+      if (ic) {
+        var taps = 0, lastTap = 0;
+        ic.style.cursor = 'pointer';
+        ic.addEventListener('click', function () {
+          var t = Date.now();
+          if (t - lastTap > 3000) taps = 0;
+          lastTap = t;
+          taps++;
+          if (taps >= 5) { taps = 0; licOwnerForm(); }
+        });
+      }
       inp.addEventListener('keydown', function (e) { if (e.key === 'Enter') go(); });
       try { inp.focus(); } catch (e) { void e; }
       return;
@@ -1400,6 +1464,7 @@
     S.started = true;
     fillFooter();
     try { S.ownerGesture = sessionStorage.getItem('wh_owner_gesture') === '1'; } catch (e) { S.ownerGesture = false; }
+    if (OWNER_MODE) { S.ownerGesture = true; try { sessionStorage.setItem('wh_owner_gesture', '1'); } catch (e) { void 0; } }
     bindOwnerGesture();
     if (!window.firebase || !window.firebase.initializeApp) { paint(); return; }
     try {
@@ -1447,7 +1512,10 @@
 
     Promise.all([loadIndex(), loadPending()]).then(function () {
       paint();
-      if (!licPhone() && !isOwnerUser()) licPaint('ask');
+      if (!licPhone() && !isOwnerUser() && !OWNER_MODE) licPaint('ask');
+      if (OWNER_MODE) {
+        setTimeout(function () { if (!S.user) licOwnerForm(); }, 1200);
+      }
       S.auth.onAuthStateChanged(function (user) {
         S.user = user || null;
         if (user && !isOwnerEmail() && !licPhone()) {
