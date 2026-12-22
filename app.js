@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.20.61';
-  var APP_EDITS = 166;
+  var APP_VERSION = '2.20.62';
+  var APP_EDITS = 167;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -4918,6 +4918,20 @@
                 blocks = res.blocks;
                 var rows = blkTextItems(res.rows, n);
                 if (rows) out[n] = rows;
+                try {
+                  var dbg = (window.__pdfdbg = window.__pdfdbg || { file: file.name, pages: [] });
+                  var built = [];
+                  try { built = P.buildItems(res.rows) || []; } catch (e2) { built = []; }
+                  var good = built.filter(function (x) {
+                    return x && x.name && x.price !== null && x.price !== undefined &&
+                      x.discount !== null && x.discount !== undefined;
+                  });
+                  dbg.pages.push({ p: n, items: its.length, rows: (res.rows || []).length, built: built.length,
+                    good: good.length, blocks: (blocks || []).length,
+                    sample: (res.rows || []).slice(0, 3),
+                    firstItems: its.slice(0, 8).map(function (i) { return String(i.str).slice(0, 18) + '@' + Math.round(i.x) + ',' + Math.round(i.y); }) });
+                  try { localStorage.setItem('pdfdbg:v1', JSON.stringify(dbg.pages.slice(0, 8))); } catch (e3) { void 0; }
+                } catch (e4) { void 0; }
                 return step(n + 1);
               }).catch(function () { return step(n + 1); });
             }
