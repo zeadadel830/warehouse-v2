@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.20.60';
-  var APP_EDITS = 165;
+  var APP_VERSION = '2.20.61';
+  var APP_EDITS = 166;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -4894,6 +4894,59 @@
     });
   }
 
+  /* طبقة النص في PDF: لو الصفحة نصها سليم بنقراها على طول من غير ما نبعت صورة للسيرفر.
+     بيرجّع خريطة: رقم الصفحة => صفوف جاهزة (الصفحة مش بتتحط لو النص مش مفهوم). */
+  function blkPdfTextPages(file, fromPage, count) {
+    return blkLoadPdf().then(function (lib) {
+      return new Promise(function (resolve, reject) {
+        var fr = new FileReader();
+        fr.onload = function () {
+          lib.getDocument({ data: new Uint8Array(fr.result) }).promise.then(function (doc) {
+            var start = Math.max(1, fromPage || 1);
+            var total = Math.min(doc.numPages, start + (count || BLOCKS_MAX_PAGES) - 1);
+            var out = {};
+            var blocks = null;
+            function step(n) {
+              if (n > total) return resolve(out);
+              return doc.getPage(n).then(function (page) {
+                return page.getTextContent();
+              }).then(function (tc) {
+                var its = (tc.items || []).map(function (i) {
+                  return { str: i.str, x: i.transform[4], y: i.transform[5] };
+                });
+                var res = P.pdfRowsFromItems(its, blocks);
+                blocks = res.blocks;
+                var rows = blkTextItems(res.rows, n);
+                if (rows) out[n] = rows;
+                return step(n + 1);
+              }).catch(function () { return step(n + 1); });
+            }
+            return step(start);
+          }).catch(reject);
+        };
+        fr.onerror = function () { reject(new Error('مش قادر أقرا الملف')); };
+        fr.readAsArrayBuffer(file);
+      });
+    }).catch(function () { return {}; });
+  }
+
+  /* فلتر أمان: صفوف طبقة النص بتتقبل بس لو أغلبها كامل (اسم + سعر + خصم) */
+  function blkTextItems(rows, pageNo) {
+    if (!rows || !rows.length) return null;
+    var its = [];
+    try { its = P.buildItems(rows) || []; } catch (e) { return null; }
+    if (!its.length) return null;
+    var good = its.filter(function (x) {
+      return x && x.name && x.price !== null && x.price !== undefined &&
+        x.discount !== null && x.discount !== undefined;
+    });
+    if (!good.length) return null;
+    if (good.length < Math.ceil(its.length * 0.6)) return null;
+    return good.map(function (x) {
+      return { item_name: x.name, price: x.price, discount: x.discount, block: 0, page_number: pageNo };
+    });
+  }
+
   var BLK_STORE_KEY = 'whBlocksPartial:v1';
 
   function blkFp(file) {
@@ -5124,9 +5177,16 @@
     var pagesP = isPdf
       ? (retryPages ? blkPdfPages(file, retryPages) : blkPdfToImages(file, startPage, BLOCKS_MAX_PAGES))
       : blkImageFromFile(file).then(function (p) { return { pages: p, totalPages: 1 }; });
+    /* مسار سريع: صفحات PDF اللي نصها سليم مش بتبعت للسيرفر خالص */
+    var textMapP = isPdf
+      ? (retryPages ? Promise.resolve({}) : blkPdfTextPages(file, startPage, BLOCKS_MAX_PAGES))
+      : Promise.resolve({});
+    var textMap = {};
 
     var corpusInfo = null;
-    blkPrepareCorpus().then(function (ci) { corpusInfo = ci; stage = 'بنجهّز الصفحات…'; return pagesP; }).then(function (res) {
+    blkPrepareCorpus().then(function (ci) { corpusInfo = ci; stage = 'بنجهّز الصفحات…'; return Promise.all([pagesP, textMapP]); }).then(function (both) {
+      var res = both[0];
+      textMap = both[1] || {};
       var pages = res.pages;
       /* نكمل بنفس الموديل المحفوظ — عشان إعادة المحاولة متغيّرش الموديل */
       var pinnedModel = (saved && saved.model) ? String(saved.model) : null;
@@ -5141,7 +5201,12 @@
         var pnum = pages[i].page;
         stage = 'بنقرا صفحة ' + arNum(pnum) + '…' + (double ? ' (قراءتين)' : '');
         var tPage = Date.now();
-        function one() { return blkPostPageAny(pages[i].dataUrl, pinnedModel); }
+        var textRows = textMap[pnum];
+        function one() {
+          /* طبقة النص سليمة؟ مفيش داعي نبعت صورة الصفحة للسيرفر */
+          if (textRows && textRows.length) return Promise.resolve({ items: textRows, model: 'نص PDF' });
+          return blkPostPageAny(pages[i].dataUrl, pinnedModel);
+        }
         var readsP = one().then(function (r1) {
           if (!double) return [r1];
           stage = 'بنقرا صفحة ' + arNum(pnum) + ' تاني (قراءة ٢ من ٢)…';
@@ -5152,7 +5217,9 @@
         });
         return readsP.then(function (reads) {
           var body = reads[0];
-          if (!pinnedModel && body && body.model) { pinnedModel = String(body.model); modelsUsed.push(pinnedModel); }
+          if (body && body.model === 'نص PDF') {
+            if (modelsUsed.indexOf('نص PDF') < 0) modelsUsed.push('نص PDF');
+          } else if (!pinnedModel && body && body.model) { pinnedModel = String(body.model); modelsUsed.push(pinnedModel); }
           var got = (body.items || []).length;
           if (!got) {
             /* صفحة رجعت صفر أصناف = فاشلة، مش مقروءة */
