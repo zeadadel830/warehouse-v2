@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.20.63';
-  var APP_EDITS = 168;
+  var APP_VERSION = '2.20.64';
+  var APP_EDITS = 169;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -4897,6 +4897,9 @@
   /* طبقة النص في PDF: لو الصفحة نصها سليم بنقراها على طول من غير ما نبعت صورة للسيرفر.
      بيرجّع خريطة: رقم الصفحة => صفوف جاهزة (الصفحة مش بتتحط لو النص مش مفهوم). */
   function blkPdfTextPages(file, fromPage, count) {
+    /* V.283: مسار النص متوقف مؤقتًا — القراءة المحلية بتعمل صفوف صح بس دورة القراءة بتتعلّق بعد أول ٥ صفحات.
+       لحد ما يتصلح، بنرجع للسيرفر زي الأول عشان مفيش نسخة مكسورة تشتغل. */
+    if (!window.__pdfTextOn) return Promise.resolve({});
     return blkLoadPdf().then(function (lib) {
       return new Promise(function (resolve, reject) {
         var fr = new FileReader();
