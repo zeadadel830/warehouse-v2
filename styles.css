@@ -580,3 +580,21 @@ table.ord .ord-nm { font-weight: 700; }
 .offer-chip.end { background: #fdecea; color: #a4483c; }
 .offer-chip.wait { background: #eef2f7; color: #4a5568; }
 .offer-chip.force { background: #e9f5f0; color: #0f6b5a; }
+
+/* صندوق التشخيص (للمالك بس) */
+.diag-box {
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 46vh;
+  overflow: auto;
+  font-size: 13px;
+  line-height: 1.8;
+  background: #f5f6f8;
+  border: 1px solid #e3e5ea;
+  border-radius: 12px;
+  padding: 10px 12px;
+  margin: 8px 0;
+  text-align: right;
+  direction: rtl;
+  font-family: inherit;
+}

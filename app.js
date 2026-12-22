@@ -150,11 +150,103 @@
 
   /* رسالة فشل موحدة: عنوان + شرح عربي + التفاصيل التقنية */
   function reportFailure(where, err) {
+    diagAdd(where, (err && (err.message || err.name)) ? String(err.message || err.name) : '');
     var msg = (err && err.message) ? String(err.message) : '';
     /* أي رسالة فيها لاتيني أو كود خطأ تتشال — تتحول لجملة عربية واحدة */
     if (!msg || /[A-Za-z]{2,}/.test(msg)) msg = 'حصل خطأ غير متوقع في الخطوة دي — جرّب تاني، ولو اتكرر بلّغني.';
     showError('فشل: ' + where, msg, '');
   }
+
+  /* ---------- تشخيص: آخر الأخطاء على الجهاز (للمالك بس) ---------- */
+  var DIAG_KEY = 'wh_diag:v1';
+  var DIAG_MAX = 20;
+  var OWNER_EMAIL_APP = 'zeadadel830@gmail.com';
+
+  function diagIsOwner() {
+    try {
+      var st = (window.WHSync && typeof window.WHSync.status === 'function') ? window.WHSync.status() : null;
+      return !!(st && String(st.user || '').toLowerCase() === OWNER_EMAIL_APP);
+    } catch (e) { return false; }
+  }
+
+  /* تنظيف: سطر واحد، من غير أرقام (أسعار/كميات) — أسماء عمليات وأخطاء بس */
+  function diagClean(s) {
+    var t = String(s === null || s === undefined ? '' : s).replace(/[\r\n\t]+/g, ' ');
+    t = t.replace(/[0-9\u0660-\u0669]+(?:[.,][0-9\u0660-\u0669]+)?/g, '#');
+    t = t.replace(/\s+/g, ' ').trim();
+    return t.slice(0, 140);
+  }
+
+  function diagList() {
+    try {
+      var a = JSON.parse(localStorage.getItem(DIAG_KEY) || '[]');
+      return Array.isArray(a) ? a : [];
+    } catch (e) { return []; }
+  }
+
+  function diagSave(list) {
+    try { localStorage.setItem(DIAG_KEY, JSON.stringify((list || []).slice(0, DIAG_MAX))); } catch (e) { void 0; }
+  }
+
+  function diagAdd(op, msg) {
+    try {
+      var list = diagList();
+      list.unshift({
+        t: Date.now(),
+        op: diagClean(op || 'عملية').slice(0, 40) || 'عملية',
+        msg: diagClean(msg) || 'خطأ من غير رسالة',
+        on: (navigator.onLine === false ? 'offline' : 'online')
+      });
+      diagSave(list);
+    } catch (e) { void 0; }
+  }
+
+  function diagText() {
+    var list = diagList();
+    var lines = ['تشخيص أداة المخازن'];
+    lines.push('الاتصال: ' + (navigator.onLine === false ? 'مفيش نت' : 'متصل'));
+    lines.push('أخطاء محفوظة: ' + arNum(list.length));
+    if (!list.length) lines.push('مفيش أخطاء محفوظة.');
+    list.forEach(function (x, i) {
+      var d = new Date(x.t);
+      var hh = ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2);
+      var dd = d.getDate() + '/' + (d.getMonth() + 1);
+      lines.push(arNum(i + 1) + ') ' + dd + ' ' + hh + ' · ' + String(x.op || '') +
+        ' · ' + (x.on === 'offline' ? 'من غير نت' : 'متصل') + ' · ' + String(x.msg || ''));
+    });
+    return lines.join('\n');
+  }
+
+  function diagOpen() {
+    if (!diagIsOwner()) return;
+    clearModals();
+    var wrap = document.createElement('div');
+    wrap.className = 'sheet';
+    wrap.innerHTML = '<div class="sheet-card" role="dialog" aria-modal="true">' +
+      '<div class="sheet-title">تشخيص</div>' +
+      '<pre class="diag-box" id="diag-box"></pre>' +
+      '<div class="btn-row">' +
+      '<button class="btn" id="diag-copy" type="button">انسخ التشخيص</button>' +
+      '<button class="btn soft" id="diag-close" type="button">إغلاق</button>' +
+      '</div></div>';
+    modalRoot.appendChild(wrap);
+    var box = wrap.querySelector('#diag-box');
+    if (box) box.textContent = diagText();
+    var cp = wrap.querySelector('#diag-copy');
+    if (cp) cp.addEventListener('click', function () {
+      copyText(diagText()).then(function () { toast('اتنسخ التشخيص'); }, function () { toast('مقدرتش أنسخ', true); });
+    });
+    var cl = wrap.querySelector('#diag-close');
+    if (cl) cl.addEventListener('click', function () { if (wrap.parentNode) wrap.parentNode.removeChild(wrap); });
+  }
+
+  window.WHDiag = { add: diagAdd, list: diagList, open: diagOpen, text: diagText };
+
+  /* الزرار بيترسم في شريط المزامنة (sync.js) — بنمسكه من هنا بالـid */
+  document.addEventListener('click', function (e) {
+    var t = e.target;
+    if (t && t.id === 'diag-btn') { e.preventDefault(); diagOpen(); }
+  });
 
   function confirmDialog(title, text, yesLabel, noLabel) {
     return new Promise(function (resolve) {
@@ -5048,6 +5140,7 @@
           });
           return step(i + 1);
         }).catch(function (e) {
+          diagAdd('قراءة صفحة من الطلبية', (e && (e.message || e.name)) ? String(e.message || e.name) : '');
           failedPages.push({ page: pages[i].page, msg: String((e && e.message) || e) });
           return step(i + 1);
         });

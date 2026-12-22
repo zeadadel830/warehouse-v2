@@ -132,6 +132,7 @@
         '<div class="sync-sub">سجّل دخول بحساب جوجل عشان تفتح نفس الشيتات من أي جهاز.</div></div>' +
         '<button class="sync-btn" id="sync-in" type="button">دخول بحساب جوجل</button>' +
         (isOwnerUser() ? '<button class="sync-btn ghost" id="lic-admin-btn" type="button">التراخيص</button>' : '') +
+        (isOwnerEmail() ? '<button class="sync-btn ghost" id="diag-btn" type="button">تشخيص</button>' : '') +
         '</div>';
       var b = document.getElementById('sync-in');
       if (b) b.addEventListener('click', signIn);
@@ -151,6 +152,8 @@
       '<button class="sync-btn" id="sync-now" type="button">اضغط للمزامنة</button>' +
       (isOwnerUser()
         ? '<button class="sync-btn ghost" id="lic-admin-btn" type="button">التراخيص</button>' : '') +
+      (isOwnerEmail()
+        ? '<button class="sync-btn ghost" id="diag-btn" type="button">تشخيص</button>' : '') +
       '<button class="sync-btn ghost" id="sync-out" type="button">خروج</button></div>';
     var o = document.getElementById('sync-out');
     if (o) o.addEventListener('click', signOut);
@@ -169,6 +172,9 @@
   function setStatus(st, msg) {
     S.status = st;
     if (msg !== undefined) S.msg = msg;
+    if (st === 'err') {
+      try { if (window.WHDiag && window.WHDiag.add) window.WHDiag.add('مزامنة/دخول', String(msg || S.msg || '')); } catch (e) { void 0; }
+    }
     if (st === 'ok') S.lastOk = now();
     paint();
   }
@@ -884,6 +890,11 @@
   function licPhone() { var c = licCacheGet(); return c ? c.phone : ''; }
   /* المالك بقى من مستند admins/{uid} في السيرفر. القواعد هي اللي بتحمي فعليًا،
      والفحص ده للواجهة بس. لو المستند لسه مااتعملش، بنعتمد على حساب جوجل الموثق (bootstrap مؤقت). */
+  /* المالك الحقيقي بس (بالإيميل) — زرار التشخيص بيظهر له هو بس */
+  function isOwnerEmail() {
+    return !!(S.user && String(S.user.email || '').toLowerCase() === OWNER_EMAIL);
+  }
+
   function isOwnerUser() {
     if (!S.user) return false;
     if (S.isAdmin === true) return true;

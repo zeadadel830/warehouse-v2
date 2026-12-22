@@ -1,0 +1,66 @@
+pwd=/home/runner/work/warehouse-v2/warehouse-v2
+total 2056
+drwxr-xr-x 9 runner runner   4096 Dec 22 14:41 .
+drwxr-xr-x 3 runner runner   4096 Dec 22 14:41 ..
+drwxr-xr-x 7 runner runner   4096 Dec 22 14:41 .git
+drwxr-xr-x 3 runner runner   4096 Dec 22 14:41 .github
+-rw-r--r-- 1 runner runner   2778 Dec 22 14:41 DIAG-v267.txt
+-rw-r--r-- 1 runner runner   2783 Dec 22 14:41 DIAG-v268.txt
+-rw-r--r-- 1 runner runner   2900 Dec 22 14:41 DIAG-v269.txt
+-rw-r--r-- 1 runner runner     48 Dec 22 14:41 DIAG-v270.txt
+-rw-r--r-- 1 runner runner    286 Dec 22 14:41 README.md
+-rw-r--r-- 1 runner runner 250242 Dec 22 14:41 android-src-v2.tar.gz.b64
+-rw-r--r-- 1 runner runner  62080 Dec 22 14:41 android-src.part1.b64
+-rw-r--r-- 1 runner runner  62080 Dec 22 14:41 android-src.part2.b64
+-rw-r--r-- 1 runner runner  62080 Dec 22 14:41 android-src.part3.b64
+-rw-r--r-- 1 runner runner  62080 Dec 22 14:41 android-src.part4.b64
+-rw-r--r-- 1 runner runner 186240 Dec 22 14:41 android-src.tar.gz.b64
+drwxr-xr-x 4 runner runner   4096 Dec 22 14:41 apk
+drwxr-xr-x 4 runner runner   4096 Dec 22 14:41 apk-tools
+-rw-r--r-- 1 runner runner 266248 Dec 22 14:41 app-bk.js
+-rw-r--r-- 1 runner runner 266469 Dec 22 14:41 app-bk2.js
+-rw-r--r-- 1 runner runner 266861 Dec 22 14:41 app-bk3.js
+-rw-r--r-- 1 runner runner 280362 Dec 22 14:41 app.js
+-rw-r--r-- 1 runner runner   7181 Dec 22 14:41 appsscript-Code.gs
+-rw-r--r-- 1 runner runner   9824 Dec 22 14:41 appsscript-Code.v2.gs
+-rw-r--r-- 1 runner runner   1854 Dec 22 14:41 bk-preview.html
+-rw-r--r-- 1 runner runner   1855 Dec 22 14:41 bk-preview2.html
+-rw-r--r-- 1 runner runner   1855 Dec 22 14:41 bk-preview3.html
+-rw-r--r-- 1 runner runner    212 Dec 22 14:41 capacitor.config.json
+-rw-r--r-- 1 runner runner  28283 Dec 22 14:41 db-bk.js
+-rw-r--r-- 1 runner runner  28283 Dec 22 14:41 db.js
+-rw-r--r-- 1 runner runner   2834 Dec 22 14:41 firestore.rules
+-rw-r--r-- 1 runner runner   2126 Dec 22 14:41 index.html
+drwxr-xr-x 2 runner runner   4096 Dec 22 14:41 media
+-rw-r--r-- 1 runner runner    341 Dec 22 14:41 package.json
+-rw-r--r-- 1 runner runner  40161 Dec 22 14:41 parse.js
+-rw-r--r-- 1 runner runner  30541 Dec 22 14:41 styles.css
+-rw-r--r-- 1 runner runner  59997 Dec 22 14:41 sync.js
+drwxr-xr-x 2 runner runner   4096 Dec 22 14:41 tmp270
+drwxr-xr-x 4 runner runner   4096 Dec 22 14:41 tools
+-rw-r--r-- 1 runner runner    215 Dec 22 14:41 update.json
+-rw-r--r-- 1 runner runner     71 Dec 22 14:41 version.json
+--- find tmp270 ---
+tmp270/styles.css
+tmp270/index.html
+tmp270/app.js
+tmp270/version.json
+tmp270/sync.js
+moving [tmp270/styles.css] -> [styles.css]
+moving [tmp270/index.html] -> [index.html]
+moving [tmp270/app.js] -> [app.js]
+moving [tmp270/version.json] -> [version.json]
+moving [tmp270/sync.js] -> [sync.js]
+--- status ---
+D  .github/workflows/apply-v270.yml
+AM DIAG-v270.txt
+M  app.js
+M  index.html
+M  styles.css
+M  sync.js
+D  tmp270/app.js
+D  tmp270/index.html
+D  tmp270/styles.css
+D  tmp270/sync.js
+D  tmp270/version.json
+M  version.json
