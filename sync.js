@@ -107,6 +107,9 @@
   function paint() {
     var el = slot();
     if (!el) return;
+    /* V.279: المزامنة السحابية اتشالت من الواجهة — مفيش شريط سحابة ولا حساب جوجل للعميل.
+       الشريط بيظهر لصاحب الأداة بس في وضع لينك المالك (?owner=1) عشان لوحة التراخيص والتشخيص. */
+    if (!OWNER_MODE) { el.innerHTML = ''; return; }
     if (!window.firebase) {
       el.innerHTML = '<div class="sync-bar">' +
         '<div class="grow"><div class="sync-title"><span class="dot off"></span>المزامنة مش متاحة</div>' +
@@ -139,10 +142,6 @@
       var btnHtml = '';
       if (S.ownerGesture) {
         subTxt = 'دخول صاحب الأداة.';
-        btnHtml = '<button class="sync-btn" id="sync-in" type="button">دخول صاحب الأداة بحساب جوجل</button>';
-      } else if (licensed) {
-        subTxt = 'اربط حساب جوجل عشان شيتاتك تفتح من أي جهاز.';
-        btnHtml = '<button class="sync-btn" id="sync-in" type="button">اربط حساب جوجل للمزامنة</button>';
       }
       if (S.ownerGesture) {
         btnHtml += '<div class="em-form" id="em-form">' +
@@ -172,16 +171,10 @@
       });
       return;
     }
-    var pendCount = Object.keys(S.pending.push || {}).length + Object.keys(S.pending.del || {}).length;
-    var sub = S.msg || ((S.lastOk ? 'آخر مزامنة ' + clock(S.lastOk) : 'لسه مزامنتش') +
-      ' · ' + (pendCount ? pendCount + ' تغيير مستني' : 'مفيش تغييرات مستنية'));
-    var cls = S.status === 'err' ? ' err' : '';
-    var dot = S.status === 'err' ? 'off' : (S.status === 'busy' ? 'busy' : (pendCount ? 'busy' : ''));
-    var title = S.status === 'busy' ? 'بيزامن…' : (S.status === 'err' ? 'المزامنة واقفة' : (S.status === 'conflict' ? 'فيه تعارض مستني قرارك' : 'متزامن مع حسابك'));
+    /* V.279: شريط صاحب الأداة — أدوات إدارة بس. مفيش مزامنة ولا رفع ولا تنزيل. */
     el.innerHTML = '<div class="sync-bar">' +
-      '<div class="grow"><div class="sync-title"><span class="dot ' + dot + '"></span>' + title + '</div>' +
-      '<div class="sync-sub' + cls + '">' + esc(S.user.email || '') + ' · ' + esc(sub) + '</div></div>' +
-      '<button class="sync-btn" id="sync-now" type="button">اضغط للمزامنة</button>' +
+      '<div class="grow"><div class="sync-title"><span class="dot"></span>صاحب الأداة</div>' +
+      '<div class="sync-sub">' + esc(S.user.email || '') + '</div></div>' +
       (isOwnerUser()
         ? '<button class="sync-btn ghost" id="lic-admin-btn" type="button">التراخيص</button>' : '') +
       (isOwnerEmail()
@@ -191,8 +184,6 @@
     if (o) o.addEventListener('click', signOut);
     var la = document.getElementById('lic-admin-btn');
     if (la) la.addEventListener('click', openLicAdmin);
-    var nb = document.getElementById('sync-now');
-    if (nb) nb.addEventListener('click', function () { syncNow(); });
   }
 
   /* إيماءة مخفية: ٥ دوسات ورا بعض على رقم النسخة (V.xxx) بتظهر زرار دخول صاحب الأداة */
@@ -1326,6 +1317,13 @@
       licCacheSet(p); licPaint('ok'); paint(); return Promise.resolve(true);
     }
     var dev = devId();
+    /* V.279: التطبيق محلي — من غير حساب، بنعتمد على الترخيص المحفوظ على الجهاز نفسه */
+    if (!S.user) {
+      var cLoc = licCacheGet();
+      if (cLoc && cLoc.phone === p) { licPaint('ok'); paint(); return Promise.resolve(true); }
+      licPaint('ask', 'التفعيل بيحتاج نت أول مرة. اكتب رقم الموبايل وكود التفعيل.');
+      return Promise.resolve(false);
+    }
     var ref = S.fs.collection('licenses').doc(p);
     var me = (S.user && S.user.uid) ? S.user.uid : '';
 
@@ -1345,6 +1343,7 @@
     }
 
     function bind() {
+      if (!me) { licPaint('locked', 'التفعيل بيحتاج نت. كلم صاحب الأداة.'); return Promise.resolve(false); }
       if (!code) {
         licPaint('ask', 'أول مرة: اكتب كود التفعيل اللي صاحب الأداة بعتهولك.');
         return Promise.resolve(false);
@@ -1366,7 +1365,8 @@
         return bind();
       }
       var c = licCacheGet();
-      var fresh = c && c.phone === p && (Date.now() - (c.ts || 0)) < LIC_DAYS * 86400000;
+      /* التطبيق محلي: الترخيص المحفوظ على الجهاز بيفضل شغال من غير نت */
+      var fresh = c && c.phone === p;
       if (fresh) { licPaint('ok'); return true; }
       licPaint('locked', 'محتاج نت عشان نتأكد من التفعيل. جرّب تاني لما النت يرجع.');
       return false;

@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.20.59';
-  var APP_EDITS = 164;
+  var APP_VERSION = '2.20.60';
+  var APP_EDITS = 165;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -1935,7 +1935,7 @@
             .then(function (yes) {
               if (!yes) return null;
               return confirmDialog('خد بالك — الحذف نهائي',
-                'المخزن ده هيتحذف كمان من حسابك على السحابة، ومش هتقدر تعمل مزامنة له تاني.',
+                'المخزن ده هيتحذف من الجهاز خالص، ومش هيرجع تاني. لو محتاجه اعمله «احفظ نسخة» الأول.',
                 'موافق', 'إلغاء');
             })
             .then(function (ok) {
