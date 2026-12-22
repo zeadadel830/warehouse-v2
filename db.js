@@ -570,12 +570,17 @@
   /* نقل بيانات القاعدة القديمة (اللي قبل فصل الحسابات) لقاعدة الحساب — مرة واحدة.
      القاعدة القديمة ما بتتمسحش ولا بتتعدل، بتفضل نسخة احتياطية. */
   function copyFromGuest(onProgress) {
+    return copyFromDb(DB_NAME, onProgress);
+  }
+
+  /* نسخ بيانات قاعدة تانية (زي حساب قديم على نفس الجهاز) لقاعدة الحساب الحالي */
+  function copyFromDb(srcName, onProgress) {
     var target = dbName;
-    if (target === DB_NAME) return Promise.resolve({ copied: 0, skipped: 'same-db' });
+    if (!srcName || target === srcName) return Promise.resolve({ copied: 0, skipped: 'same-db' });
     return new Promise(function (resolve, reject) {
-      var req = window.indexedDB.open(DB_NAME, DB_VERSION);
-      req.onerror = function () { resolve({ copied: 0, skipped: 'no-guest' }); };
-      req.onupgradeneeded = function () { resolve({ copied: 0, skipped: 'no-guest' }); };
+      var req = window.indexedDB.open(srcName, DB_VERSION);
+      req.onerror = function () { resolve({ copied: 0, skipped: 'no-source' }); };
+      req.onupgradeneeded = function () { resolve({ copied: 0, skipped: 'no-source' }); };
       req.onsuccess = function () {
         var gdb = req.result;
         try {
@@ -671,6 +676,8 @@
     currentName: currentName,
     guestName: guestName,
     copyFromGuest: copyFromGuest,
+    copyFromDb: copyFromDb,
+    nameFor: nameFor,
     state: state,
     schemaVersion: SCHEMA_VERSION,
     putWarehouse: putWarehouse,

@@ -598,3 +598,8 @@ table.ord .ord-nm { font-weight: 700; }
   direction: rtl;
   font-family: inherit;
 }
+
+/* نموذج الدخول بالإيميل والباسورد (لصاحب الأداة، بعد الإيماءة المخفية) */
+.em-form { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; justify-content: flex-end; width: 100%; margin-top: 8px; }
+.em-in { flex: 1 1 130px; min-width: 120px; padding: 8px 10px; border: 1px solid #d8dbe2; border-radius: 10px; font: inherit; font-size: 14px; text-align: right; direction: rtl; }
+.em-in:focus { outline: none; border-color: #0b6b5a; }

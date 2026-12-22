@@ -143,6 +143,13 @@
         subTxt = 'اربط حساب جوجل عشان شيتاتك تفتح من أي جهاز.';
         btnHtml = '<button class="sync-btn" id="sync-in" type="button">اربط حساب جوجل للمزامنة</button>';
       }
+      if (S.ownerGesture) {
+        btnHtml += '<div class="em-form" id="em-form">' +
+          '<input class="em-in" id="em-email" type="email" inputmode="email" autocomplete="username" placeholder="الإيميل" value="' + esc(OWNER_EMAIL) + '">' +
+          '<input class="em-in" id="em-pass" type="password" autocomplete="current-password" placeholder="الباسورد">' +
+          '<button class="sync-btn" id="em-go" type="button">دخول بالإيميل والباسورد</button>' +
+          '</div>';
+      }
       el.innerHTML = '<div class="sync-bar">' +
         '<div class="grow"><div class="sync-title"><span class="dot off"></span>شيتاتك على الجهاز ده بس</div>' +
         '<div class="sync-sub">' + subTxt + '</div></div>' +
@@ -150,6 +157,12 @@
         '</div>';
       var b = document.getElementById('sync-in');
       if (b) b.addEventListener('click', signIn);
+      var eg = document.getElementById('em-go');
+      if (eg) eg.addEventListener('click', function () {
+        var em = document.getElementById('em-email');
+        var pw = document.getElementById('em-pass');
+        signInEmail(em ? em.value : '', pw ? pw.value : '');
+      });
       return;
     }
     var pendCount = Object.keys(S.pending.push || {}).length + Object.keys(S.pending.del || {}).length;
@@ -856,6 +869,64 @@
     });
   }
 
+  /* دخول بالإيميل والباسورد (مسار صاحب الأداة — من غير جوجل) */
+  function signInEmail(email, pass) {
+    var em = String(email || '').trim().toLowerCase();
+    var pw = String(pass || '');
+    if (!em || pw.length < 6) { setStatus('err', 'اكتب الإيميل والباسورد (٦ حروف على الأقل).'); paint(); return; }
+    setStatus('busy', 'بنسجّل الدخول…');
+    paint();
+    var keep = S.auth.setPersistence
+      ? S.auth.setPersistence(window.firebase.auth.Auth.Persistence.LOCAL)
+      : Promise.resolve();
+    keep.catch(function () { void 0; }).then(function () {
+      return S.auth.signInWithEmailAndPassword(em, pw);
+    }).then(function (res) {
+      return afterEmailAuth(res && res.user);
+    }).catch(function (e) {
+      var code = String((e && e.code) || '');
+      if (/user-not-found/i.test(code) && em === OWNER_EMAIL) {
+        /* أول مرة: نعمل حساب صاحب الأداة بنفس الباسورد */
+        setStatus('busy', 'بنعمل حساب صاحب الأداة…');
+        paint();
+        return S.auth.createUserWithEmailAndPassword(em, pw).then(function (res) {
+          return afterEmailAuth(res && res.user);
+        });
+      }
+      authLogFail(code);
+      setStatus('err', 'الدخول مكملش (' + emailErrText(code) + ')');
+      paint();
+    });
+  }
+
+  function emailErrText(code) {
+    var c = String(code || '');
+    if (/wrong-password|invalid-credential/i.test(c)) return 'الباسورد غلط';
+    if (/user-not-found/i.test(c)) return 'مفيش حساب بالإيميل ده';
+    if (/invalid-email/i.test(c)) return 'الإيميل مش مظبوط';
+    if (/too-many-requests/i.test(c)) return 'محاولات كتير — استنى شوية وجرّب تاني';
+    if (/operation-not-allowed/i.test(c)) return 'الدخول بالإيميل مش مفعّل في المشروع لسه';
+    if (/weak-password/i.test(c)) return 'الباسورد ضعيف';
+    if (/network/i.test(c)) return 'مشكلة في الاتصال';
+    return 'سبب غير معروف';
+  }
+
+  /* بعد الدخول: لو الإيميل مش متأكد، نبعت إيميل تأكيد ونقول له */
+  function afterEmailAuth(user) {
+    S.user = user || null;
+    if (!user) { setStatus('err', 'الدخول مكملش'); paint(); return; }
+    if (user.emailVerified === false) {
+      setStatus('err', 'بعتنا إيميل تأكيد على ' + String(user.email || '') + ' — افتح اللينك وبعدها دخل تاني.');
+      paint();
+      try {
+        user.sendEmailVerification().catch(function () { void 0; });
+      } catch (e) { void 0; }
+      return;
+    }
+    setStatus('ok', 'تم تسجيل الدخول · دوس «اضغط للمزامنة»');
+    paint();
+  }
+
   function authLogFail(why) {
     try {
       if (window.WHDiag && window.WHDiag.add) window.WHDiag.add('دخول جوجل', 'GOOGLE_AUTH_FAILED');
@@ -963,8 +1034,15 @@
       return DB.listWarehouses().then(function (list) {
         if (list && list.length) return ch;
         setStatus('busy', 'بننقل بيانات الجهاز لحسابك…');
-        return DB.copyFromGuest(function (pct) {
-          setStatus('busy', 'بننقل بيانات الجهاز لحسابك… ' + pct + '%');
+        var prog = function (pct) { setStatus('busy', 'بننقل بيانات الجهاز لحسابك… ' + pct + '%'); };
+        return DB.copyFromGuest(prog).then(function (r) {
+          if (r && r.copied) return r;
+          /* مفيش بيانات في قاعدة «الجهاز»: نجرّب قاعدة الحساب اللي كان مفتوح قبل كده
+             (زي ما يحصل لو دخل بحساب إيميل/باسورد جديد بعد حساب جوجل) */
+          var prevUid = lastUid();
+          if (!prevUid || prevUid === uid || !DB.copyFromDb || !DB.nameFor) return r;
+          setStatus('busy', 'بننقل شيتاتك من الحساب القديم…');
+          return DB.copyFromDb(DB.nameFor(prevUid), prog);
         }).then(function () { return ch; });
       });
     });
