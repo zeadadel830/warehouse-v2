@@ -803,6 +803,42 @@
     });
   }
 
+  /* المسار الموثوق على iOS/Safari: Google Identity Services بـID token
+     (من غير تحويل ومن غير نافذة): id.initialize → prompt → credential → Firebase */
+  function gisIdSignIn() {
+    return loadGis().then(function () {
+      var g = window.google && window.google.accounts ? window.google.accounts.id : null;
+      if (!g) throw new Error('GIS_ID_UNAVAILABLE');
+      return new Promise(function (resolve, reject) {
+        var done = false;
+        var to = setTimeout(function () { finish(reject, new Error('GIS_ID_TIMEOUT')); }, 45000);
+        function finish(fn, arg) {
+          if (done) return;
+          done = true;
+          clearTimeout(to);
+          fn(arg);
+        }
+        g.initialize({
+          client_id: gisClientId(),
+          auto_select: false,
+          cancel_on_tap_outside: true,
+          callback: function (resp) {
+            if (!resp || !resp.credential) { finish(reject, new Error('GIS_ID_NO_TOKEN')); return; }
+            var cred = window.firebase.auth.GoogleAuthProvider.credential(resp.credential);
+            S.auth.signInWithCredential(cred).then(function (r) { finish(resolve, r); }, function (e) { finish(reject, e); });
+          }
+        });
+        g.prompt(function (n) {
+          /* لو المتصفح مش هيظهر الـprompt (مفيش جلسة جوجل مثلًا) منستناش ٤٥ ثانية */
+          try {
+            if (n && typeof n.isNotDisplayed === 'function' && n.isNotDisplayed()) finish(reject, new Error('GIS_ID_NOT_DISPLAYED'));
+            else if (n && typeof n.isSkippedMoment === 'function' && n.isSkippedMoment()) finish(reject, new Error('GIS_ID_SKIPPED'));
+          } catch (e) { void 0; }
+        });
+      });
+    });
+  }
+
   /* الطريقة القديمة — احتياطي لو جوجل المباشر مش متاح */
   function legacySignIn() {
     var auth = S.auth;
@@ -836,10 +872,14 @@
       : Promise.resolve();
 
     keep.catch(function () { /* لو المتصفح رفض، بنكمل عادي */ }).then(function () {
-      return gisSignIn().catch(function (e) {
-        /* لو جوجل المباشر ما اشتغلش (نافذة مقفولة / origin مش مسجّل) بنروح للطريقة القديمة */
+      return gisIdSignIn().catch(function (e0) {
         if (S.user) return null;
-        return legacySignIn().catch(function (e2) { throw e2 || e; });
+        /* الاحتياطي ١: توكن الوصول (نافذة) */
+        return gisSignIn().catch(function (e) {
+          if (S.user) return null;
+          /* الاحتياطي ٢: طريقة Firebase القديمة */
+          return legacySignIn().catch(function (e2) { throw e2 || e || e0; });
+        });
       });
     }).then(function () {
       if (S.user) {
@@ -868,6 +908,9 @@
     if (/popup-blocked/i.test(code)) return 'المتصفح منع نافذة جوجل — اسمح بالنوافذ وجرّب تاني';
     if (/network/i.test(code)) return 'مشكلة في الاتصال';
     if (/GIS_LOAD|GIS_POPUP_FAILED|GIS_REQUEST_FAILED/i.test(code)) return 'جوجل محمّلتش على المتصفح ده';
+    if (/GIS_ID_NOT_DISPLAYED|GIS_ID_SKIPPED/i.test(code)) return 'جوجل مش لاقي حساب مسجل على المتصفح ده';
+    if (/GIS_ID_NO_TOKEN/i.test(code)) return 'جوجل مرجّعش توكن دخول';
+    if (/GIS_ID_UNAVAILABLE/i.test(code)) return 'مسار الدخول الجديد مش متاح على المتصفح ده';
     return 'سبب غير معروف';
   }
 
