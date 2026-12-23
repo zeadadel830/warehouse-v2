@@ -1,0 +1,48 @@
+name: apply-v300
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: move files into place
+        run: |
+          exec 2>&1
+          set -x
+          DIAG=DIAG-v300.txt
+          echo "pwd=$(pwd)" > $DIAG
+          ls -la >> $DIAG
+          echo "--- find tmp300 ---" >> $DIAG
+          find tmp300 -type f -print >> $DIAG || echo "no tmp300" >> $DIAG
+          git config user.name zeadadel830
+          git config user.email zeadadel830@gmail.com
+          find tmp300 -type f -print0 | while IFS= read -r -d '' f; do
+            b=$(basename "$f")
+            case "$b" in
+              app*) t=app.js ;;
+              parse*) t=parse.js ;;
+              index*) t=index.html ;;
+              sync*) t=sync.js ;;
+              db*) t=db.js ;;
+              styles*) t=styles.css ;;
+              version*) t=version.json ;;
+              *) echo "skip $b" >> $DIAG; continue ;;
+            esac
+            echo "moving [$f] -> [$t]" >> $DIAG
+            git mv -f "$f" "$t"
+          done
+          rm -rf tmp300
+          git rm -f .github/workflows/apply-v300.yml
+          git add -A
+          echo "--- status ---" >> $DIAG
+          git status --short >> $DIAG
+          git add -A
+          git commit -m "V.298 glyph decode wired + drop page headers" || echo "nothing to commit" >> $DIAG
+          git push
