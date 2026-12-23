@@ -2,7 +2,7 @@
    ويشغّل ٦٠ حالة اختبار ببيانات وهمية على مسار البحث والمطابقة والتجميع. */
 const fs = require('fs');
 const path = require('path');
-const CUR = process.env.CUR_DIR || path.join(__dirname, '..');
+const CUR = process.env.CUR_DIR || process.env.WH_APP_DIR || path.join(__dirname, '..');
 
 const parseSrc = fs.readFileSync(path.join(CUR, 'parse.js'), 'utf8');
 const win = {};

@@ -2,7 +2,7 @@
    بيشغّل querySpec + specMatch الحقيقية من app.js مع parse.js الحقيقي. */
 const fs = require('fs');
 const path = require('path');
-const CUR = process.env.CUR_DIR || path.join(__dirname, '..');
+const CUR = process.env.CUR_DIR || process.env.WH_APP_DIR || path.join(__dirname, '..');
 const win = {};
 new Function('window', fs.readFileSync(path.join(CUR, 'parse.js'), 'utf8'))(win);
 const P = win.WHParse;
