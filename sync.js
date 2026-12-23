@@ -62,6 +62,9 @@
 
   var CFG = activeCfg();
 
+  /* V.301: الشيتات محلية ١٠٠٪ — مفيش رفع ولا تنزيل مخازن على السحابة خلاص.
+     الترخيص لوحده اللي بيفضل على Firestore (licenses/{phone}). */
+  var SHEETS_LOCAL = true;
   var CHUNK = 500;          // عدد الأصناف في كل دفعة (حد Firestore للـdocument 1 ميجا)
   var DEBOUNCE = 1500;      // مهلة تجميع التعديلات قبل الرفع
   var DB = window.WHDB;
@@ -272,6 +275,7 @@
 
   /* ---------- رفع مخزن ---------- */
   function pushWarehouse(wid) {
+    if (SHEETS_LOCAL) return Promise.resolve();
     if (!S.user) return Promise.resolve();
     var stamp = now();
     var ref0 = whRef(wid);
@@ -346,6 +350,7 @@
 
   /* ---------- تنزيل مخزن ---------- */
   function pullWarehouse(wid) {
+    if (SHEETS_LOCAL) return Promise.resolve(null);
     /* V.300: ممنوع نرجّع مخزن عليه علامة مسح مستنية */
     if (S.pending && S.pending.del && S.pending.del[wid]) return Promise.resolve(null);
     var ref = whRef(wid);
@@ -454,6 +459,7 @@
   /* ---------- المزامنة اليدوية ----------
      مفيش أي مزامنة تلقائية: مفيش رفع ولا تنزيل غير لما المستخدم يدوس الزرار. */
   function syncNow() {
+    if (SHEETS_LOCAL) { S.pending = { push: {}, del: {} }; savePending(); return Promise.resolve(); }
     if (!S.user || S.busy) return Promise.resolve();
     S.busy = true;
     setStatus('busy', 'بيزامن…');
@@ -683,6 +689,7 @@
   /* ---------- متابعة تغييرات الأجهزة التانية ---------- */
   function listen() {
     if (S.unsub) { try { S.unsub(); } catch (e) { void e; } S.unsub = null; }
+    if (SHEETS_LOCAL) return;
     if (!S.user) return;
     S.unsub = root().onSnapshot(function (snap) {
       var jobs = [];
@@ -724,6 +731,7 @@
 
   /* ---------- تسجيل التعديلات المحلية ---------- */
   function touch(wid) {
+    if (SHEETS_LOCAL) return;
     if (!wid || S.pulling) return;
     var rec = S.index[wid] || { u: 0, r: 0 };
     if (rec.noSync) return; /* المستخدم اختار إن المخزن ده يفضل على الجهاز بس */
@@ -1541,6 +1549,8 @@
   function start() {
     if (S.started) return;
     S.started = true;
+    /* V.301: مفيش شيتات على السحابة خلاص — بنفضّي أي علامات مزامنة قديمة */
+    if (SHEETS_LOCAL) { try { S.pending = { push: {}, del: {} }; savePending(); } catch (e) {} }
     fillFooter();
     try { S.ownerGesture = sessionStorage.getItem('wh_owner_gesture') === '1'; } catch (e) { S.ownerGesture = false; }
     if (OWNER_MODE) { S.ownerGesture = true; try { sessionStorage.setItem('wh_owner_gesture', '1'); } catch (e) { void 0; } }
@@ -1671,7 +1681,7 @@
     var _deleteWarehouse = DB.deleteWarehouse;
     DB.deleteWarehouse = function (id) {
       return _deleteWarehouse(id).then(function (r) {
-        if (!S.pulling) {
+        if (!S.pulling && !SHEETS_LOCAL) {
           delete S.pending.push[id];
           if (S.user) { S.pending.del[id] = 1; savePending(); paint(); }
         }
@@ -1687,7 +1697,25 @@
     start();
   }
 
+  /* V.301: مسح كل شيتات المستخدم من السحابة (users/{uid}/wh + ch). الترخيص ما بيتلمسش. */
+  function purgeCloudSheets() {
+    if (!S.user || !S.fs) return Promise.resolve({ ok: false, reason: 'مفيش حساب مسجّل' });
+    return root().get().then(function (snap) {
+      var jobs = [], count = 0;
+      snap.forEach(function (d) {
+        count++;
+        jobs.push(d.ref.collection('ch').get().then(function (cs) {
+          var dels = [];
+          cs.forEach(function (c) { dels.push(c.ref.delete()); });
+          return Promise.all(dels);
+        }).then(function () { return d.ref.delete(); }));
+      });
+      return Promise.all(jobs).then(function () { return { ok: true, deleted: count }; });
+    });
+  }
+
   window.WHSync = {
+    purgeCloudSheets: purgeCloudSheets,
     start: start,
     signIn: signIn,
     ownerGesture: function () {
