@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.20.73';
-  var APP_EDITS = 178;
+  var APP_VERSION = '2.20.74';
+  var APP_EDITS = 179;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -2630,6 +2630,7 @@
     var body = document.getElementById('cmp-body');
     if (!body) return;
     state.compare.rawQuery = raw;
+    state.compare.nearestIds = [];
 
     // باركود: أرقام بس ٦ خانات أو أكتر
     var digits = raw.replace(/\s/g, '');
@@ -2681,18 +2682,23 @@
       });
     }).then(function (ids) {
       if (!ids || !ids.length) {
+        /* V.293: لو الفلترة (تركيز/شكل) هي اللي شالت النتايج، لسه بنجيب «أقرب حاجة» */
         var near = state.compare.nearestIds || [];
-        if (near.length) {
-          return DB.getItems(near).then(function (items) {
+        var nearP = near.length ? Promise.resolve(near)
+          : fuzzyIds(raw).then(function (res) { return (res && res.nearest) || []; });
+        return nearP.then(function (nearIds) {
+          if (!nearIds || !nearIds.length) {
+            summary.textContent = '';
+            body.innerHTML = '<div class="empty">مفيش صنف بالاسم ده في الشيتات المحفوظة.<br/>جرب كلمة أقصر، أو اسم تاني للصنف.</div>';
+            return;
+          }
+          return DB.getItems(nearIds).then(function (items) {
             return DB.listWarehouses().then(function (l) {
               state.warehouses = l;
               paintNearest(items, raw);
             });
           });
-        }
-        summary.textContent = '';
-        body.innerHTML = '<div class="empty">مفيش صنف بالاسم ده في الشيتات المحفوظة.<br/>جرب كلمة أقصر، أو اسم تاني للصنف.</div>';
-        return;
+        });
       }
       var capped = ids.slice(0, COMPARE_CAP);
       return Promise.all([DB.getItems(capped), DB.listWarehouses()]).then(function (res) {
