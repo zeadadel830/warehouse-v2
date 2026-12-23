@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.20.70';
-  var APP_EDITS = 175;
+  var APP_VERSION = '2.20.71';
+  var APP_EDITS = 176;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -2366,8 +2366,8 @@
       var scored = [];
       for (var i = 0; i < corpus.length; i++) {
         var it = corpus[i];
-        /* V.289: أي صنف تركيزه مختلف مايدخلش الترشيح خالص */
-        if (!P.concSame(rawQuery, it.n) || !P.formSame(rawQuery, it.n)) continue;
+        /* V.289: تركيز/شكل مختلف = ممنوع يدخل النتايج، ومسموح في «أقرب حاجة» بس */
+        var concOk = P.concSame(rawQuery, it.n) && P.formSame(rawQuery, it.n);
         var sc = 0;
         if (it.n.indexOf(q) === 0) sc = 1000;
         else if ((' ' + it.n).indexOf(' ' + q) >= 0) sc = 900;
@@ -2419,6 +2419,7 @@
           if (best <= md) { sc = 600 - best * 40; tier = 'fuzzy'; }
           else if (best <= hardCap) { sc = 300 - best * 10; tier = 'near'; }
         }
+        if (sc > 0 && !concOk) { sc = Math.min(sc, 290); tier = 'near'; }
         if (sc > 0) scored.push({ id: it.id, sc: sc, len: it.n.length, tier: tier });
       }
       scored.sort(function (a, b) {
@@ -2647,7 +2648,10 @@
         return '<div class="scan-row"><div class="scan-match">' + esc(P.canonName(it.name)) + '</div>' +
           '<div class="scan-prices"><span class="scan-price">خصم ' + esc(fmtPct(it.discount)) + ' · ' +
           esc(finalPriceOf(it) === null ? fmtPrice(it.price) : fmtPrice(finalPriceOf(it))) + '</span></div>' +
-          '<button class="mx-copy-h soft" data-near="' + esc(it.name) + '">بحث بالاسم ده</button></div>';
+          '<button class="mx-copy-h soft" data-near="' + esc(it.name) + '">بحث بالاسم ده</button>' +
+          ((!P.concSame(rawQuery, it.name) || !P.formSame(rawQuery, it.name))
+            ? '<div class="near-warn">تركيز مختلف — مش محسوب في الأعلى خصم ولا الأرخص</div>' : '') +
+          '</div>';
       }).join('');
     body.querySelectorAll('[data-near]').forEach(function (b) {
       b.addEventListener('click', function () {

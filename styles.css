@@ -615,3 +615,6 @@ table.ord .ord-nm { font-weight: 700; }
 .cf-when { font-weight: 700; margin-top: 2px; }
 .cf-count { font-size: 12px; color: #5b6b66; margin-top: 2px; }
 .cf-tag { display: inline-block; font-size: 11px; font-weight: 700; color: #fff; background: #0f7a5a; border-radius: 6px; padding: 1px 6px; margin-inline-start: 4px; }
+
+/* V.290 — تحذير «تركيز مختلف» في أقرب حاجة */
+.near-warn { font-size: 12px; font-weight: 700; color: #b23a2f; margin-top: 4px; }
