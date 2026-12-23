@@ -346,6 +346,8 @@
 
   /* ---------- تنزيل مخزن ---------- */
   function pullWarehouse(wid) {
+    /* V.300: ممنوع نرجّع مخزن عليه علامة مسح مستنية */
+    if (S.pending && S.pending.del && S.pending.del[wid]) return Promise.resolve(null);
     var ref = whRef(wid);
     return ref.get().then(function (snap) {
       if (!snap.exists) return null;
@@ -504,6 +506,8 @@
     Object.keys(remote).forEach(function (wid) {
       var r = remote[wid] || {};
       var idx = S.index[wid] || {};
+      /* V.300: اللي المستخدم مسحه ما ينزلش تاني قبل ما المسح يطلع للسحابة */
+      if (S.pending.del && S.pending.del[wid]) return;
       if (r.deleted) {
         if (localIds[wid]) resurrect.push(wid); /* عندنا نسخة والمسح جاي من السحابة: نسأل */
         return;

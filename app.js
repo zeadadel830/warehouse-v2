@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.20.80';
-  var APP_EDITS = 185;
+  var APP_VERSION = '2.20.81';
+  var APP_EDITS = 186;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -1940,7 +1940,7 @@
       '<span class="picker-hint" id="wh-hint">Excel · CSV · TXT · JSON · PDF · صورة</span></label>' +
       '<div class="field" id="wh-name-wrap"><span class="field-label">اسم المخزن</span>' +
       '<input class="input plain" id="wh-name2" placeholder="مثال: كلاود" /></div>' +
-      '<div class="offer-dates" id="wh-dates">' +
+      '<div class="offer-dates" id="wh-dates" style="display:none">' +
       '<div class="field"><span class="field-label">العرض من (اختياري)</span>' +
       '<input class="input plain" type="date" id="wh-from" /></div>' +
       '<div class="field"><span class="field-label">العرض لحد (اختياري)</span>' +
