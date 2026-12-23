@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.20.69';
-  var APP_EDITS = 174;
+  var APP_VERSION = '2.20.70';
+  var APP_EDITS = 175;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -2336,14 +2336,20 @@
   /* لو البحث فيه أرقام، النتيجة مالهاش معنى من غيرها */
   function filterByNumbers(ids, rawQuery) {
     var qp = queryParts(rawQuery);
-    if (!qp.nums.length || !ids || !ids.length) return Promise.resolve(ids || []);
+    if (!ids || !ids.length) return Promise.resolve(ids || []);
     // بنقرا الأصناف نفسها من التخزين بدل ما نعتمد على الكاش
     return DB.getItems(ids).then(function (items) {
       var ok = {};
       (items || []).forEach(function (it) {
-        var nm = P.normalize(it.name);
-        var ns = (nm.match(/[0-9]+(?:[.][0-9]+)?/g) || []).map(Number);
-        if (qp.nums.every(function (x) { return ns.indexOf(x) >= 0; })) ok[it.id] = 1;
+        /* V.289: تركيز أو شكل مختلف = مش مطابق (حتى لو السؤال مفيهوش أرقام) */
+        if (!P.concSame(rawQuery, it.name)) return;
+        if (!P.formSame(rawQuery, it.name)) return;
+        if (qp.nums.length) {
+          var nm = P.normalize(it.name);
+          var ns = (nm.match(/[0-9]+(?:[.][0-9]+)?/g) || []).map(Number);
+          if (!qp.nums.every(function (x) { return ns.indexOf(x) >= 0; })) return;
+        }
+        ok[it.id] = 1;
       });
       return ids.filter(function (id) { return ok[id]; });
     }).catch(function () { return ids; });
@@ -2360,6 +2366,8 @@
       var scored = [];
       for (var i = 0; i < corpus.length; i++) {
         var it = corpus[i];
+        /* V.289: أي صنف تركيزه مختلف مايدخلش الترشيح خالص */
+        if (!P.concSame(rawQuery, it.n) || !P.formSame(rawQuery, it.n)) continue;
         var sc = 0;
         if (it.n.indexOf(q) === 0) sc = 1000;
         else if ((' ' + it.n).indexOf(' ' + q) >= 0) sc = 900;
@@ -2689,6 +2697,8 @@
       function find(x) { while (parent[x] !== x) { parent[x] = parent[parent[x]]; x = parent[x]; } return x; }
       function union(x, y) { var rx = find(x), ry = find(y); if (rx !== ry) parent[ry] = rx; }
       function subsetMerge(a, b) {
+        /* V.289: تركيزين مختلفين = صفين منفصلين دايمًا */
+        if (!P.concSame(a.it.name, b.it.name)) return false;
         var A = a.np.vals, B = b.np.vals;
         var small = A.length <= B.length ? A : B;
         var large = A.length <= B.length ? B : A;
@@ -2753,12 +2763,19 @@
     list.forEach(function (g) {
       g.whCount = Object.keys(g.byWh).length;
       /* اسم موحّد للصف: أطول جزء عربي بين أصناف المجموعة (أنضف اسم من الشيتات) */
-      var bestName = '';
+      /* V.289: اسم الصف من الصنف اللي عليه أرخص سعر بعد الخصم — مش أطول اسم */
+      var nameFrom = null;
+      var bestF = null;
       Object.keys(g.byWh).forEach(function (wid) {
-        var parts = P.langParts(g.byWh[wid].name);
-        var ar = P.canonName(String((parts && parts.ar) || ''));
-        if (ar.length > bestName.length) bestName = ar;
+        var f = finalPriceOf(g.byWh[wid]);
+        if (f !== null && (bestF === null || f < bestF)) { bestF = f; nameFrom = g.byWh[wid]; }
       });
+      var bestName = '';
+      var nameItem = nameFrom || g.byWh[Object.keys(g.byWh)[0]];
+      if (nameItem) {
+        var parts = P.langParts(nameItem.name);
+        bestName = P.canonName(String((parts && parts.ar) || nameItem.name || ''));
+      }
       g.displayName = bestName || String(g.name || '').trim();
       g.bestFinal = null;
       g.bestWh = null;
@@ -4222,6 +4239,8 @@
           var scored = [];
           for (var i = 0; i < corpus.length; i++) {
             var it = corpus[i];
+            /* V.289: تركيز مختلف = مش مطابق، مهما كان الاسم قريب */
+            if (!P.concSame(n, it.n) || !P.formSame(n, it.n)) continue;
             var sc = 0;
             if (it.n === q) sc = 1000;
             else if (it.n.indexOf(q) === 0) sc = 900;

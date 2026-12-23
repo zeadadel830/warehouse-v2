@@ -908,8 +908,83 @@
     return { core: core, brand: coreWords[0] || '', form: form, nums: numbersSignature(norm), forms: formKeys };
   }
 
+  /* ===== V.289: التركيز والشكل والعبوة من اسم الصنف ===== */
+  var UNIT_MAP = {
+    'مجم': 'mg', 'ملجم': 'mg', 'مج': 'mg', 'mg': 'mg',
+    'ميكروجرام': 'mcg', 'mcg': 'mcg',
+    'جم': 'g', 'جرام': 'g', 'g': 'g', 'gm': 'g',
+    'مل': 'ml', 'ml': 'ml',
+    'iu': 'iu', 'وحده': 'iu', 'وحدة': 'iu', 'مليون': 'mu'
+  };
+
+  function attrsOf(name) {
+    var raw = canonName(name);
+    var norm = normalize(raw);
+    if (!norm) return { conc: '', form: '', forms: [], pack: '' };
+    var toks = norm.split(' ').filter(function (t) { return !!t; });
+    var concs = [];
+    var pm = String(raw).match(/([0-9]+(?:[.][0-9]+)?)\s*%/g) || [];
+    pm.forEach(function (x) {
+      var v = parseFloat(String(x).replace('%', '').trim());
+      if (isFinite(v)) concs.push(String(v) + '%');
+    });
+    var pack = '';
+    var forms = {};
+    for (var i = 0; i < toks.length; i++) {
+      var t = toks[i];
+      var num = null;
+      var unit = '';
+      var glued = t.match(/^([0-9]+(?:[.][0-9]+)?)(.+)$/);
+      if (glued) {
+        unit = UNIT_MAP[glued[2]] || '';
+        if (unit) num = parseFloat(glued[1]);
+      }
+      if (num === null && /^[0-9]+(?:[.][0-9]+)?$/.test(t)) num = parseFloat(t);
+      if (num === null || !isFinite(num)) continue;
+      if (!unit) {
+        var nx = toks[i + 1] || '';
+        var u2 = UNIT_MAP[nx] || '';
+        if (u2) { unit = u2; i++; }
+      }
+      if (unit) {
+        var v = num;
+        var u = unit;
+        if (u === 'g') { v = num * 1000; u = 'mg'; }
+        if (u === 'mu') { v = num * 1000000; u = 'iu'; }
+        concs.push(String(Math.round(v * 1000) / 1000) + u);
+        continue;
+      }
+      var nf = formOfToken(toks[i + 1] || '');
+      if (nf && !pack) { pack = String(num); forms[nf] = 1; }
+    }
+    toks.forEach(function (x) { var f = formOfToken(x); if (f) forms[f] = 1; });
+    var fk = Object.keys(forms);
+    /* أكتر من مكونين = أول اتنين تركيز (250مجم/5مل) والباقي حجم عبوة (100 مل) */
+    if (concs.length > 2) concs = concs.slice(0, 2);
+    return { conc: concs.join('/'), form: fk.length === 1 ? fk[0] : '', forms: fk, pack: pack };
+  }
+
+  /* الشكلين متوافقين؟ لو واحد منهم مش معروف بنقول آه */
+  function formSame(a, b) {
+    var A = attrsOf(a).forms || [];
+    var B = attrsOf(b).forms || [];
+    if (!A.length || !B.length) return true;
+    for (var i = 0; i < A.length; i++) { if (B.indexOf(A[i]) >= 0) return true; }
+    return false;
+  }
+
+  function concSame(a, b) {
+    var A = attrsOf(a).conc;
+    var B = attrsOf(b).conc;
+    if (!A || !B) return true;
+    return A === B;
+  }
+
   window.WHParse = {
     canonName: canonName,
+    attrsOf: attrsOf,
+    concSame: concSame,
+    formSame: formSame,
     signatureOf: signatureOf,
     langParts: langParts,
     arKeyOf: arKeyOf,
