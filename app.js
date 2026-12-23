@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.20.95';
-  var APP_EDITS = 200;
+  var APP_VERSION = '2.20.96';
+  var APP_EDITS = 201;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -2344,6 +2344,26 @@
   }
 
   /* لو البحث فيه أرقام، النتيجة مالهاش معنى من غيرها */
+  /* V.315: أقرب مسافة بين كلمة في البحث وكلمة في اسم الصنف — بتسمح بغلطة حرف
+     واحدة في الاسم الطويل، عشان صنف مكتوب «انتينال» يتلاقى لو المستخدم كتب «اتينال». */
+  function nearWordDist(rawQuery, name) {
+    var q = P.normalize(rawQuery).replace(/ /g, '');
+    var nm = P.normalize(name);
+    if (!q || !nm) return 99;
+    var md = maxDistFor(q.length);
+    if (md <= 0) return 99;
+    var best = md + 1;
+    var words = nm.split(' ').filter(function (x) { return x.length >= 3; });
+    for (var i = 0; i < words.length; i++) {
+      var w = words[i];
+      if (Math.abs(w.length - q.length) > md) continue;
+      var d = lev(q, w, md);
+      if (d < best) best = d;
+      if (best === 0) break;
+    }
+    return best;
+  }
+
   function filterByNumbers(ids, rawQuery) {
     var qp = queryParts(rawQuery);
     var spec = querySpec(rawQuery);
@@ -2353,7 +2373,10 @@
       var ok = {};
       (items || []).forEach(function (it) {
         /* V.295: القاعدة الصارمة (علامة + شكل + تركيز) بدل المقارنة المرنة */
-        if (!specMatch(spec, it.name)) return;
+        if (!specMatch(spec, it.name)) {
+          /* V.315: استثناء واحد ضيّق — نفس الاسم بغلطة حرف واحدة بالكتير */
+          if (nearWordDist(rawQuery, it.name) > maxDistFor(P.normalize(rawQuery).replace(/ /g, '').length)) return;
+        }
         /* V.289: تركيز أو شكل مختلف = مش مطابق (حتى لو السؤال مفيهوش أرقام) */
         if (!P.concSame(rawQuery, it.name)) return;
         if (!P.formSame(rawQuery, it.name)) return;
@@ -2564,11 +2587,14 @@
       if (!loose.length || loose.length === tokens.length) return ids;
       return DB.searchIds(loose, 4000);
     }).then(function (ids) {
-      if (ids && ids.length) return ids;
-      // تقريبي: غلطة حرف أو اتنين حسب طول الاسم
+      /* V.315: المطابقة التقريبية بتشتغل دايمًا مع المطابقة المضبوطة —
+         قبل كده كانت بتشتغل بس لو مفيش نتيجة خالص، فصنف مكتوب بحرف زيادة
+         في مخزن تاني كان يضيع لو مخزن واحد فيه الاسم بالظبط. */
       return fuzzyIds(raw).then(function (res) {
         state.compare.nearestIds = res.nearest || [];
-        return res.ids || [];
+        var out = (ids || []).slice();
+        (res.ids || []).forEach(function (id) { if (out.indexOf(id) === -1) out.push(id); });
+        return out;
       });
     }).then(function (ids) {
       // ضم نتايج المطابقة الصوتية (عربي ↔ إنجليزي) عشان مش تختفي ورا نتيجة واحدة

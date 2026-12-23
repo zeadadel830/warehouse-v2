@@ -13,7 +13,10 @@
     var t = String(s);
     t = t.replace(/[\u064B-\u0652\u0670\u0640\u200c-\u200f]/g, ''); // تشكيل + تطويل + محارف اتجاه
     t = t.replace(/[إأآٱا]/g, 'ا');
-    t = t.replace(/[ىئ]/g, 'ي').replace(/ؤ/g, 'و').replace(/ة/g, 'ه');
+    /* V.315: ی و ک الفارسية بتتكتب في شيتات كتير بدل ي و ك — من غير التوحيد
+       ده الصنف بيفضل مش بيتلاقي لو المستخدم كتبه بالحرف العربي. */
+    t = t.replace(/[ىئیۍ]/g, 'ي').replace(/ؤ/g, 'و').replace(/ة/g, 'ه');
+    t = t.replace(/[کڪ]/g, 'ك');
     t = t.replace(/[٠-٩]/g, function (d) { return String(AR_DIGITS.indexOf(d)); });
     t = t.replace(/[۰-۹]/g, function (d) { return String(FA_DIGITS.indexOf(d)); });
     t = t.toLowerCase();
@@ -281,6 +284,8 @@
         if (!name) continue;
       }
 
+      /* V.315: «صنف جديد» علامة في الشيت مش جزء من اسم الصنف */
+      if (name) name = String(name).replace(/\s*[-–—]*\s*صنف\s*جد[يی]د\s*$/,'').replace(/\s*[-–—]*\s*جد[يی]د\s*$/,'').trim();
       var flags = [];
       /* نص فيه أرقام بس مش رقم مفهوم (زي 1,25,000) — الصف يروح مراجعة بسبب واضح */
       var badPrice = isBadNumberText(priceRaw);
@@ -902,6 +907,9 @@
     /* ٤) من غير سعر ولا خصم = مش صنف، حتى لو فيه كلمة وحدة (V.306: قاعدة زياد)
        كان قبل كده بيعدّي لو فيه كلمة وحدة، فكانت سطور زي «قرص #» و«مواعيد العمل» توصل للمراجعة */
     if (noMoney) return 'من غير سعر وخصم';
+    /* V.315: اسم مكوّن من وحدات وأرقام بس (زي «جم 60») = جزء سطر، مش صنف */
+    var bare = n.replace(/(مجم|ملجم|مج|جم|مل|mg|ml|gm|g|iu)/gi, '').replace(/[\s\d.,\/\-+%]+/g, '');
+    if (!bare) return 'مش اسم صنف';
     return '';
   }
 
