@@ -6,7 +6,7 @@
   var DB = window.WHDB;
 
   var APP_VERSION = '2.20.96';
-  var APP_EDITS = 201;
+  var APP_EDITS = 202;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -2877,11 +2877,24 @@
     list.forEach(function (g) {
       Object.keys(g.byWh).forEach(function (wid) { if (whById[wid]) cols[wid] = 1; });
     });
+    /* V.316: ترتيب الأعمدة بترتيب المخازن المحفوظة (زي ما زياد شافها)، مش أبجديًا */
+    var orderIdx = {};
+    /* المخازن بترجع الأحدث الأول، فبنعكسها عشان الأعمدة تبدأ بأول شيت رفعه */
+    (state.warehouses || []).slice().reverse().forEach(function (w, i) { orderIdx[w.id] = i; });
     var colIds = Object.keys(cols).sort(function (a, b) {
+      var ai = (a in orderIdx) ? orderIdx[a] : 999;
+      var bi = (b in orderIdx) ? orderIdx[b] : 999;
+      if (ai !== bi) return ai - bi;
       var an = whById[a] ? whById[a].name : '';
       var bn = whById[b] ? whById[b].name : '';
       return String(an).localeCompare(String(bn), 'ar');
     });
+    /* V.316: أول ٤ مخازن أعمدة ثابتة، وأي مخزن زيادة بيتجمع في عمود «الباقي» */
+    var MAX_STORE_COLS = 4;
+    var mainCols = colIds.slice(0, MAX_STORE_COLS);
+    var extraCols = colIds.slice(MAX_STORE_COLS);
+    state.compare.mainCols = mainCols;
+    state.compare.extraCols = extraCols;
 
     /* أعلى نسبة خصم في كل عمود (على كل النتايج، مش الصفحة المعروضة بس) */
     var topDiscount = {};
@@ -2985,10 +2998,10 @@
       return;
     }
 
-    var head = '<tr><th class="mx-label">الصنف</th>' + colIds.map(function (wid) {
+    var head = '<tr><th class="mx-label">المخزون / الدواء</th>' + mainCols.map(function (wid) {
       var nm = esc(whById[wid] ? whById[wid].name : 'مخزن');
       return '<th class="mx-store"><span class="mx-wh-name">' + nm + '</span></th>';
-    }).join('') + '</tr>';
+    }).join('') + '<th class="mx-store mx-extra-th">الباقي</th></tr>';
 
     var bars = '<div class="copy-bars">' + colIds.map(function (wid) {
       var nm2 = esc(whById[wid] ? whById[wid].name : 'مخزن');
@@ -3004,8 +3017,13 @@
         '</div></div>';
     }).join('') + '</div>';
 
+    /* V.316: أعمدة بنسب ثابتة عشان الجدول يدخل في شاشة الموبايل من غير زح */
+    var storeColW = (mainCols.length + 1) ? (70 / (mainCols.length + 1)) : 14;
+    var colgroup = '<colgroup><col style="width:30%">' +
+      mainCols.map(function () { return '<col style="width:' + storeColW.toFixed(2) + '%">'; }).join('') +
+      '<col style="width:' + storeColW.toFixed(2) + '%"></colgroup>';
     body.innerHTML = bars +
-      '<div class="mx-wrap"><table class="mx"><thead>' + head + '</thead><tbody id="mx-body"></tbody></table></div>' +
+      '<div class="mx-wrap"><table class="mx">' + colgroup + '<thead>' + head + '</thead><tbody id="mx-body"></tbody></table></div>' +
       '<div class="sentinel" id="cmp-sentinel"></div>' +
       '<button class="btn soft small" id="cmp-more" hidden>زوّد أصناف</button>' +
       '<button class="btn soft small" id="cmp-cap-more" hidden>اعرض كمان ' + fmtInt(COMPARE_CAP) + '</button>';
@@ -3179,58 +3197,59 @@
     var to = Math.min(list.length, from + n);
     var topD = state.compare.topDiscount || {};
     var copied = state.compare.copiedCols || (state.compare.copiedCols = {});
-    var html = '';
-    for (var i = from; i < to; i++) {
-      var card = list[i];
-      var g = card.active || (card.variants && card.variants[0]);
-      if (!g) continue;
-      // أعلى خصم في الصف: بين المخازن اللي عندها التركيز ده (التعادل = الاتنين أخضر)
-      var rowMax = null;
-      colIds.forEach(function (wid) {
-        var it0 = g.byWh[wid];
-        if (!it0 || typeof it0.discount !== 'number') return;
-        if (rowMax === null || it0.discount > rowMax) rowMax = it0.discount;
-      });
-      // عنوان الصف = اسم الدواء مرة واحدة، وجواه التركيزات/الأشكال
-      var pinOn = state.compare.pins ? state.compare.pins[card.key] : null;
-      var varsHtml = '';
-      if (card.variants.length > 1) {
-        varsHtml = '<div class="mx-vars">' + card.variants.map(function (v) {
-          var on = v.key === card.activeKey ? ' on' : '';
-          var isPin = pinOn === v.key ? ' pinned' : '';
-          return '<button type="button" class="mx-var' + on + isPin + '" data-card="' + esc(card.key) +
-            '" data-variant="' + esc(v.key) + '">' + esc(v.variantLabel) + '</button>';
-        }).join('') + '</div>';
-      }
-      var pinLabel = pinOn && pinOn === card.activeKey ? 'الافتراضي ✓' : 'تثبيت الافتراضي';
-      html += '<tr><td class="mx-label"><div class="mx-drug">' + esc(card.name) + '</div>' + varsHtml +
-        (card.variants.length > 1 || pinOn ? '<button type="button" class="mx-pin" data-pin="' + esc(card.key) + '">' + pinLabel + '</button>' : '') +
-        '</td>';
-      colIds.forEach(function (wid) {
-        var it = g.byWh[wid];
-        if (!it) {
-          var nmEmpty = (state.compare.whNames && state.compare.whNames[wid]) || 'مخزن';
-          html += '<td class="mx-cell"><span class="mx-wh">' + esc(nmEmpty) + '</span><span class="mx-none">—</span></td>';
-          return;
-        }
-        var f = finalPriceOf(it);
-        var showName = P.normalize(it.name) !== P.normalize(g.name || '');
-        /* أعلى خصم في العمود: خانة واحدة بس لكل عمود */
-        var d = typeof it.discount === 'number' ? it.discount : null;
-        var isTop = d !== null && rowMax !== null && Math.abs(d - rowMax) < 0.005;
-        var cellCls = isTop ? ' mx-top' : ' mx-low';
-        var whNm = (state.compare.whNames && state.compare.whNames[wid]) || 'مخزن';
-        html += '<td class="mx-cell' + cellCls + '"><div class="mx-btn">' +
-          '<span class="mx-wh">' + esc(whNm) + '</span>' +
-          '<span class="mx-disc">خصم ' + esc(fmtPct(it.discount)) + '</span>' +
-          '<span class="mx-final">' + esc(f === null ? fmtPrice(it.price) : fmtPrice(f)) + '</span>' +
-          '<span class="mx-before">بدل ' + esc(fmtPrice(it.price)) + '</span>' +
-          (showName ? '<span class="mx-old">' + esc(String(it.name).slice(0, 26)) + '</span>' : '') +
-          '<span class="mx-src">' + esc((state.compare.whDates && state.compare.whDates[wid]) || '') + '</span>' +
+    var mainCols = state.compare.mainCols || colIds;
+    var extraCols = state.compare.extraCols || [];
+    var whName = function (wid) { return (state.compare.whNames && state.compare.whNames[wid]) || 'مخزن'; };
 
-          '</div></td>';
+    /* V.316: خانة المخزن = نسبة الخصم كبيرة والسعر الصغير تحتها، أو «مش موجود» */
+    function cellHtml(g, wid, rowMax) {
+      var it = g.byWh[wid];
+      if (!it) return '<td class="mx-cell"><span class="mx-no">مش موجود</span></td>';
+      var d = typeof it.discount === 'number' ? it.discount : null;
+      var f = finalPriceOf(it);
+      var isTop = d !== null && rowMax !== null && Math.abs(d - rowMax) < 0.005;
+      var rev = (it.needsReview === true) || (d !== null && d >= 90);
+      return '<td class="mx-cell' + (isTop ? ' mx-top' : '') + '">' +
+        '<div class="mx-disc">' + esc(fmtPct(it.discount)) + '</div>' +
+        '<div class="mx-psm">' + esc(f === null ? fmtPrice(it.price) : fmtPrice(f)) + '</div>' +
+        (rev ? '<div class="mx-flag">راجع</div>' : '') + '</td>';
+    }
+    function extraCellHtml(g, rowMax) {
+      var parts = [];
+      extraCols.forEach(function (wid) {
+        var it = g.byWh[wid];
+        if (!it) return;
+        parts.push('<span class="mx-extra">' + esc(whName(wid)) + ' ' + esc(fmtPct(it.discount)) + '</span>');
       });
-      html += '</tr>';
+      return '<td class="mx-cell mx-extra-cell">' + (parts.length ? parts.join('') : '') + '</td>';
+    }
+
+    var html = '';
+    var rowNo = from;
+    for (var i = from; i < to; i++) {
+      rowNo++;
+      var card = list[i];
+      var vars = (card.variants && card.variants.length) ? card.variants
+        : (card.active ? [card.active] : []);
+      for (var vi = 0; vi < vars.length; vi++) {
+        var g = vars[vi];
+        var rowMax = null;
+        mainCols.concat(extraCols).forEach(function (wid) {
+          var it0 = g.byWh[wid];
+          if (!it0 || typeof it0.discount !== 'number') return;
+          if (rowMax === null || it0.discount > rowMax) rowMax = it0.discount;
+        });
+        var label = '';
+        if (vi === 0) {
+          label = '<div class="mx-drug"><span class="mx-no-num">' + arNum(rowNo) + '- </span>' + esc(card.name) + '</div>';
+        }
+        var vl = String(g.variantLabel || '').trim();
+        if (vl) label += '<div class="mx-form">' + esc(vl) + '</div>';
+        html += '<tr><td class="mx-label">' + label + '</td>';
+        mainCols.forEach(function (wid) { html += cellHtml(g, wid, rowMax); });
+        html += extraCellHtml(g, rowMax);
+        html += '</tr>';
+      }
     }
     tbody.insertAdjacentHTML('beforeend', html);
     state.compare.shown = to;
