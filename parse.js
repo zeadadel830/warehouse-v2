@@ -662,12 +662,27 @@
      الخط المدمج جواه جدول cmap (حرف → جلِف). بنعكسه (جلِف → حرف) ونفك بيه النص. */
   function inflateU8(u8) {
     if (typeof DecompressionStream !== 'function') return Promise.resolve(null);
-    try {
-      var st = new Blob([u8]).stream().pipeThrough(new DecompressionStream('deflate'));
-      return new Response(st).arrayBuffer().then(function (b) {
-        return new Uint8Array(b);
-      }).catch(function () { return null; });
-    } catch (e) { return Promise.resolve(null); }
+    return new Promise(function (resolve) {
+      try {
+        var ds = new DecompressionStream('deflate');
+        var w = ds.writable.getWriter();
+        w.write(u8).then(function () { return w.close(); }).catch(function () {});
+        var r = ds.readable.getReader();
+        var chunks = [], total = 0;
+        (function pump() {
+          r.read().then(function (res) {
+            if (res.done) {
+              var out = new Uint8Array(total), off = 0;
+              chunks.forEach(function (c) { out.set(c, off); off += c.length; });
+              resolve(total ? out : null);
+              return;
+            }
+            chunks.push(res.value); total += res.value.length;
+            pump();
+          }).catch(function () { resolve(null); });
+        })();
+      } catch (e) { resolve(null); }
+    });
   }
 
   function ttGlyphMap(u8) {
@@ -742,7 +757,16 @@
       if (o.body[p] === '\n') p++;
       var ei = o.body.indexOf('endstream', p);
       if (ei < 0) return null;
-      return u8.subarray(o.start + p, o.start + ei);
+      /* V.297: لازم الطول بالظبط — زيادة بايت في الآخر بتخلّي فك الضغط يفشل */
+      var lm = o.body.slice(0, si).match(/\/Length\s+(\d+)/);
+      var start = o.start + p;
+      if (lm) {
+        var len = parseInt(lm[1], 10);
+        if (len > 0 && start + len <= o.start + ei) return u8.subarray(start, start + len);
+      }
+      var end = o.start + ei;
+      while (end > start && (u8[end - 1] === 10 || u8[end - 1] === 13 || u8[end - 1] === 32)) end--;
+      return u8.subarray(start, end);
     }
     var nums = Object.keys(objs).sort(function (a, b) { return a - b; });
     var jobs = [];
@@ -818,7 +842,11 @@
     (pages || []).forEach(function (items) {
       var res = pdfRowsFromItems(items, blocks);
       blocks = res.blocks;
-      res.rows.forEach(function (r) { rows.push(r); });
+      res.rows.forEach(function (r) {
+        /* V.298: سطور العنوان/التاريخ/التليفون في رأس كل صفحة مش أصناف — بنشيلها */
+        if (r[1] === null && r[2] === null) return;
+        rows.push(r);
+      });
     });
     return { rows: rows, blocks: blocks };
   }
