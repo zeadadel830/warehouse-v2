@@ -657,12 +657,181 @@
     return out;
   }
 
+
+  /* ===== V.297: فك جلِفات PDF اللي ToUnicode بتاعها ناقص أو غلط =====
+     الخط المدمج جواه جدول cmap (حرف → جلِف). بنعكسه (جلِف → حرف) ونفك بيه النص. */
+  function inflateU8(u8) {
+    if (typeof DecompressionStream !== 'function') return Promise.resolve(null);
+    try {
+      var st = new Blob([u8]).stream().pipeThrough(new DecompressionStream('deflate'));
+      return new Response(st).arrayBuffer().then(function (b) {
+        return new Uint8Array(b);
+      }).catch(function () { return null; });
+    } catch (e) { return Promise.resolve(null); }
+  }
+
+  function ttGlyphMap(u8) {
+    if (!u8 || u8.length < 12) return null;
+    var dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+    var n = dv.getUint16(4);
+    var t = {};
+    for (var i = 0; i < n; i++) {
+      var off = 12 + i * 16;
+      if (off + 16 > u8.length) break;
+      var tag = String.fromCharCode(u8[off], u8[off + 1], u8[off + 2], u8[off + 3]);
+      t[tag] = dv.getUint32(off + 8);
+    }
+    if (!t.cmap) return null;
+    var base = t.cmap;
+    var cnt = dv.getUint16(base + 2);
+    var g2u = {};
+    for (var j = 0; j < cnt; j++) {
+      var rec = base + 4 + j * 8;
+      if (rec + 8 > u8.length) break;
+      var sub = base + dv.getUint32(rec + 4);
+      if (sub + 4 > u8.length) continue;
+      var fmt = dv.getUint16(sub);
+      if (fmt !== 4) continue;
+      var segX2 = dv.getUint16(sub + 6), seg = segX2 / 2;
+      var endo = sub + 14, starto = endo + segX2 + 2, deltao = starto + segX2, rangeo = deltao + segX2;
+      for (var s = 0; s < seg; s++) {
+        var end = dv.getUint16(endo + s * 2), start = dv.getUint16(starto + s * 2);
+        var delta = dv.getInt16(deltao + s * 2), ro = dv.getUint16(rangeo + s * 2);
+        if (start === 0xFFFF) continue;
+        for (var c = start; c <= end && c - start < 3000; c++) {
+          var g;
+          if (ro === 0) g = (c + delta) & 0xFFFF;
+          else {
+            var ga = rangeo + s * 2 + ro + (c - start) * 2;
+            if (ga + 2 > u8.length) continue;
+            g = dv.getUint16(ga);
+            if (g) g = (g + delta) & 0xFFFF;
+          }
+          if (g && g2u[g] === undefined) g2u[g] = c;
+        }
+      }
+      break;
+    }
+    return g2u;
+  }
+
+  function latin1Of(u8) {
+    var out = '', CH = 8192;
+    for (var i = 0; i < u8.length; i += CH) {
+      out += String.fromCharCode.apply(null, u8.subarray(i, Math.min(i + CH, u8.length)));
+    }
+    return out;
+  }
+
+  /* بيرجع صفحات: كل صفحة مصفوفة نصّات {str, x, y} بترتيب منطقي */
+  function pdfGlyphPages(arrayBuffer) {
+    var u8 = new Uint8Array(arrayBuffer);
+    var latin = latin1Of(u8);
+    var objs = {};
+    var re = /(\d+)\s+0\s+obj/g, m;
+    while ((m = re.exec(latin))) {
+      var num = +m[1], st = m.index, en = latin.indexOf('endobj', st);
+      if (en < 0) break;
+      objs[num] = { start: st, end: en, body: latin.slice(st, en) };
+    }
+    function rawStream(o) {
+      var si = o.body.indexOf('stream');
+      if (si < 0) return null;
+      var p = si + 6;
+      if (o.body[p] === '\r') p++;
+      if (o.body[p] === '\n') p++;
+      var ei = o.body.indexOf('endstream', p);
+      if (ei < 0) return null;
+      return u8.subarray(o.start + p, o.start + ei);
+    }
+    var nums = Object.keys(objs).sort(function (a, b) { return a - b; });
+    var jobs = [];
+    var glyphMap = {};
+    nums.forEach(function (k) {
+      var b = objs[k].body;
+      var ff = b.match(/\/FontFile2\s+(\d+)\s+0\s+R/);
+      if (!ff) return;
+      var raw = rawStream(objs[+ff[1]]);
+      if (!raw) return;
+      jobs.push(inflateU8(raw).then(function (by) {
+        if (!by) return;
+        var g = ttGlyphMap(by);
+        if (g) { for (var kk in g) { if (glyphMap[kk] === undefined) glyphMap[kk] = g[kk]; } }
+      }));
+    });
+    return Promise.all(jobs).then(function () {
+      if (!Object.keys(glyphMap).length) return [];
+      var streams = [];
+      nums.forEach(function (k) {
+        var o = objs[k];
+        if (o.body.indexOf('stream') < 0) return;
+        var raw = rawStream(o);
+        if (!raw) return;
+        streams.push(inflateU8(raw).then(function (d) {
+          if (!d) return null;
+          var t = latin1Of(d);
+          if (t.indexOf('Tj') < 0 && t.indexOf('TJ') < 0) return null;
+          return t;
+        }));
+      });
+      return Promise.all(streams).then(function (texts) {
+        var pages = [];
+        texts.forEach(function (txt) {
+          if (!txt) return;
+          var items = [], x = 0, y = 0;
+          var tok = /BT|(-?[0-9.]+)\s+(-?[0-9.]+)\s+(-?[0-9.]+)\s+(-?[0-9.]+)\s+(-?[0-9.]+)\s+(-?[0-9.]+)\s+Tm|(-?[0-9.]+)\s+(-?[0-9.]+)\s+Td|\[(.*?)\]\s*TJ|<([0-9A-Fa-f]+)>\s*Tj/g;
+          var mm;
+          while ((mm = tok.exec(txt))) {
+            if (mm[0] === 'BT') { x = 0; y = 0; continue; }
+            if (mm[1] !== undefined) { x = parseFloat(mm[5]); y = parseFloat(mm[6]); continue; }
+            if (mm[7] !== undefined) { x += parseFloat(mm[7]); y += parseFloat(mm[8]); continue; }
+            var hexes = mm[9] !== undefined
+              ? (mm[9].match(/<([0-9A-Fa-f]+)>/g) || []).map(function (h) { return h.slice(1, -1); })
+              : [mm[10]];
+            hexes.forEach(function (h) {
+              if (!h) return;
+              var s = '';
+              for (var i = 0; i + 4 <= h.length; i += 4) {
+                var cid = parseInt(h.substr(i, 4), 16);
+                var cp = glyphMap[cid];
+                if (cp) s += String.fromCharCode(cp);
+              }
+              if (!s) return;
+              /* النص مخزّن بالترتيب البصري (معكوس) — بنعكسه، وبعدين نعكس الأرقام */
+              s = s.split('').reverse().join('');
+              s = s.replace(/[0-9]+/g, function (d) { return d.split('').reverse().join(''); });
+              try { if (s.normalize) s = s.normalize('NFKC'); } catch (e) {}
+              items.push({ str: s, x: x, y: y });
+            });
+          }
+          if (items.length) pages.push(items);
+        });
+        return pages;
+      });
+    });
+  }
+
+  /* يبني صفوف من مسار الجلِفات — نفس منطق الأعمدة بتاع pdfRowsFromItems */
+  function pdfGlyphRows(pages) {
+    var rows = [['الصنف', 'الخصم', 'السعر']];
+    var blocks = null;
+    (pages || []).forEach(function (items) {
+      var res = pdfRowsFromItems(items, blocks);
+      blocks = res.blocks;
+      res.rows.forEach(function (r) { rows.push(r); });
+    });
+    return { rows: rows, blocks: blocks };
+  }
+
   /* بيرجع جدول [اسم, خصم, سعر] بعناوين، جاهز لـ buildItems */
   function parsePdf(file, onStage) {
     return loadPdfJs().then(function (pdfjs) {
       return new Promise(function (resolve, reject) {
         var fr = new FileReader();
         fr.onload = function () {
+          /* V.297: pdf.js بياخد الـbuffer لنفسه (detach) — بنحتفظ بنسخة لمسار فك الجلِفات */
+          var rawCopy = null;
+          try { rawCopy = fr.result.slice(0); } catch (e) { rawCopy = null; }
           var task = pdfjs.getDocument({ data: new Uint8Array(fr.result) });
           task.promise.then(function (doc) {
             var rows = [['الصنف', 'الخصم', 'السعر']];
@@ -687,7 +856,14 @@
               });
             }
             return next().then(function () {
-              resolve({ rows: rows, headLines: headLines, sheetName: 'PDF', sheetCount: doc.numPages });
+              /* V.297: مسار فك الجلِفات — بيستخدم بس لو طلع منه صفوف أكتر */
+              return pdfGlyphPages(rawCopy || new ArrayBuffer(0)).then(function (pages) {
+                var alt = null;
+                try { alt = pdfGlyphRows(pages).rows; } catch (e) { alt = null; }
+                resolve({ rows: rows, glyphRows: alt, headLines: headLines, sheetName: 'PDF', sheetCount: doc.numPages });
+              }).catch(function () {
+                resolve({ rows: rows, headLines: headLines, sheetName: 'PDF', sheetCount: doc.numPages });
+              });
             });
           }, reject).catch(reject);
         };
@@ -1084,6 +1260,8 @@
     translitSoft: translitSoft,
     translitPhon: translitPhon,
     pdfRowsFromItems: pdfRowsFromItems,
+    pdfGlyphPages: pdfGlyphPages,
+    pdfGlyphRows: pdfGlyphRows,
     aliasForms: aliasForms,
     searchKeys: searchKeys,
     toNumber: toNumber,

@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.20.77';
-  var APP_EDITS = 182;
+  var APP_VERSION = '2.20.78';
+  var APP_EDITS = 183;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -915,6 +915,13 @@
         setBusyStage('بيقرا الصفوف ويتأكد من الخصم والسعر…', 30);
         return raf().then(function () {
           var built = P.buildItems(res.rows);
+          /* V.297: لو مسار فك الجلِفات طلّع أصناف أكتر، نستخدمه */
+          try {
+            if (res.glyphRows && res.glyphRows.length > 2) {
+              var alt = P.buildItems(res.glyphRows);
+              if (alt && alt.items && alt.items.length > built.items.length) built = alt;
+            }
+          } catch (e) {}
           if (!built.items.length) {
             var err = new Error('مفيش أصناف اتقريت من الملف. اتأكد إن الشيت فيه عمود بأسماء الأصناف وعمود خصم.');
             err.detail = 'rows=' + (res.rows ? res.rows.length : 0) + ' headerFound=' + built.headerFound;
@@ -984,7 +991,7 @@
       offerTo: (dates && dates.to) || null,
       offerState: 'auto',
       createdAt: Date.now(),
-      status: 'draft',
+      status: 'saved',
       rowCount: built.items.length,
       reviewCount: built.flagged,
       readMs: readMs,
@@ -1944,17 +1951,7 @@
         html += '<div class="rows-head"><span>المخازن المحفوظة (' + fmtInt(allSaved.length) + ')</span>' +
           '<button class="link danger-link" id="del-all">حذف الكل</button></div>';
         html += '<div class="rows">';
-        if (drafts.length) {
-          html += '<h3>مسودات لسه متحفظتش</h3>';
-          drafts.forEach(function (w) {
-            html += '<div class="row"><div class="row-main">' +
-              '<span class="row-store">' + esc(w.name) + '</span>' +
-              '<span class="row-file">مسودة · ' + fmtInt(w.rowCount) + ' صنف · ' + esc(w.fileName || '') + '</span>' +
-              '</div><div class="row-side">' +
-              '<button class="btn soft small" data-open="' + esc(w.id) + '">كمّل المراجعة</button>' +
-              '<button class="link danger-link" data-del="' + esc(w.id) + '">حذف</button></div></div>';
-          });
-        }
+        /* V.297: مفيش «مسودات» في الواجهة — الرفع بيكمّل ويحفظ لوحده */
         allSaved.forEach(function (w) {
           if (w.__broken) {
             html += '<div class="row"><div class="row-main">' +
@@ -2147,7 +2144,22 @@
     if (gs) gs.addEventListener('click', function () { go('settings'); });
     readBtn.addEventListener('click', function () {
       if (!chosen) { toast('اختار ملف الأول', true); return; }
-      if (chosenScan) { readBtn.disabled = false; runBlocksScan(chosen, false, null, true); return; }
+      if (chosenScan) {
+        var isPdf = /\.pdf$/i.test(String(chosen.name || ''));
+        var nm = (nameInput && nameInput.value.trim()) || chosen.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim() || 'مخزن';
+        if (!isPdf) { readBtn.disabled = false; runBlocksScan(chosen, false, null, true); return; }
+        /* V.297: PDF — بنجرب النص الأول (أقل من ثانية). لو طلّع أصناف، خلاص؛ لو لأ، نروح لقراءة الصفحات */
+        readBtn.disabled = true;
+        runImport(chosen, nm, null, {
+          nameTouched: function () { return nameTouched2; },
+          setName: function (v) { if (nameInput) nameInput.value = v; }
+        }).catch(function () {
+          readBtn.disabled = false;
+          hideBusy();
+          runBlocksScan(chosen, false, null, true);
+        });
+        return;
+      }
       var name = (nameInput.value || '').trim();
       if (!name) { toast('اكتب اسم المخزن', true); nameInput.focus(); return; }
       var dv = readDateInputs('wh-from', 'wh-to');
