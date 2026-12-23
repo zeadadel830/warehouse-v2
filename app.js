@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.20.66';
-  var APP_EDITS = 171;
+  var APP_VERSION = '2.20.67';
+  var APP_EDITS = 172;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -2018,7 +2018,7 @@
     if (gs) gs.addEventListener('click', function () { go('settings'); });
     readBtn.addEventListener('click', function () {
       if (!chosen) { toast('اختار ملف الأول', true); return; }
-      if (chosenScan) { readBtn.disabled = false; runBlocksScan(chosen, false); return; }
+      if (chosenScan) { readBtn.disabled = false; runBlocksScan(chosen, false, null, true); return; }
       var name = (nameInput.value || '').trim();
       if (!name) { toast('اكتب اسم المخزن', true); nameInput.focus(); return; }
       var dv = readDateInputs('wh-from', 'wh-to');
@@ -4897,9 +4897,6 @@
   /* طبقة النص في PDF: لو الصفحة نصها سليم بنقراها على طول من غير ما نبعت صورة للسيرفر.
      بيرجّع خريطة: رقم الصفحة => صفوف جاهزة (الصفحة مش بتتحط لو النص مش مفهوم). */
   function blkPdfTextPages(file, fromPage, count) {
-    /* V.283: مسار النص متوقف مؤقتًا — القراءة المحلية بتعمل صفوف صح بس دورة القراءة بتتعلّق بعد أول ٥ صفحات.
-       لحد ما يتصلح، بنرجع للسيرفر زي الأول عشان مفيش نسخة مكسورة تشتغل. */
-    if (!window.__pdfTextOn) return Promise.resolve({});
     return blkLoadPdf().then(function (lib) {
       return new Promise(function (resolve, reject) {
         var fr = new FileReader();
@@ -5163,7 +5160,7 @@
     imgInp.addEventListener('change', function () { start(imgInp.files && imgInp.files[0]); });
   }
 
-  function runBlocksScan(file, resume, onlyPages) {
+  function runBlocksScan(file, resume, onlyPages, sheetMode) {
     var startedAt = Date.now();
     var ticker = null;
     var stage = 'بنجهّز الصفحات…';
@@ -5379,7 +5376,7 @@
           return matchChunk(from + part.length);
         });
       }
-      return matchChunk(0).then(function (rows) {
+      return (sheetMode ? Promise.resolve([]) : matchChunk(0)).then(function (rows) {
         hideBusy();
         var byIdx = {};
         rows.forEach(function (r, i) { byIdx[i] = r; });
@@ -5388,7 +5385,7 @@
           var ruleWhy = blkRuleWhy(it.name);
           var why = '';
           if (it.agree === false) why = 'double';
-          else if (!row.item) why = 'nomatch';
+          else if (!sheetMode && !row.item) why = 'nomatch';
           else if (row.review) why = row.why || 'weak';
           else if (ruleWhy) why = ruleWhy;
           return {
