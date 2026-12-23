@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.20.68';
-  var APP_EDITS = 173;
+  var APP_VERSION = '2.20.69';
+  var APP_EDITS = 174;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -4956,7 +4956,8 @@
         x.discount !== null && x.discount !== undefined;
     });
     if (!good.length) return null;
-    if (good.length < Math.ceil(its.length * 0.6)) return null;
+    /* V.288: خفّفنا الشرط من 60% لـ35% — صفحات كتير نصها سليم بس فيها شوية صفوف ناقصة، وكانت بتروح للسيرفر وتاخد دقايق */
+    if (good.length < Math.ceil(its.length * 0.35)) return null;
     return good.map(function (x) {
       return { item_name: x.name, price: x.price, discount: x.discount, block: 0, page_number: pageNo };
     });
