@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.20.87';
-  var APP_EDITS = 192;
+  var APP_VERSION = '2.20.89';
+  var APP_EDITS = 194;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -809,6 +809,7 @@
       return '<th class="mx-store">' + esc(w.name) + '</th>';
     }).join('') + '<th class="mx-store">الأعلى</th><th class="mx-store">تيتان</th><th class="mx-store">ملاحظة</th></tr>';
 
+    var cards = [];
     var body = rows.map(function (r) {
       var cells = cols.map(function (w) {
         var it = r.perWh[w.id], guess = false;
@@ -830,6 +831,23 @@
         ? (Math.round(r.t.titanDisc * 100) / 100) + '%' : '—') +
         (r.best && r.t.titanSup ? '<span class="sh-price">' + esc(r.t.titanSup) + '</span>' : '');
       var cls = r.flag === 'مش لاقيه في شيتاتك' ? 'sh-miss' : (r.flag && r.flag !== 'زي تيتان' ? 'sh-diff' : '');
+      /* V.307: نفس الصف ككارت للموبايل — الأعلى خصم والمخزن ظاهرين فوق */
+      var bestBig = r.best ? ((Math.round(r.best.discount * 100) / 100) + '٪') : '—';
+      var others = cols.map(function (w) {
+        var it2 = r.perWh[w.id] || r.guessWh[w.id];
+        if (!it2) return '';
+        var d2 = (it2.discount === null || it2.discount === undefined) ? '—' : (Math.round(it2.discount * 100) / 100) + '٪';
+        return '<span class="shc-o"><span class="shc-ok">' + esc(w.name) + '</span><span class="shc-ov">' + d2 + '</span></span>';
+      }).join('');
+      cards.push('<div class="sh-card ' + cls + '">' +
+        '<div class="shc-name">' + esc(r.t.name) + '</div>' +
+        '<div class="shc-best"><span class="shc-k">الأعلى</span>' +
+        '<span class="shc-v">' + bestBig + '</span>' +
+        '<span class="shc-w">' + (bestName ? esc(bestName) : 'مش لاقيه') + '</span></div>' +
+        '<div class="shc-meta">تيتان: ' + (r.best && r.t.titanDisc !== null && r.t.titanDisc !== undefined ? (Math.round(r.t.titanDisc * 100) / 100) + '٪' : '—') +
+        (r.flag ? ' · <b>' + esc(r.flag) + '</b>' : '') + '</div>' +
+        (others ? '<details class="shc-more"><summary>باقي المخازن (' + arNum(cols.filter(function (w) { return !!(r.perWh[w.id] || r.guessWh[w.id]); }).length) + ')</summary><div class="shc-list">' + others + '</div></details>' : '') +
+        '</div>');
       return '<tr class="' + cls + '"><td class="sh-name">' + esc(r.t.name) + '</td>' + cells +
         '<td class="sh-cell">' + bestTxt + '</td>' +
         '<td class="sh-cell">' + titanTxt + '</td>' +
@@ -846,6 +864,7 @@
       ' · مختلف ' + arNum(counts.diff) + ' · محتاج مراجعة ' + arNum(counts.review || 0) +
       ' · مش لاقيه ' + arNum(counts.none) +
       (counts.review ? ' · <span class="sh-note">~ أرقام تقريبية للمراجعة بس، مش توصية</span>' : '') + '</p>' +
+      '<div class="sh-cards">' + cards.join('') + '</div>' +
       '<div class="sh-wrap"><table class="sh-table"><thead>' + head + '</thead><tbody>' + body + '</tbody></table></div>' +
       '<p class="sh-hint">اسحب الجدول يمين وشمال تشوف باقي الأعمدة</p>';
   }
@@ -2114,6 +2133,8 @@
             })
             .then(function (ok) {
               if (!ok) return;
+              /* V.308: علامة «المستخدم مسح» تتحدد قبل الحذف — تمنع رجوع البيانات من قاعدة تانية */
+              try { localStorage.setItem('wh_wiped', '1'); } catch (e) { void 0; }
               DB.deleteWarehouse(id).then(function () {
                 toast('اتحذف المخزن');
                 renderWarehouses();
@@ -2130,6 +2151,8 @@
             'أه', 'لأ')
             .then(function (yes) {
               if (!yes) return;
+              /* V.308: العلامة الأول قبل أي حذف */
+              try { localStorage.setItem('wh_wiped', '1'); } catch (e) { void 0; }
               var ids = list.map(function (w) { return w.id; });
               var chain = Promise.resolve();
               var done = 0;
@@ -3203,10 +3226,14 @@
       var nm2 = esc(whById[wid] ? whById[wid].name : 'مخزن');
       var has = list.some(function (g) { return !!g.byWh[wid]; });
       var dis = has ? '' : ' disabled';
+      /* V.307: زرار «نسخ» واحد بقايمة بدل ٣ أزرار تزحم الشاشة */
       return '<div class="copy-bar"><span class="copy-wh">' + nm2 + '</span>' +
-        '<button class="mx-copy-h" data-copyord="' + esc(wid) + '"' + dis + '>نسخ الطلبية</button>' +
-        '<button class="mx-copy-h soft" data-copytop="' + esc(wid) + '"' + dis + '>نسخ الأعلى خصم</button>' +
-        '<button class="mx-copy-h soft" data-copyall="' + esc(wid) + '"' + dis + '>نسخ كل النواقص</button></div>';
+        '<button class="mx-copy-h" data-copymenu="' + esc(wid) + '"' + dis + '>نسخ ▾</button>' +
+        '<div class="copy-menu" data-menu="' + esc(wid) + '" hidden>' +
+        '<button data-copyord="' + esc(wid) + '"' + dis + '>نسخ الطلبية</button>' +
+        '<button data-copytop="' + esc(wid) + '"' + dis + '>نسخ الأعلى خصم</button>' +
+        '<button data-copyall="' + esc(wid) + '"' + dis + '>نسخ كل النواقص</button>' +
+        '</div></div>';
     }).join('') + '</div>';
 
     body.innerHTML = bars +
@@ -3219,6 +3246,26 @@
     state.compare.copiedCols = {};
     /* نسخ من راس العمود: الأعلى خصم، أو كل أصناف المخزن */
     /* نسخ الطلبية: صنف من كل نوع + صافي الفاتورة بعد الخصم للمخزن ده */
+    /* V.307: قايمة النسخ */
+    function closeCopyMenus(except) {
+      body.querySelectorAll('.copy-menu').forEach(function (m) {
+        if (!except || m.getAttribute('data-menu') !== except) m.hidden = true;
+      });
+    }
+    body.querySelectorAll('[data-copymenu]').forEach(function (b) {
+      b.addEventListener('click', function (e) {
+        if (e && e.stopPropagation) e.stopPropagation();
+        var wid = b.getAttribute('data-copymenu');
+        var menu = body.querySelector('.copy-menu[data-menu="' + wid + '"]');
+        var willOpen = menu ? menu.hidden : false;
+        closeCopyMenus(wid);
+        if (menu) menu.hidden = !willOpen;
+      });
+    });
+    body.querySelectorAll('.copy-menu button').forEach(function (b) {
+      b.addEventListener('click', function () { closeCopyMenus(null); });
+    });
+
     body.querySelectorAll('[data-copyord]').forEach(function (b) {
       b.addEventListener('click', function () {
         var wid = b.getAttribute('data-copyord');

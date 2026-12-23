@@ -1088,9 +1088,13 @@
     /* V.304: بعد «حذف الكل» ممنوع ننقل أي بيانات قديمة لقاعدة الحساب */
     var wiped = '';
     try { wiped = localStorage.getItem('wh_wiped') || ''; } catch (e) { void e; }
-    var adoptGuest = (!prev || prev === uid) && wiped !== '1';
+    var adopted = '';
+    try { adopted = localStorage.getItem('wh_adopt_' + uid) || ''; } catch (e) { void e; }
+    /* V.308: النقل التلقائي مرة واحدة بس لكل حساب — بعد كده ممنوع نهائيًا */
+    var adoptGuest = (!prev || prev === uid) && wiped !== '1' && adopted !== '1';
     return DB.useAccount(uid).then(function (ch) {
       setLastUid(uid);
+      try { localStorage.setItem('wh_adopt_' + uid, '1'); } catch (e) { void 0; }
       if (!ch.switched) return ch;
       if (!adoptGuest) return ch;
       /* لو قاعدة الحساب فاضية والجهاز فيه بيانات قديمة: ننقلها مرة واحدة */
@@ -1741,6 +1745,7 @@
   }
 
   window.WHSync = {
+    openAdmin: openLicAdmin,
     purgeCloudSheets: purgeCloudSheets,
     start: start,
     signIn: signIn,
