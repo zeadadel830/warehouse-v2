@@ -286,6 +286,11 @@
       if (discount === null && !badDiscount) flags.push('الخصم مش واضح');
       if (price === null && !badPrice) flags.push('السعر ناقص');
       if (looksCut(name)) flags.push('الاسم مقطوع');
+      /* V.309: أرقام مش منطقية — بتتعلّم «محتاج مراجعة» وبتظهر في تاب المراجعة قبل الحفظ */
+      if (price !== null && price <= 0) flags.push('سعر صفر أو سالب');
+      var rawDiscNum = toNumber(discountRaw);
+      if (rawDiscNum !== null && rawDiscNum > 100) flags.push('خصم أكبر من ١٠٠٪');
+      else if (discount !== null && discount > 80) flags.push('خصم عالي جدًا (أكتر من ٨٠٪)');
 
       if (guessUncertain) flags.push('تخمين الأعمدة مش مؤكد');
       var needsReview = flags.length > 0;

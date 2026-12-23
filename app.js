@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.20.89';
-  var APP_EDITS = 194;
+  var APP_VERSION = '2.20.90';
+  var APP_EDITS = 195;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -2813,6 +2813,8 @@
     }
 
     var tokens = queryTokens(raw);
+    state.compare.tokens = tokens;
+    state.compare.cap = COMPARE_CAP;
     if (!tokens.length || P.normalize(raw).replace(/ /g, '').length < 2) {
       body.innerHTML = '<div class="empty">اكتب حرفين على الأقل من اسم الصنف.</div>';
       summary.textContent = '';
@@ -2862,7 +2864,9 @@
           });
         });
       }
-      var capped = ids.slice(0, COMPARE_CAP);
+      state.compare.allIds = ids.slice();
+      var capNow = state.compare.cap || COMPARE_CAP;
+      var capped = ids.slice(0, capNow);
       return Promise.all([DB.getItems(capped), DB.listWarehouses()]).then(function (res) {
         state.warehouses = res[1];
         paintCompare(res[0], tokens, ids.length);
@@ -3210,7 +3214,9 @@
     summary.textContent = 'لقيت ' + drugPart +
       (list.length > cardsCount ? ' (' + arNum(list.length) + ' تركيز/شكل)' : '') +
       (colIds.length ? ' في ' + whPart : '') +
-      (totalIds > COMPARE_CAP ? ' · النتايج كتير، قرّب الاسم أكتر.' : '');
+      (totalIds > (state.compare.cap || COMPARE_CAP)
+        ? ' · بنعرض أول ' + fmtInt(Math.min(totalIds, state.compare.cap || COMPARE_CAP)) + ' من ' + fmtInt(totalIds) + ' نتيجة'
+        : '');
 
     if (!colIds.length) {
       body.innerHTML = '<div class="empty">الصنف موجود، بس مفيش مخزن محفوظ فيه خصمه.</div>';
@@ -3239,10 +3245,16 @@
     body.innerHTML = bars +
       '<div class="mx-wrap"><table class="mx"><thead>' + head + '</thead><tbody id="mx-body"></tbody></table></div>' +
       '<div class="sentinel" id="cmp-sentinel"></div>' +
-      '<button class="btn soft small" id="cmp-more" hidden>زوّد أصناف</button>';
+      '<button class="btn soft small" id="cmp-more" hidden>زوّد أصناف</button>' +
+      '<button class="btn soft small" id="cmp-cap-more" hidden>اعرض كمان ' + fmtInt(COMPARE_CAP) + '</button>';
 
     state.compare.whNames = {};
-    colIds.forEach(function (wid) { state.compare.whNames[wid] = whById[wid] ? whById[wid].name : 'مخزن'; });
+    state.compare.whDates = {};
+    colIds.forEach(function (wid) {
+      state.compare.whNames[wid] = whById[wid] ? whById[wid].name : 'مخزن';
+      var w0 = whById[wid];
+      state.compare.whDates[wid] = w0 ? ('رفع ' + fmtDate(w0.savedAt || w0.createdAt)) : '';
+    });
     state.compare.copiedCols = {};
     /* نسخ من راس العمود: الأعلى خصم، أو كل أصناف المخزن */
     /* نسخ الطلبية: صنف من كل نوع + صافي الفاتورة بعد الخصم للمخزن ده */
@@ -3251,6 +3263,23 @@
       body.querySelectorAll('.copy-menu').forEach(function (m) {
         if (!except || m.getAttribute('data-menu') !== except) m.hidden = true;
       });
+    }
+    var capBtn = document.getElementById('cmp-cap-more');
+    if (capBtn) {
+      var allIdsNow = state.compare.allIds || [];
+      var capNow2 = state.compare.cap || COMPARE_CAP;
+      if (allIdsNow.length > capNow2) {
+        capBtn.hidden = false;
+        capBtn.textContent = 'اعرض كمان ' + fmtInt(Math.min(COMPARE_CAP, allIdsNow.length - capNow2)) + ' (' + fmtInt(allIdsNow.length - capNow2) + ' فاضل)';
+        capBtn.addEventListener('click', function () {
+          state.compare.cap = capNow2 + COMPARE_CAP;
+          var slice = allIdsNow.slice(0, state.compare.cap);
+          Promise.all([DB.getItems(slice), DB.listWarehouses()]).then(function (res2) {
+            state.warehouses = res2[1];
+            paintCompare(res2[0], state.compare.tokens || [], allIdsNow.length);
+          });
+        });
+      }
     }
     body.querySelectorAll('[data-copymenu]').forEach(function (b) {
       b.addEventListener('click', function (e) {
@@ -3435,6 +3464,7 @@
           '<span class="mx-final">' + esc(f === null ? fmtPrice(it.price) : fmtPrice(f)) + '</span>' +
           '<span class="mx-before">بدل ' + esc(fmtPrice(it.price)) + '</span>' +
           (showName ? '<span class="mx-old">' + esc(String(it.name).slice(0, 26)) + '</span>' : '') +
+          '<span class="mx-src">' + esc((state.compare.whDates && state.compare.whDates[wid]) || '') + '</span>' +
 
           '</div></td>';
       });

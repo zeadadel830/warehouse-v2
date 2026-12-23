@@ -709,3 +709,6 @@ html.dark .back-bar, html.dark .top { background: transparent; }
   .copy-wh { font-size: 13px; }
   .copy-bar .mx-copy-h { font-size: 12px; padding: 6px 9px; }
 }
+/* V.309: تاريخ رفع الشيت تحت السعر */
+.mx-src { display: block; font-size: 11.5px; color: #7c8a83; margin-top: 1px; }
+html.dark .mx-src { color: #8fa39b; }
