@@ -626,3 +626,17 @@ table.ord .ord-nm { font-weight: 700; }
 .rv-chip { border: 1px solid #cfd8cf; background: #fff; border-radius: 999px; padding: 6px 10px; font-family: inherit; font-size: 13px; font-weight: 700; color: #17331f; }
 .rv-chip.on { background: #eef6ef; border-color: #9dc39f; }
 .rv-chip .c { font-size: 11px; color: #6a7a6a; margin-inline-start: 6px; font-weight: 400; }
+
+/* V.295 — صف أفقي واحد لكل صنف: خصومات المخازن جنب بعض، والأرخص أول خانة */
+.near-toggle { display: block; width: 100%; background: #f4f8f5; border: 1px solid #dfe7e0; border-radius: 12px; padding: 10px; font-family: inherit; font-size: 14px; font-weight: 800; color: #0f6b5a; margin: 8px 0; }
+.near-box { margin-top: 6px; }
+@media (max-width: 480px) {
+  table.mx tr { display: flex; flex-wrap: wrap; gap: 4px; }
+  table.mx td.mx-label { flex: 0 0 100%; }
+  table.mx td.mx-cell { flex: 1 1 0; min-width: 62px; width: auto; margin: 0; padding: 6px 4px; }
+  table.mx td.mx-cell.mx-top { order: -1; }
+  table.mx .mx-wh { font-size: 10px; margin-bottom: 1px; }
+  table.mx .mx-disc { font-size: 13px; }
+  table.mx .mx-final { font-size: 11.5px; }
+  table.mx .mx-before, table.mx .mx-old { font-size: 9px; }
+}

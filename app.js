@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.20.75';
-  var APP_EDITS = 180;
+  var APP_VERSION = '2.20.76';
+  var APP_EDITS = 181;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -2399,6 +2399,53 @@
     return false;
   }
 
+  /* ===== V.295: قاعدة زياد — التخصيص بيضيّق النتيجة وميوسّعهاش ===== */
+  function querySpec(raw) {
+    var sig = P.signatureOf(raw) || {};
+    var core = String(sig.core || '').trim();
+    var a = P.attrsOf(raw);
+    var nums = (String(raw).match(/[0-9]+(?:[.][0-9]+)?/g) || []).map(Number);
+    var unitNums = [];
+    var re = /([0-9]+(?:[.][0-9]+)?)\s*(%|ملجم|مجم|مج|جرام|جم|مل|mcg|mg|ml|gm|g)/g, m;
+    while ((m = re.exec(String(raw)))) unitNums.push(Number(m[1]));
+    var concNums = unitNums.length ? unitNums : (nums.length === 1 ? nums.slice() : []);
+    return {
+      core: core,
+      coreSk: P.translitSkeleton(P.normalize(core)),
+      forms: a.forms || [],
+      nums: nums,
+      concNums: concNums
+    };
+  }
+
+  function concNumsOf(name) {
+    var a = P.attrsOf(name);
+    if (!a.conc) return [];
+    return String(a.conc).split('/').map(function (x) {
+      return parseFloat(String(x).replace(/[^0-9.]/g, ''));
+    }).filter(function (x) { return isFinite(x); });
+  }
+
+  /* الصنف يطابق اللي المستخدم كتبه بالظبط: نفس العلامة، ونفس الشكل/التركيز لو اتكتبوا */
+  function specMatch(spec, itemName) {
+    if (!spec || !spec.coreSk) return true;
+    var sig = P.signatureOf(itemName) || {};
+    var sk = P.translitSkeleton(P.normalize(String(sig.core || '')));
+    if (!sk || sk !== spec.coreSk) return false;
+    if (spec.forms && spec.forms.length) {
+      var f = P.attrsOf(itemName).forms || [];
+      if (!f.length) return false;
+      var hit = false;
+      for (var i = 0; i < spec.forms.length; i++) { if (f.indexOf(spec.forms[i]) >= 0) hit = true; }
+      if (!hit) return false;
+    }
+    if (spec.concNums && spec.concNums.length) {
+      var cn = concNumsOf(itemName);
+      for (var j = 0; j < spec.concNums.length; j++) { if (cn.indexOf(spec.concNums[j]) < 0) return false; }
+    }
+    return true;
+  }
+
   /* لو البحث فيه رقم: أي صنف اسمه فيه كلمات البحث وكل الأرقام دي يبقى مطابق */
   function textNumberIds(rawQuery) {
     var qp = queryParts(rawQuery);
@@ -2451,11 +2498,14 @@
   /* لو البحث فيه أرقام، النتيجة مالهاش معنى من غيرها */
   function filterByNumbers(ids, rawQuery) {
     var qp = queryParts(rawQuery);
+    var spec = querySpec(rawQuery);
     if (!ids || !ids.length) return Promise.resolve(ids || []);
     // بنقرا الأصناف نفسها من التخزين بدل ما نعتمد على الكاش
     return DB.getItems(ids).then(function (items) {
       var ok = {};
       (items || []).forEach(function (it) {
+        /* V.295: القاعدة الصارمة (علامة + شكل + تركيز) بدل المقارنة المرنة */
+        if (!specMatch(spec, it.name)) return;
         /* V.289: تركيز أو شكل مختلف = مش مطابق (حتى لو السؤال مفيهوش أرقام) */
         if (!P.concSame(rawQuery, it.name)) return;
         if (!P.formSame(rawQuery, it.name)) return;
@@ -2783,7 +2833,9 @@
     var q = document.getElementById('cmp-query');
     if (q) { q.hidden = false; q.textContent = 'نتايج البحث عن: ' + rawQuery; }
     var list = (items || []).slice(0, 5);
-    body.innerHTML = '<div class="near-head">مفيش نتيجة مطابقة — أقرب حاجة</div>' +
+    body.innerHTML = '<button type="button" class="near-toggle" id="near-toggle">مش لاقي؟ اعرض أقرب حاجة (' + arNum(list.length) + ')</button>' +
+      '<div class="near-box" id="near-box" hidden>' +
+      '<div class="near-head">مفيش نتيجة مطابقة — أقرب حاجة</div>' +
       list.map(function (it) {
         return '<div class="scan-row"><div class="scan-match">' + esc(P.canonName(it.name)) + '</div>' +
           '<div class="scan-prices"><span class="scan-price">خصم ' + esc(fmtPct(it.discount)) + ' · ' +
@@ -2792,7 +2844,15 @@
           (concWarnNeeded(rawQuery, it.name)
             ? '<div class="near-warn">تركيز مختلف — مش محسوب في الأعلى خصم ولا الأرخص</div>' : '') +
           '</div>';
-      }).join('');
+      }).join('') + '</div>';
+    var nt = document.getElementById('near-toggle');
+    var nb = document.getElementById('near-box');
+    if (nt && nb) {
+      nt.addEventListener('click', function () {
+        nb.hidden = !nb.hidden;
+        nt.textContent = nb.hidden ? 'مش لاقي؟ اعرض أقرب حاجة (' + arNum(list.length) + ')' : 'اقفل الاقتراحات';
+      });
+    }
     body.querySelectorAll('[data-near]').forEach(function (b) {
       b.addEventListener('click', function () {
         var inp = document.getElementById('q');
