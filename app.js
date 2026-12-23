@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.20.67';
-  var APP_EDITS = 172;
+  var APP_VERSION = '2.20.68';
+  var APP_EDITS = 173;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -5161,6 +5161,7 @@
   }
 
   function runBlocksScan(file, resume, onlyPages, sheetMode) {
+    if (!resume) { state.blkAuto = 0; state.blkLastRead = 0; }
     var startedAt = Date.now();
     var ticker = null;
     var stage = 'بنجهّز الصفحات…';
@@ -5352,6 +5353,13 @@
         };
       });
     }).then(function (agg) {
+      /* V.287: في رفع الشيتات بنكمّل تلقائيًا لحد آخر صفحة — من غير ما المستخدم يدوس كمّل */
+      if (sheetMode && !agg.done && agg.nextPage && agg.totalPages && agg.nextPage <= agg.totalPages) {
+        state.blkAuto = (state.blkAuto || 0) + 1;
+        var progressed = agg.readPages > (state.blkLastRead || 0);
+        state.blkLastRead = agg.readPages;
+        if (state.blkAuto <= 20 && progressed) return runBlocksScan(file, true, null, true);
+      }
       if (ticker) clearInterval(ticker);
       if (!agg.items.length) {
         hideBusy();
