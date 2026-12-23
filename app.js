@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.20.64';
-  var APP_EDITS = 169;
+  var APP_VERSION = '2.20.65';
+  var APP_EDITS = 170;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -4860,7 +4860,7 @@
   }
 
   /* PDF → صورة لكل صفحة في المدى المطلوب (الطبقة النصية مشفرة، فبنقراها كصورة) */
-  function blkPdfToImages(file, fromPage, count) {
+  function blkPdfToImages(file, fromPage, count, skip) {
     return blkLoadPdf().then(function (lib) {
       return new Promise(function (resolve, reject) {
         var fr = new FileReader();
@@ -4871,6 +4871,7 @@
             var out = [];
             function step(n) {
               if (n > total) return resolve({ pages: out, totalPages: doc.numPages });
+              if (skip && skip[n]) { out.push({ page: n, dataUrl: null }); return step(n + 1); }
               doc.getPage(n).then(function (page) {
                 var vp = page.getViewport({ scale: 2 });
                 var c = document.createElement('canvas');
@@ -4897,9 +4898,6 @@
   /* طبقة النص في PDF: لو الصفحة نصها سليم بنقراها على طول من غير ما نبعت صورة للسيرفر.
      بيرجّع خريطة: رقم الصفحة => صفوف جاهزة (الصفحة مش بتتحط لو النص مش مفهوم). */
   function blkPdfTextPages(file, fromPage, count) {
-    /* V.283: مسار النص متوقف مؤقتًا — القراءة المحلية بتعمل صفوف صح بس دورة القراءة بتتعلّق بعد أول ٥ صفحات.
-       لحد ما يتصلح، بنرجع للسيرفر زي الأول عشان مفيش نسخة مكسورة تشتغل. */
-    if (!window.__pdfTextOn) return Promise.resolve({});
     return blkLoadPdf().then(function (lib) {
       return new Promise(function (resolve, reject) {
         var fr = new FileReader();
@@ -4910,7 +4908,7 @@
             var out = {};
             var blocks = null;
             function step(n) {
-              if (n > total) return resolve(out);
+              if (n > total) return resolve({ rows: out, totalPages: doc.numPages });
               return doc.getPage(n).then(function (page) {
                 return page.getTextContent();
               }).then(function (tc) {
@@ -4944,7 +4942,7 @@
         fr.onerror = function () { reject(new Error('مش قادر أقرا الملف')); };
         fr.readAsArrayBuffer(file);
       });
-    }).catch(function () { return {}; });
+    }).catch(function () { return { rows: {}, totalPages: 0 }; });
   }
 
   /* فلتر أمان: صفوف طبقة النص بتتقبل بس لو أغلبها كامل (اسم + سعر + خصم) */
@@ -5192,19 +5190,21 @@
     })();
     var isPdf = /pdf$/i.test(file.type) || /\.pdf$/i.test(file.name || '');
     var retryPages = (onlyPages && onlyPages.length) ? onlyPages.slice() : null;
-    var pagesP = isPdf
-      ? (retryPages ? blkPdfPages(file, retryPages) : blkPdfToImages(file, startPage, BLOCKS_MAX_PAGES))
-      : blkImageFromFile(file).then(function (p) { return { pages: p, totalPages: 1 }; });
-    /* مسار سريع: صفحات PDF اللي نصها سليم مش بتبعت للسيرفر خالص */
+    /* V.284: طبقة النص الأول — والصفحات اللي نصها سليم مش بتترسم صورة أصلًا (ده اللي كان بيعلّق القراءة) */
     var textMapP = isPdf
-      ? (retryPages ? Promise.resolve({}) : blkPdfTextPages(file, startPage, BLOCKS_MAX_PAGES))
-      : Promise.resolve({});
+      ? (retryPages ? Promise.resolve({ rows: {}, totalPages: 0 }) : blkPdfTextPages(file, startPage, BLOCKS_MAX_PAGES))
+      : Promise.resolve({ rows: {}, totalPages: 0 });
     var textMap = {};
 
     var corpusInfo = null;
-    blkPrepareCorpus().then(function (ci) { corpusInfo = ci; stage = 'بنجهّز الصفحات…'; return Promise.all([pagesP, textMapP]); }).then(function (both) {
-      var res = both[0];
-      textMap = both[1] || {};
+    blkPrepareCorpus().then(function (ci) { corpusInfo = ci; stage = 'بنجهّز الصفحات…'; return textMapP; }).then(function (tm) {
+      textMap = (tm && tm.rows) ? tm.rows : {};
+      var skip = {};
+      Object.keys(textMap).forEach(function (k) { if (textMap[k] && textMap[k].length) skip[Number(k)] = 1; });
+      return isPdf
+        ? (retryPages ? blkPdfPages(file, retryPages) : blkPdfToImages(file, startPage, BLOCKS_MAX_PAGES, skip))
+        : blkImageFromFile(file).then(function (p) { return { pages: p, totalPages: 1 }; });
+    }).then(function (res) {
       var pages = res.pages;
       /* نكمل بنفس الموديل المحفوظ — عشان إعادة المحاولة متغيّرش الموديل */
       var pinnedModel = (saved && saved.model) ? String(saved.model) : null;
