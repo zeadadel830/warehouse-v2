@@ -5,13 +5,29 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.20.85';
-  var APP_EDITS = 190;
+  var APP_VERSION = '2.20.87';
+  var APP_EDITS = 192;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
   var PAGE_SIZE = 40;        // عدد الصفوف اللي بتترسم في المرة
   var COMPARE_PAGE = 30;     // عدد أصناف المقارنة اللي بتترسم في المرة
+  /* V.305: الوضع الليلي — بيتطبق قبل أي رسم عشان ما يحصلش وميض */
+  function applyTheme(t) {
+    try {
+      if (t === 'dark') document.documentElement.classList.add('dark');
+      else document.documentElement.classList.remove('dark');
+    } catch (e) { void 0; }
+  }
+  function savedTheme() {
+    try { return localStorage.getItem('theme') === 'dark' ? 'dark' : 'light'; } catch (e) { return 'light'; }
+  }
+  function setTheme(t) {
+    try { localStorage.setItem('theme', t); } catch (e) { void 0; }
+    applyTheme(t);
+  }
+  applyTheme(savedTheme());
+
   var COMPARE_CAP = 1500;    // أقصى عدد صفوف بتتقري للمقارنة الواحدة
 
   var state = {
@@ -1642,7 +1658,24 @@
 
   function renderSettings() {
     setTopChip('');
+    var owner = false;
+    try { owner = !!(window.WHSync && window.WHSync.status && window.WHSync.status().user === 'zeadadel830@gmail.com'); } catch (e) { owner = false; }
+    var th = savedTheme();
     main.innerHTML = '<h1>الإعدادات</h1>' +
+      '<div class="card">' +
+      '<h2 style="margin:0 0 6px">المظهر</h2>' +
+      '<p class="sub small">اختار شكل الأداة اللي يريحك.</p>' +
+      '<div class="scan-actions" style="display:flex;gap:10px;flex-wrap:wrap;margin-top:12px">' +
+      '<button class="btn' + (th === 'light' ? '' : ' soft') + '" id="th-light">نهاري</button>' +
+      '<button class="btn' + (th === 'dark' ? '' : ' soft') + '" id="th-dark">ليلي</button>' +
+      '</div>' +
+      '</div>' +
+      (owner ? '<div class="card">' +
+        '<h2 style="margin:0 0 6px">عملائي</h2>' +
+        '<p class="sub small">التراخيص والأكواد ومين مفعّل ومين لأ.</p>' +
+        '<div class="scan-actions" style="display:flex;gap:10px;flex-wrap:wrap;margin-top:12px">' +
+        '<button class="btn" id="go-admin">افتح عملائي</button>' +
+        '</div></div>' : '') +
       '<div class="card">' +
       '<h2 style="margin:0 0 6px">نسخة احتياطية</h2>' +
       '<p class="sub small">بتحفظ كل شيتات المخازن في ملف واحد على جهازك. الملف فيه الشيتات بس — مفيش فيه تراخيص ولا إعدادات.</p>' +
@@ -1653,6 +1686,15 @@
       '</div>' +
       '<p class="sub small" style="margin-top:10px">الاسترجاع بيدمج: بيضيف الجديد ويحدّث الموجود — ومش بيمسح أي حاجة عندك.</p>' +
       '</div>';
+    var tl = document.getElementById('th-light');
+    if (tl) tl.addEventListener('click', function () { setTheme('light'); renderSettings(); });
+    var td = document.getElementById('th-dark');
+    if (td) td.addEventListener('click', function () { setTheme('dark'); renderSettings(); });
+    var ga = document.getElementById('go-admin');
+    if (ga) ga.addEventListener('click', function () {
+      if (window.WHSync && window.WHSync.openAdmin) window.WHSync.openAdmin();
+      else toast('لوحة العملاء للمالك بس', true);
+    });
     var saveBtn = document.getElementById('bk-save');
     if (saveBtn) saveBtn.addEventListener('click', backupExport);
     var fileInp = document.getElementById('bk-file');

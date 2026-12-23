@@ -865,6 +865,9 @@
     n = n.replace(/[\u0660-\u0669]/g, function (d) { return String(d.charCodeAt(0) - 0x0660); })
          .replace(/[\u06F0-\u06F9]/g, function (d) { return String(d.charCodeAt(0) - 0x06F0); });
     if (!n) return 'اسم فاضي';
+    /* V.306: اسم من حرف أو حرفين = جزء صف اتقطع، مش صنف (زي «ي» و«# قرص») */
+    var lettersOnly = n.replace(/[^\p{L}]/gu, '');
+    if (lettersOnly.length < 3 && /^[^\p{L}]*[\p{L}]{0,2}[^\p{L}]*$/u.test(n)) return 'اسم قصير أو مقطوع';
     var hasUnit = /(مجم|ملجم|مج|جم|مل|mg|ml|قرص|اقراص|كبسول|امبول|فيال|لبوس|قطرة|مرهم|كريم|شراب|فوار|بخاخ|وحده|وحدة|كيس|اكياس|نقط|جيل|لوشن|شامبو|سبراى|سبراي|مرطب)/.test(n);
     var noMoney = (price === null || price === undefined) && (discount === null || discount === undefined);
     /* ١) تليفونات: ٧ أرقام ورا بعض، أو سطر أرقام ورموز بس */
@@ -875,8 +878,9 @@
     /* ٣) كلام رأس/تذييل (بس لو مش شكله صنف) */
     if (!hasUnit && JUNK_WORDS.test(n)) return 'كلام رأس/تذييل';
     if (!hasUnit && DATE_WORD.test(n) && /[0-9]/.test(n)) return 'تاريخ';
-    /* ٤) من غير سعر ولا خصم ومش شكله صنف */
-    if (noMoney && !hasUnit) return 'من غير سعر وخصم';
+    /* ٤) من غير سعر ولا خصم = مش صنف، حتى لو فيه كلمة وحدة (V.306: قاعدة زياد)
+       كان قبل كده بيعدّي لو فيه كلمة وحدة، فكانت سطور زي «قرص #» و«مواعيد العمل» توصل للمراجعة */
+    if (noMoney) return 'من غير سعر وخصم';
     return '';
   }
 
