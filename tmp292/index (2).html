@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="description" content="ارفع شيتات خصومات المخازن، راجعها، وقارن خصومات أي صنف في كل المخازن." />
+<title>خصومات المخازن</title>
+<link rel="stylesheet" href="styles.css?v=150" />
+</head>
+<body>
+<div class="app">
+  <header class="top">
+    <div class="brand">
+      <div class="brand-mark">خ</div>
+      <div class="brand-name">خصومات المخازن</div>
+    </div>
+    <div id="top-slot" class="top-slot"></div>
+  </header>
+
+  <div id="sync-slot" class="sync-slot"></div>
+
+  <div class="bar-slot" id="bar-slot" hidden></div>
+  <main class="main" id="main" aria-live="polite"></main>
+
+  <button class="ghost" id="home-btn" type="button" hidden>الرئيسية</button>
+  <footer class="made-by">
+    <div>هذا البرنامج تم تصميمه من قبل زياد بن عادل</div>
+    <div id="foot-contact" hidden>تواصل واتساب: <a id="foot-wa" href="#" target="_blank" rel="noopener"></a></div>
+  </footer>
+</div>
+
+<!-- شارة النسخة الثابتة: ما تتحركش مع الاسكرول -->
+<div class="vbadge" id="vbadge" title="نسخة التطبيق وعدد التعديلات">V.170</div>
+<button class="vrefresh" id="vrefresh" type="button" aria-label="تحديث التطبيق" title="آخر نسخة"><span class="vr-ico" aria-hidden="true">⟳</span><span class="vr-txt" id="vrefresh-txt">آخر نسخة</span></button>
+
+<div id="modal-root"></div>
+<div id="toast" class="toast" role="status" hidden></div>
+
+<script src="parse.js?v=151"></script>
+<script src="db.js?v=147"></script>
+<script src="app.js?v=187"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+<script src="sync.js?v=156"></script>
+</body>
+</html>
