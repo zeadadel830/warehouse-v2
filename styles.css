@@ -380,6 +380,7 @@ table.ord .ord-nm { font-weight: 700; }
 .mx-psm { font-size: 9px; color: #79837d; font-weight: 700; margin-top: 1px; white-space: nowrap; }
 .mx-no { display: block; font-size: 8.5px; color: #9aa49e; font-weight: 800; line-height: 1.2; }
 .mx-flag { display: inline-block; font-size: 8px; font-weight: 800; color: #8a5a00; background: #fdf3dc; border-radius: 6px; padding: 1px 3px; margin-top: 2px; }
+.mx-flag-size { color: #6b5a2a; background: #f2efe6; }
 .mx-extra { display: block; font-size: 9px; font-weight: 800; color: #0f6b5a; line-height: 1.35; }
 .mx-extra-cell { min-width: 56px; }
 .mx thead th.mx-extra-th { color: #4c7a6f; font-weight: 800; }

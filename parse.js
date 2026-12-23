@@ -593,6 +593,12 @@
         var dzJoin = pdfNum(dz.map(function (c) { return c.s; }).join(' '));
         var dzVal = (dzJoin !== null && dzJoin > 100) ? cellNum(dz, b.discount) : dzJoin;
         var pzVal = pdfNum(pz.map(function (c) { return c.s; }).join(' '));
+        /* V.317: سعر أقل من جنيه واحد = قراءة غلط (التجميع ضم «0» من عمود تاني).
+           بناخد أقرب رقم لعمود السعر بدل التجميع. */
+        if (pzVal !== null && pzVal > 0 && pzVal < 1) {
+          var pzAlt = cellNum(pz, b.price);
+          if (pzAlt !== null && pzAlt >= 1) pzVal = pzAlt;
+        }
         out.push([name, dzVal, pzVal]);
       });
     });

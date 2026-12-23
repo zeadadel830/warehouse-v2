@@ -6,7 +6,7 @@
   var DB = window.WHDB;
 
   var APP_VERSION = '2.20.96';
-  var APP_EDITS = 202;
+  var APP_EDITS = 203;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -3204,15 +3204,20 @@
     /* V.316: خانة المخزن = نسبة الخصم كبيرة والسعر الصغير تحتها، أو «مش موجود» */
     function cellHtml(g, wid, rowMax) {
       var it = g.byWh[wid];
-      if (!it) return '<td class="mx-cell"><span class="mx-no">مش موجود</span></td>';
+      /* V.317: الصياغة المؤكدة الوحيدة = الصنف مش في الشيت اللي اترفع للمخزن ده.
+         إحنا مش بنعرف إذا المخزن عنده الصنف ولا لأ. */
+      if (!it) return '<td class="mx-cell"><span class="mx-no">مش في الشيت</span></td>';
       var d = typeof it.discount === 'number' ? it.discount : null;
       var f = finalPriceOf(it);
       var isTop = d !== null && rowMax !== null && Math.abs(d - rowMax) < 0.005;
       var rev = (it.needsReview === true) || (d !== null && d >= 90);
+      /* V.317: اسم من غير حجم/تركيز = الخانة مش مؤكدة */
+      var noSize = !/[0-9\u0660-\u0669\u06F0-\u06F9]/.test(String(it.name || ''));
       return '<td class="mx-cell' + (isTop ? ' mx-top' : '') + '">' +
         '<div class="mx-disc">' + esc(fmtPct(it.discount)) + '</div>' +
         '<div class="mx-psm">' + esc(f === null ? fmtPrice(it.price) : fmtPrice(f)) + '</div>' +
-        (rev ? '<div class="mx-flag">راجع</div>' : '') + '</td>';
+        (rev ? '<div class="mx-flag">راجع</div>' : '') +
+        (noSize ? '<div class="mx-flag mx-flag-size">حجم؟</div>' : '') + '</td>';
     }
     function extraCellHtml(g, rowMax) {
       var parts = [];
