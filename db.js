@@ -569,6 +569,50 @@
 
   /* نقل بيانات القاعدة القديمة (اللي قبل فصل الحسابات) لقاعدة الحساب — مرة واحدة.
      القاعدة القديمة ما بتتمسحش ولا بتتعدل، بتفضل نسخة احتياطية. */
+  /* V.304: مسح كل قواعد البيانات المحلية — قاعدة الجهاز وكل قواعد الحسابات.
+     «حذف الكل» لازم يمسح كل حاجة، وإلا قاعدة تانية ترجّع البيانات عند الدخول. */
+  function delDbByName(name) {
+    return new Promise(function (resolve) {
+      try {
+        var r = window.indexedDB.deleteDatabase(name);
+        r.onsuccess = function () { resolve({ name: name, ok: true }); };
+        r.onerror = function () { resolve({ name: name, ok: false }); };
+        r.onblocked = function () { resolve({ name: name, ok: false, blocked: true }); };
+      } catch (e) { resolve({ name: name, ok: false }); }
+    });
+  }
+
+  function wipeAll() {
+    var closeCur = dbPromise ? dbPromise.then(function (db) { try { db.close(); } catch (e) { void e; } }).catch(function () {}) : Promise.resolve();
+    return closeCur.then(function () {
+      dbPromise = null;
+      dbState.schemaVersion = 0;
+      function del(names) {
+        var uniq = [];
+        (names || []).forEach(function (n) { if (n && uniq.indexOf(n) === -1) uniq.push(n); });
+        return Promise.all(uniq.map(delDbByName)).then(function (res) {
+          var okNames = res.filter(function (r) { return r.ok; }).map(function (r) { return r.name; });
+          var badNames = res.filter(function (r) { return !r.ok; }).map(function (r) { return r.name; });
+          return { deleted: okNames, failed: badNames };
+        });
+      }
+      if (!window.indexedDB || !window.indexedDB.databases) {
+        var known = [DB_NAME];
+        try { var u = localStorage.getItem('wh_last_uid'); if (u) known.push(nameFor(u)); } catch (e) { void e; }
+        return del(known);
+      }
+      return window.indexedDB.databases().then(function (list) {
+        var names = (list || []).map(function (x) { return x && x.name; }).filter(function (n) { return n && n.indexOf(DB_NAME) === 0; });
+        if (names.indexOf(DB_NAME) === -1) names.push(DB_NAME);
+        return del(names);
+      }).catch(function () {
+        var known = [DB_NAME];
+        try { var u2 = localStorage.getItem('wh_last_uid'); if (u2) known.push(nameFor(u2)); } catch (e) { void e; }
+        return del(known);
+      });
+    });
+  }
+
   function copyFromGuest(onProgress) {
     return copyFromDb(DB_NAME, onProgress);
   }
@@ -676,6 +720,7 @@
     currentName: currentName,
     guestName: guestName,
     copyFromGuest: copyFromGuest,
+    wipeAll: wipeAll,
     copyFromDb: copyFromDb,
     nameFor: nameFor,
     state: state,

@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.20.84';
-  var APP_EDITS = 189;
+  var APP_VERSION = '2.20.85';
+  var APP_EDITS = 190;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -2097,8 +2097,17 @@
                 });
               });
               chain.then(function () {
-                toast('اتحذف ' + fmtInt(done) + ' مخزن');
-                renderWarehouses();
+                /* V.304: نمسح كل قواعد البيانات المحلية (الجهاز + كل الحسابات) —
+                   قاعدة تانية كانت بترجّع المخازن تاني عند الدخول أو بعد الريفريش */
+                var wipe = (DB && DB.wipeAll) ? DB.wipeAll() : Promise.resolve(null);
+                return wipe.then(function (w) {
+                  try { localStorage.setItem('wh_wiped', '1'); } catch (e) { void e; }
+                  try { localStorage.removeItem('wh_last_uid'); } catch (e) { void e; }
+                  try { if (state) { state.searchCorpus = null; state.searchCorpusLoading = null; state.warehouses = []; } } catch (e) { void e; }
+                  toast('اتحذف ' + fmtInt(done) + ' مخزن');
+                  renderWarehouses();
+                  if (window.WHDiag && window.WHDiag.add) window.WHDiag.add('حذف الكل', 'WIPED ' + JSON.stringify(w || {}));
+                });
               }).catch(function (e) { reportFailure('حذف كل المخازن', e); });
             });
         });

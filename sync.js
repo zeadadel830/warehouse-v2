@@ -1085,7 +1085,10 @@
       return DB.useAccount(null);
     }
     var prev = lastUid();
-    var adoptGuest = (!prev || prev === uid);
+    /* V.304: بعد «حذف الكل» ممنوع ننقل أي بيانات قديمة لقاعدة الحساب */
+    var wiped = '';
+    try { wiped = localStorage.getItem('wh_wiped') || ''; } catch (e) { void e; }
+    var adoptGuest = (!prev || prev === uid) && wiped !== '1';
     return DB.useAccount(uid).then(function (ch) {
       setLastUid(uid);
       if (!ch.switched) return ch;
@@ -1617,11 +1620,16 @@
 
     Promise.all([loadIndex(), loadPending()]).then(function () {
       paint();
-      if (!licPhone() && !isOwnerUser() && !OWNER_MODE) licPaint('ask');
+      /* V.304: ما نعرضش شاشة العميل قبل ما نعرف حالة الدخول — كانت بتظهر للمالك لحظة التحميل */
+      var authSeen = false;
+      setTimeout(function () {
+        if (!authSeen && !S.user && !isOwnerUser() && !OWNER_MODE && !licPhone()) licPaint('ask');
+      }, 3000);
       if (OWNER_MODE) {
         setTimeout(function () { if (!S.user) licOwnerForm(); }, 1200);
       }
       S.auth.onAuthStateChanged(function (user) {
+        try { authSeen = true; } catch (e) { void e; }
         S.user = user || null;
         /* V.303: مسح شيتات المالك من السحابة مرة واحدة — مع أي طريقة دخول (جوجل/إيميل/جلسة محفوظة) */
         if (user) { try { purgeOwnerCloudOnce(); } catch (e) { void 0; } }
