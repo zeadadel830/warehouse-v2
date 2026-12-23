@@ -975,6 +975,7 @@
     };
     S.user = user || null;
     if (!user) { say('err', 'الدخول مكملش'); return; }
+    purgeOwnerCloudOnce();
     if (user.emailVerified === false) {
       say('err', 'بعتنا إيميل تأكيد على ' + String(user.email || '') + ' — افتح اللينك وبعدها دخل تاني.');
       try {
@@ -1546,6 +1547,21 @@
   }
 
   /* ---------- تشغيل ---------- */
+  /* V.301: مسح شيتات المالك من السحابة مرة واحدة (بعد موافقته) */
+  function purgeOwnerCloudOnce() {
+    if (!SHEETS_LOCAL || !S.user) return Promise.resolve();
+    var email = String(S.user.email || '').toLowerCase();
+    if (email !== OWNER_EMAIL) return Promise.resolve();
+    var done = '';
+    try { done = localStorage.getItem('wh_cloud_purged') || ''; } catch (e) {}
+    if (done === '1') return Promise.resolve();
+    return purgeCloudSheets().then(function (r) {
+      try { localStorage.setItem('wh_cloud_purged', '1'); } catch (e) {}
+      try { if (window.WHDiag && window.WHDiag.add) window.WHDiag.add('مسح الشيتات من السحابة', 'CLOUD_PURGED ' + JSON.stringify(r)); } catch (e) {}
+      return r;
+    }).catch(function () { return null; });
+  }
+
   function start() {
     if (S.started) return;
     S.started = true;

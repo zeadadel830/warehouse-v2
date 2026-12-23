@@ -1,0 +1,97 @@
+pwd=/home/runner/work/warehouse-v2/warehouse-v2
+total 2316
+drwxr-xr-x 10 runner runner   4096 Dec 23 02:08 .
+drwxr-xr-x  3 runner runner   4096 Dec 23 02:08 ..
+drwxr-xr-x  7 runner runner   4096 Dec 23 02:08 .git
+drwxr-xr-x  3 runner runner   4096 Dec 23 02:08 .github
+-rw-r--r--  1 runner runner   2778 Dec 23 02:08 DIAG-v267.txt
+-rw-r--r--  1 runner runner   2783 Dec 23 02:08 DIAG-v268.txt
+-rw-r--r--  1 runner runner   2900 Dec 23 02:08 DIAG-v269.txt
+-rw-r--r--  1 runner runner   2996 Dec 23 02:08 DIAG-v270.txt
+-rw-r--r--  1 runner runner   2922 Dec 23 02:08 DIAG-v271.txt
+-rw-r--r--  1 runner runner   3022 Dec 23 02:08 DIAG-v272.txt
+-rw-r--r--  1 runner runner   3044 Dec 23 02:08 DIAG-v273.txt
+-rw-r--r--  1 runner runner   3144 Dec 23 02:08 DIAG-v274.txt
+-rw-r--r--  1 runner runner   3261 Dec 23 02:08 DIAG-v275.txt
+-rw-r--r--  1 runner runner   3266 Dec 23 02:08 DIAG-v276.txt
+-rw-r--r--  1 runner runner   3327 Dec 23 02:08 DIAG-v277.txt
+-rw-r--r--  1 runner runner   3555 Dec 23 02:08 DIAG-v278.txt
+-rw-r--r--  1 runner runner   3449 Dec 23 02:08 DIAG-v279.txt
+-rw-r--r--  1 runner runner   3606 Dec 23 02:08 DIAG-v280.txt
+-rw-r--r--  1 runner runner   3627 Dec 23 02:08 DIAG-v281.txt
+-rw-r--r--  1 runner runner   3637 Dec 23 02:08 DIAG-v282.txt
+-rw-r--r--  1 runner runner   3654 Dec 23 02:08 DIAG-v283.txt
+-rw-r--r--  1 runner runner   3715 Dec 23 02:08 DIAG-v284.txt
+-rw-r--r--  1 runner runner   3776 Dec 23 02:08 DIAG-v285.txt
+-rw-r--r--  1 runner runner   3795 Dec 23 02:08 DIAG-v286.txt
+-rw-r--r--  1 runner runner   3898 Dec 23 02:08 DIAG-v287.txt
+-rw-r--r--  1 runner runner   3917 Dec 23 02:08 DIAG-v288.txt
+-rw-r--r--  1 runner runner   4020 Dec 23 02:08 DIAG-v289.txt
+-rw-r--r--  1 runner runner   4081 Dec 23 02:08 DIAG-v290.txt
+-rw-r--r--  1 runner runner   4186 Dec 23 02:08 DIAG-v291.txt
+-rw-r--r--  1 runner runner   4299 Dec 23 02:08 DIAG-v292.txt
+-rw-r--r--  1 runner runner   4264 Dec 23 02:08 DIAG-v293.txt
+-rw-r--r--  1 runner runner   4435 Dec 23 02:08 DIAG-v294.txt
+-rw-r--r--  1 runner runner   4386 Dec 23 02:08 DIAG-v295.txt
+-rw-r--r--  1 runner runner   4447 Dec 23 02:08 DIAG-v296.txt
+-rw-r--r--  1 runner runner   4683 Dec 23 02:08 DIAG-v297.txt
+-rw-r--r--  1 runner runner   4735 Dec 23 02:08 DIAG-v298.txt
+-rw-r--r--  1 runner runner   4797 Dec 23 02:08 DIAG-v299.txt
+-rw-r--r--  1 runner runner   4859 Dec 23 02:08 DIAG-v300.txt
+-rw-r--r--  1 runner runner   4921 Dec 23 02:08 DIAG-v301.txt
+-rw-r--r--  1 runner runner   4978 Dec 23 02:08 DIAG-v302.txt
+-rw-r--r--  1 runner runner   5040 Dec 23 02:08 DIAG-v303.txt
+-rw-r--r--  1 runner runner     48 Dec 23 02:08 DIAG-v304.txt
+-rw-r--r--  1 runner runner    286 Dec 23 02:08 README.md
+-rw-r--r--  1 runner runner 250242 Dec 23 02:08 android-src-v2.tar.gz.b64
+-rw-r--r--  1 runner runner  62080 Dec 23 02:08 android-src.part1.b64
+-rw-r--r--  1 runner runner  62080 Dec 23 02:08 android-src.part2.b64
+-rw-r--r--  1 runner runner  62080 Dec 23 02:08 android-src.part3.b64
+-rw-r--r--  1 runner runner  62080 Dec 23 02:08 android-src.part4.b64
+-rw-r--r--  1 runner runner 186240 Dec 23 02:08 android-src.tar.gz.b64
+drwxr-xr-x  4 runner runner   4096 Dec 23 02:08 apk
+drwxr-xr-x  4 runner runner   4096 Dec 23 02:08 apk-tools
+-rw-r--r--  1 runner runner 266248 Dec 23 02:08 app-bk.js
+-rw-r--r--  1 runner runner 266469 Dec 23 02:08 app-bk2.js
+-rw-r--r--  1 runner runner 266861 Dec 23 02:08 app-bk3.js
+-rw-r--r--  1 runner runner 306526 Dec 23 02:08 app.js
+-rw-r--r--  1 runner runner   7181 Dec 23 02:08 appsscript-Code.gs
+-rw-r--r--  1 runner runner   9824 Dec 23 02:08 appsscript-Code.v2.gs
+-rw-r--r--  1 runner runner   1854 Dec 23 02:08 bk-preview.html
+-rw-r--r--  1 runner runner   1855 Dec 23 02:08 bk-preview2.html
+-rw-r--r--  1 runner runner   1855 Dec 23 02:08 bk-preview3.html
+-rw-r--r--  1 runner runner    212 Dec 23 02:08 capacitor.config.json
+-rw-r--r--  1 runner runner  28283 Dec 23 02:08 db-bk.js
+-rw-r--r--  1 runner runner  28582 Dec 23 02:08 db.js
+-rw-r--r--  1 runner runner   2834 Dec 23 02:08 firestore.rules
+-rw-r--r--  1 runner runner   2126 Dec 23 02:08 index.html
+drwxr-xr-x  2 runner runner   4096 Dec 23 02:08 media
+-rw-r--r--  1 runner runner    341 Dec 23 02:08 package.json
+-rw-r--r--  1 runner runner  57838 Dec 23 02:08 parse.js
+-rw-r--r--  1 runner runner  33853 Dec 23 02:08 styles.css
+-rw-r--r--  1 runner runner  81474 Dec 23 02:08 sync.js
+drwxr-xr-x  3 runner runner   4096 Dec 23 02:08 tests
+drwxr-xr-x  2 runner runner   4096 Dec 23 02:08 tmp304
+drwxr-xr-x  4 runner runner   4096 Dec 23 02:08 tools
+-rw-r--r--  1 runner runner    215 Dec 23 02:08 update.json
+-rw-r--r--  1 runner runner     71 Dec 23 02:08 version.json
+--- find tmp304 ---
+tmp304/app (2).js
+tmp304/version (2).json
+tmp304/sync (2).js
+tmp304/index (2).html
+moving [tmp304/app (2).js] -> [app.js]
+moving [tmp304/version (2).json] -> [version.json]
+moving [tmp304/sync (2).js] -> [sync.js]
+moving [tmp304/index (2).html] -> [index.html]
+--- status ---
+D  .github/workflows/apply-v304.yml
+AM DIAG-v304.txt
+M  app.js
+M  index.html
+M  sync.js
+D  "tmp304/app (2).js"
+D  "tmp304/index (2).html"
+D  "tmp304/sync (2).js"
+D  "tmp304/version (2).json"
+M  version.json
