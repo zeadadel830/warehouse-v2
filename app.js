@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.20.74';
-  var APP_EDITS = 179;
+  var APP_VERSION = '2.20.75';
+  var APP_EDITS = 180;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -2758,6 +2758,22 @@
     return { vals: vals, units: units };
   }
 
+  /* V.294: هل التحذير «تركيز مختلف» لازم يظهر؟
+     بيرجع true لو التركيز أو الشكل مختلف، أو لو البحث فيه رقم مش هو رقم التركيز */
+  function concWarnNeeded(rawQuery, itemName) {
+    if (!P.concSame(rawQuery, itemName)) return true;
+    if (!P.formSame(rawQuery, itemName)) return true;
+    var qp = queryParts(rawQuery);
+    if (!qp.nums.length) return false;
+    var a = P.attrsOf(itemName);
+    if (!a.conc) return false;
+    var nums = String(a.conc).split('/').map(function (x) {
+      return parseFloat(String(x).replace(/[^0-9.]/g, ''));
+    }).filter(function (x) { return isFinite(x); });
+    if (!nums.length) return false;
+    return !qp.nums.every(function (x) { return nums.indexOf(x) >= 0; });
+  }
+
   /* مفيش مطابقة: بنعرض أقرب ٥ أصناف في قسم منفصل، مش في النتايج العادية */
   function paintNearest(items, rawQuery) {
     var body = document.getElementById('cmp-body');
@@ -2773,7 +2789,7 @@
           '<div class="scan-prices"><span class="scan-price">خصم ' + esc(fmtPct(it.discount)) + ' · ' +
           esc(finalPriceOf(it) === null ? fmtPrice(it.price) : fmtPrice(finalPriceOf(it))) + '</span></div>' +
           '<button class="mx-copy-h soft" data-near="' + esc(it.name) + '">بحث بالاسم ده</button>' +
-          ((!P.concSame(rawQuery, it.name) || !P.formSame(rawQuery, it.name))
+          (concWarnNeeded(rawQuery, it.name)
             ? '<div class="near-warn">تركيز مختلف — مش محسوب في الأعلى خصم ولا الأرخص</div>' : '') +
           '</div>';
       }).join('');
