@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.20.71';
-  var APP_EDITS = 176;
+  var APP_VERSION = '2.20.72';
+  var APP_EDITS = 177;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -2362,6 +2362,7 @@
     var tokens = expandTokens(queryTokens(rawQuery));
     var compact = q.replace(/ /g, '');
     var qSoft = P.translitSoft(compact);
+    var qCore = (P.signatureOf(rawQuery) || {}).core || '';
     return loadSearchCorpus().then(function (corpus) {
       var scored = [];
       for (var i = 0; i < corpus.length; i++) {
@@ -2419,6 +2420,8 @@
           if (best <= md) { sc = 600 - best * 40; tier = 'fuzzy'; }
           else if (best <= hardCap) { sc = 300 - best * 10; tier = 'near'; }
         }
+        /* نفس العلامة بتركيز مختلف → تظهر في «أقرب حاجة» بتحذير، مش في النتايج */
+        if (!sc && !concOk && qCore && it.n.indexOf(qCore) >= 0) { sc = 280; tier = 'near'; }
         if (sc > 0 && !concOk) { sc = Math.min(sc, 290); tier = 'near'; }
         if (sc > 0) scored.push({ id: it.id, sc: sc, len: it.n.length, tier: tier });
       }
