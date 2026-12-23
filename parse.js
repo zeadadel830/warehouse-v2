@@ -224,6 +224,9 @@
 
   function looksCut(s) {
     var t = String(s || '').trim();
+    /* V.313: شرطة في آخر الاسم مش دليل قطع لو الاسم فيه كلمتين على الأقل */
+    t = t.replace(/[-_\u2013\u2014]+$/, '').trim();
+    if (t.split(/\s+/).length >= 2) return /[.\/\\…]$/.test(t);
     if (!t) return false;
     if (/[.\-_/\\…]$/.test(t)) return true;
     if (t.length <= 3) return true;
@@ -568,11 +571,24 @@
         var tail = ' ' + b.seq;
         if (name.slice(-tail.length) === tail) name = name.slice(0, -tail.length).trim();
         else if (name.slice(0, head.length) === head) name = name.slice(head.length).trim();
-        out.push([
-          name,
-          pdfNum(dz.map(function (c) { return c.s; }).join(' ')),
-          pdfNum(pz.map(function (c) { return c.s; }).join(' '))
-        ]);
+        /* V.313: ناخد أقرب رقم لكل عمود بس (بمسافة سماحية) — قبل كده كان بيلم أي رقم
+           داخل نطاق البلوك، فكان رقم البلوك اللي جنبه بيلزق في الخصم (مثال: 25 + 32 = 2532) */
+        function cellNum(list, target) {
+          if (!list.length) return null;
+          var sorted = list.slice().sort(function (a, b2) { return Math.abs(a.x - target) - Math.abs(b2.x - target); });
+          var best = sorted[0];
+          if (!best || Math.abs(best.x - target) > 30) return null;
+          var parts = [best];
+          for (var i = 1; i < sorted.length; i++) {
+            if (Math.abs(sorted[i].x - best.x) <= 12) parts.push(sorted[i]);
+          }
+          return pdfNum(parts.sort(function (a, b2) { return b2.x - a.x; }).map(function (c) { return c.s; }).join(' '));
+        }
+        /* الخصم: لو التجميع القديم طلّع رقم مستحيل (>١٠٠) نستخدم أقرب رقم للعمود بس */
+        var dzJoin = pdfNum(dz.map(function (c) { return c.s; }).join(' '));
+        var dzVal = (dzJoin !== null && dzJoin > 100) ? cellNum(dz, b.discount) : dzJoin;
+        var pzVal = pdfNum(pz.map(function (c) { return c.s; }).join(' '));
+        out.push([name, dzVal, pzVal]);
       });
     });
     return { rows: out, blocks: blocks };
