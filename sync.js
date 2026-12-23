@@ -1623,6 +1623,8 @@
       }
       S.auth.onAuthStateChanged(function (user) {
         S.user = user || null;
+        /* V.303: مسح شيتات المالك من السحابة مرة واحدة — مع أي طريقة دخول (جوجل/إيميل/جلسة محفوظة) */
+        if (user) { try { purgeOwnerCloudOnce(); } catch (e) { void 0; } }
         if (user && !isOwnerEmail() && !licPhone()) {
           /* إيميل مش بتاع صاحب الأداة ومفيش ترخيص على الجهاز: رسالة واضحة (مش خروج —
              عشان لو ده عميل عنده كود تفعيل يقدر يفعّل بنفس الحساب) */
