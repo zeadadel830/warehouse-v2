@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.20.79';
-  var APP_EDITS = 184;
+  var APP_VERSION = '2.20.80';
+  var APP_EDITS = 185;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -981,6 +981,14 @@
   }
 
   function saveDraft(whName, file, built, hash, readMs, dates) {
+    /* V.299: نشيل سطور الرأس/التذييل من أي مسار قبل الحفظ */
+    try {
+      var cleaned = P.dropJunkItems(built.items);
+      if (cleaned.dropped) {
+        built.items = cleaned.items;
+        built.flagged = built.items.filter(function (x) { return x.needsReview; }).length;
+      }
+    } catch (e) {}
     var wh = {
       id: uid(),
       name: whName,

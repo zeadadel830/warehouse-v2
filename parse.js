@@ -851,6 +851,44 @@
     return { rows: rows, blocks: blocks };
   }
 
+
+  /* ===== V.299: سطور مش أصناف (رأس/تذييل الصفحة) ===== */
+  var JUNK_WORDS = /(مواعيد\s*العمل|تليفون|تليفونات|فاكس|ايميل|إيميل|بريد\s*الكترون|شركة|شركه|سوفت|واتس|الموقع\s*الالكترون)/;
+  var TIME_RE = /[0-9]{1,2}\s*[:.]\s*[0-9]{2}(\s*[:.]\s*[0-9]{2})?/;
+  var PHONE_RE = /[0-9]{7,}/;
+  var DATE_WORD = /(السبت|الاحد|الأحد|الاثنين|الإثنين|الثلاثاء|الاربعاء|الأربعاء|الخميس|الجمعة|يناير|فبراير|مارس|ابريل|أبريل|مايو|يونيو|يوليو|اغسطس|أغسطس|سبتمبر|اكتوبر|أكتوبر|نوفمبر|ديسمبر)/;
+
+  /* بيرجع سبب الاستبعاد أو '' لو الصف صنف حقيقي */
+  function junkReason(name, price, discount) {
+    var n = String(name || '').trim();
+    /* أرقام عربية/فارسية → إنجليزي عشان العدّ يشتغل */
+    n = n.replace(/[\u0660-\u0669]/g, function (d) { return String(d.charCodeAt(0) - 0x0660); })
+         .replace(/[\u06F0-\u06F9]/g, function (d) { return String(d.charCodeAt(0) - 0x06F0); });
+    if (!n) return 'اسم فاضي';
+    var hasUnit = /(مجم|ملجم|مج|جم|مل|mg|ml|قرص|اقراص|كبسول|امبول|فيال|لبوس|قطرة|مرهم|كريم|شراب|فوار|بخاخ|وحده|وحدة|كيس|اكياس|نقط|جيل|لوشن|شامبو|سبراى|سبراي|مرطب)/.test(n);
+    var noMoney = (price === null || price === undefined) && (discount === null || discount === undefined);
+    /* ١) تليفونات: ٧ أرقام ورا بعض، أو سطر أرقام ورموز بس */
+    if (/[0-9]{7,}/.test(n)) return 'تليفون';
+    if (!hasUnit && /^[\s0-9+\-()\/.,]+$/.test(n) && n.replace(/[^0-9]/g, '').length >= 6) return 'أرقام بس';
+    /* ٢) ساعة */
+    if (!hasUnit && /[0-9]{1,2}:[0-9]{2}(:[0-9]{2})?/.test(n)) return 'ساعة';
+    /* ٣) كلام رأس/تذييل (بس لو مش شكله صنف) */
+    if (!hasUnit && JUNK_WORDS.test(n)) return 'كلام رأس/تذييل';
+    if (!hasUnit && DATE_WORD.test(n) && /[0-9]/.test(n)) return 'تاريخ';
+    /* ٤) من غير سعر ولا خصم ومش شكله صنف */
+    if (noMoney && !hasUnit) return 'من غير سعر وخصم';
+    return '';
+  }
+
+  function dropJunkItems(items) {
+    var out = [], dropped = 0;
+    (items || []).forEach(function (it) {
+      if (junkReason(it.name, it.price, it.discount)) { dropped++; return; }
+      out.push(it);
+    });
+    return { items: out, dropped: dropped };
+  }
+
   /* بيرجع جدول [اسم, خصم, سعر] بعناوين، جاهز لـ buildItems */
   function parsePdf(file, onStage) {
     return loadPdfJs().then(function (pdfjs) {
@@ -1289,6 +1327,8 @@
     translitPhon: translitPhon,
     pdfRowsFromItems: pdfRowsFromItems,
     pdfGlyphPages: pdfGlyphPages,
+    junkReason: junkReason,
+    dropJunkItems: dropJunkItems,
     pdfGlyphRows: pdfGlyphRows,
     aliasForms: aliasForms,
     searchKeys: searchKeys,
