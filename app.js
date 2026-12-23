@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.20.90';
-  var APP_EDITS = 195;
+  var APP_VERSION = '2.20.91';
+  var APP_EDITS = 196;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -965,7 +965,8 @@
           var readMs = Math.round(performance.now() - t0);
           return P.contentHash(built.items).then(function (hash) {
             return DB.findByHash(hash).then(function (dup) {
-              if (!dup) return { ok: true };
+              /* V.310: لو نفس اسم المخزن، سؤال الاستبدال هو اللي بيتولى الموضوع (٣ اختيارات) */
+              if (!dup || String(dup.name || '').trim() === String(whName || '').trim()) return { ok: true };
               setBusyStage('', 45);
               hideBusy();
               return confirmDialog(
@@ -1000,18 +1001,50 @@
   }
 
   /* نفس الاسم موجود؟ بنسأل: استبدال ولا نسخة جديدة. ولو استبدال بنستخدم نفس المعرّف */
+  /* V.310: حوار بأكتر من اختيار — بيرجّع مفتاح الاختيار */
+  function chooseDialog(title, text, options) {
+    return new Promise(function (resolve) {
+      clearModals();
+      var wrap = document.createElement('div');
+      wrap.className = 'sheet';
+      wrap.innerHTML = '<div class="sheet-card" role="dialog" aria-modal="true">' +
+        '<div class="sheet-title">' + esc(title) + '</div>' +
+        (text ? '<p>' + esc(text) + '</p>' : '') +
+        '<div class="btn-row" style="flex-direction:column;gap:8px">' +
+        options.map(function (o) {
+          return '<button class="btn' + (o.primary ? '' : ' soft') + '" data-choice="' + esc(o.key) + '" style="width:100%">' + esc(o.label) + '</button>';
+        }).join('') +
+        '</div></div>';
+      modalRoot.appendChild(wrap);
+      wrap.addEventListener('click', function (e) {
+        var b = e.target.closest ? e.target.closest('[data-choice]') : null;
+        if (!b) return;
+        var k = b.getAttribute('data-choice');
+        if (wrap.parentNode) wrap.parentNode.removeChild(wrap);
+        resolve(k);
+      });
+    });
+  }
+
   function pickTargetWarehouse(whName) {
     var same = (state.warehouses || []).filter(function (w) {
-      return w && w.status !== 'draft' && !w.__broken && String(w.name || '').trim() === String(whName || '').trim();
+      return w && w.status !== 'draft' && !w.__broken && !w.superseded &&
+        String(w.name || '').trim() === String(whName || '').trim();
     });
-    if (!same.length) return Promise.resolve(null);
+    if (!same.length) return Promise.resolve({ mode: 'new', target: null });
     var cur = same[0];
-    return confirmDialog(
-      'فيه مخزن بنفس الاسم',
-      'عندك «' + cur.name + '» فيه ' + fmtInt(cur.rowCount) + ' صنف. تحب تستبدله بالشيت الجديد، ولا تعمل مخزن جديد بنفس الاسم؟',
-      'استبدل الموجود', 'مخزن جديد'
-    ).then(function (replace) {
-      return replace ? cur : null;
+    return chooseDialog(
+      'عندك مخزن بنفس الاسم',
+      '«' + cur.name + '» فيه ' + fmtInt(cur.rowCount) + ' صنف (آخر رفع ' + fmtDate(cur.savedAt || cur.createdAt) + '). الشيت الجديد فيه ' + fmtInt(arguments[1] || 0) + ' صنف.',
+      [
+        { key: 'replace', label: 'استبدل الشيت القديم (الافتراضي)', primary: true },
+        { key: 'keep', label: 'احتفظ بالقديم كنسخة سابقة' },
+        { key: 'cancel', label: 'بلاش' }
+      ]
+    ).then(function (k) {
+      if (k === 'cancel') return { mode: 'cancel', target: cur };
+      if (k === 'keep') return { mode: 'keep', target: cur };
+      return { mode: 'replace', target: cur };
     });
   }
 
@@ -1043,22 +1076,35 @@
     var t0 = performance.now();
     built.items = dedupeItems(built.items);
     wh.rowCount = built.items.length;
-    return pickTargetWarehouse(whName).then(function (existing) {
-      if (!existing) return null;
-      wh.id = existing.id;
-      wh.createdAt = existing.createdAt;
-      return DB.clearItems(wh.id).then(function () { return existing; });
-    }).then(function () {
+    return pickTargetWarehouse(whName, built.items.length).then(function (pick) {
+      if (!pick || pick.mode === 'cancel') { hideBusy(); return { stopped: true }; }
+      if (pick.mode === 'keep' && pick.target) {
+        /* V.310: القديم يفضل محفوظ كنسخة سابقة — بره المقارنة النشطة */
+        var oldWh = pick.target;
+        oldWh.superseded = Date.now();
+        oldWh.supersededBy = wh.id;
+        return DB.putWarehouse(oldWh).then(function () { return { stopped: false }; });
+      }
+      if (pick.mode === 'replace' && pick.target) {
+        wh.id = pick.target.id;
+        wh.createdAt = pick.target.createdAt;
+        return DB.clearItems(wh.id).then(function () { return { stopped: false }; });
+      }
+      return { stopped: false };
+    }).then(function (st) {
+      if (st && st.stopped) return { stopped: true };
       return DB.importItems(wh.id, built.items, function (done, total) {
         setBusyStage('بيحفظ ' + fmtInt(done) + ' من ' + fmtInt(total) + ' صنف…', 45 + (done / total) * 50);
-      });
-    }).then(function () {
+      }).then(function () { return { stopped: false }; });
+    }).then(function (st2) {
+      if (st2 && st2.stopped) return null;
       wh.writeMs = Math.round(performance.now() - t0);
       // بنتعلم أسماء عربي و انجليزي من الشيت ده قبل الحفظ
       return learnFromItems(built.items).catch(function () { return 0; }).then(function () {
         return DB.putWarehouse(wh);
       });
-    }).then(function () {
+    }).then(function (done) {
+      if (done === null) return null;
       hideBusy();
       state.lastImport = { readMs: readMs, writeMs: wh.writeMs, rows: built.items.length, flagged: built.flagged };
       go('review', { wid: wh.id });
@@ -1587,6 +1633,8 @@
   function sheetIncluded(w) {
     if (!w) return false;
     if (w.status === 'draft' || w.__broken) return false;
+    /* V.310: النسخة السابقة محفوظة بس مش داخلة المقارنة ولا نواقصي */
+    if (w.superseded) return false;
     return !!offerStatus(w).active;
   }
   function offerChip(w) {
@@ -2042,6 +2090,7 @@
           }
           html += '<div class="row"><div class="row-main">' +
             '<span class="row-store">' + esc(w.name) + '</span>' +
+            (w.superseded ? '<span class="diff-chip" style="background:#eef2ee;color:#5b6660">نسخة سابقة — مش داخلة المقارنة</span>' : '') +
             '<span class="row-file">' + fmtInt(w.rowCount) + ' صنف · آخر رفع ' + fmtDate(w.savedAt || w.createdAt) +
             (w.reviewCount ? ' · ' + fmtInt(w.reviewCount) + ' محتاج مراجعة' : '') + '</span>' +
             diffTxt + offerChip(w) + (offerStatus(w).kind === 'none' ? staleChip(w) : '') +
