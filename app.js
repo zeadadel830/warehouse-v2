@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.20.76';
-  var APP_EDITS = 181;
+  var APP_VERSION = '2.20.77';
+  var APP_EDITS = 182;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -863,6 +863,8 @@
     var picker = document.getElementById('picker');
     var nameInput = document.getElementById('wh-name');
     var readBtn = document.getElementById('read-btn');
+    var nameTouched = false;
+    nameInput.addEventListener('input', function () { nameTouched = true; });
 
     input.addEventListener('change', function () {
       var f = input.files && input.files[0];
@@ -886,7 +888,10 @@
       var name = (nameInput.value || '').trim();
       if (!name) { toast('اكتب اسم المخزن', true); nameInput.focus(); return; }
       readBtn.disabled = true;
-      runImport(f, name).catch(function (e) {
+      runImport(f, name, null, {
+        nameTouched: function () { return nameTouched; },
+        setName: function (v) { nameInput.value = v; }
+      }).catch(function (e) {
         hideBusy();
         readBtn.disabled = false;
         reportFailure('قراءة الشيت', e);
@@ -894,11 +899,19 @@
     });
   }
 
-  function runImport(file, whName, dates) {
+  function runImport(file, whName, dates, opts) {
     var t0 = performance.now();
     showBusy('بيقرا الملف…');
     return P.readFile(file, function (stage) { setBusyStage(stage, 12); })
       .then(function (res) {
+        /* V.296: اسم المخزن من الشيت نفسه — يكسب على اسم الملف، إلا لو المستخدم كتبه بنفسه */
+        try {
+          var det = P.detectWhName(res);
+          if (det && !(opts && opts.nameTouched && opts.nameTouched())) {
+            whName = det;
+            if (opts && opts.setName) opts.setName(det);
+          }
+        } catch (e) {}
         setBusyStage('بيقرا الصفوف ويتأكد من الخصم والسعر…', 30);
         return raf().then(function () {
           var built = P.buildItems(res.rows);
@@ -2108,6 +2121,8 @@
     if (!input || !readBtn) return;
     var chosen = null;
     var chosenScan = false;
+    var nameTouched2 = false;
+    if (nameInput) nameInput.addEventListener('input', function () { nameTouched2 = true; });
     input.addEventListener('change', function () {
       var f = input.files && input.files[0];
       if (!f) return;
@@ -2138,7 +2153,10 @@
       var dv = readDateInputs('wh-from', 'wh-to');
       if (dv.error) { toast(dv.error, true); return; }
       readBtn.disabled = true;
-      runImport(chosen, name, { from: dv.from, to: dv.to }).catch(function (e) {
+      runImport(chosen, name, { from: dv.from, to: dv.to }, {
+        nameTouched: function () { return nameTouched2; },
+        setName: function (v) { if (nameInput) nameInput.value = v; }
+      }).catch(function (e) {
         hideBusy();
         readBtn.disabled = false;
         reportFailure('قراءة الشيت', e);

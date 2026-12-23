@@ -573,6 +573,90 @@
     return { rows: out, blocks: blocks };
   }
 
+  /* ===== V.296: كشف اسم المخزن من الشيت نفسه ===== */
+  function normWhText(t) {
+    var s = String(t === null || t === undefined ? '' : t);
+    try { if (s.normalize) s = s.normalize('NFKC'); } catch (e) {}
+    s = s.replace(/[\u064A]/g, 'ي').replace(/[\u06CC]/g, 'ي')
+         .replace(/[\u0643]/g, 'ك').replace(/[\u06A9]/g, 'ك')
+         .replace(/[\u06BE]/g, 'ه').replace(/[\u06C1]/g, 'ه').replace(/[\u06D2]/g, 'ي');
+    s = s.replace(/[\u200B-\u200F\u202A-\u202E\u2066-\u2069]/g, '');
+    return s.replace(/\s+/g, ' ').trim();
+  }
+
+  var WH_KW = /(فارم|فارما|شركه|شركة|تجاره|تجارة|ادويه|أدويه|مخازن|pharm|company)/i;
+
+  function nameLooksLikeWarehouse(s) {
+    var t = normWhText(s);
+    /* حروف/رموز شاردة حوالين العنوان (زي «D» اللي بتطلع من طبقة النص) */
+    t = t.replace(/^[A-Za-z0-9\s\-–—._*#|:;,،]+/, '').replace(/[\s\-–—._*#|:;,،]+$/, '').trim();
+    if (t.length < 3 || t.length > 60) return '';
+    if (!WH_KW.test(t)) return '';
+    var nums = (t.match(/[0-9]/g) || []).length;
+    if (nums > 2) return '';
+    return t;
+  }
+
+  /* Excel/CSV: عمود عنوانه فيه «مخزن» → أشهر قيمة جواه */
+  function nameFromGrid(rows) {
+    if (!rows || !rows.length) return '';
+    var headRow = -1, col = -1;
+    for (var r = 0; r < Math.min(rows.length, 6) && headRow < 0; r++) {
+      var row = rows[r] || [];
+      for (var c = 0; c < row.length; c++) {
+        if (/مخزن/.test(normWhText(row[c]))) { headRow = r; col = c; break; }
+      }
+    }
+    if (headRow < 0) return '';
+    var counts = {}, order = [];
+    for (var i = headRow + 1; i < rows.length; i++) {
+      var v = normWhText((rows[i] || [])[col]);
+      if (!v || v.length < 3 || v.length > 60) continue;
+      if (!(v in counts)) { counts[v] = 0; order.push(v); }
+      counts[v]++;
+    }
+    var best = '', bestN = 0;
+    order.forEach(function (v) { if (counts[v] > bestN) { best = v; bestN = counts[v]; } });
+    return bestN >= 2 ? best : '';
+  }
+
+  /* PDF: أول سطور الصفحة الأولى فيها اسم الشركة */
+  function nameFromLines(lines) {
+    for (var i = 0; i < (lines || []).length; i++) {
+      var hit = nameLooksLikeWarehouse(lines[i]);
+      if (hit) return hit;
+    }
+    return '';
+  }
+
+  function detectWhName(res) {
+    if (!res) return '';
+    if (res.warehouseName) { var w = normWhText(res.warehouseName); if (w) return w; }
+    var g = nameFromGrid(res.rows);
+    if (g) return g;
+    var l = nameFromLines(res.headLines);
+    if (l) return l;
+    return '';
+  }
+
+  /* أعلى سطور الصفحة: بيجمع العناصر اللي على نفس السطر */
+  function topLines(items, n) {
+    var byY = {};
+    (items || []).forEach(function (it) {
+      var s = String(it.str || '').trim();
+      if (!s) return;
+      var y = Math.round(it.y);
+      (byY[y] = byY[y] || []).push(s);
+    });
+    var ys = Object.keys(byY).map(Number).sort(function (a, b) { return b - a; });
+    var out = [];
+    for (var i = 0; i < ys.length && out.length < (n || 8); i++) {
+      var line = byY[ys[i]].join(' ').trim();
+      if (line) out.push(line);
+    }
+    return out;
+  }
+
   /* بيرجع جدول [اسم, خصم, سعر] بعناوين، جاهز لـ buildItems */
   function parsePdf(file, onStage) {
     return loadPdfJs().then(function (pdfjs) {
@@ -583,6 +667,7 @@
           task.promise.then(function (doc) {
             var rows = [['الصنف', 'الخصم', 'السعر']];
             var blocks = null;
+            var headLines = [];
             var pageNo = 0;
             function next() {
               if (pageNo >= doc.numPages) return Promise.resolve();
@@ -594,6 +679,7 @@
                 var items = tc.items.map(function (i) {
                   return { str: i.str, x: i.transform[4], y: i.transform[5] };
                 });
+                if (pageNo === 1 && !headLines.length) headLines = topLines(items, 8);
                 var res = pdfRowsFromItems(items, blocks);
                 blocks = res.blocks;
                 res.rows.forEach(function (r) { rows.push(r); });
@@ -601,7 +687,7 @@
               });
             }
             return next().then(function () {
-              resolve({ rows: rows, sheetName: 'PDF', sheetCount: doc.numPages });
+              resolve({ rows: rows, headLines: headLines, sheetName: 'PDF', sheetCount: doc.numPages });
             });
           }, reject).catch(reject);
         };
@@ -982,6 +1068,10 @@
 
   window.WHParse = {
     canonName: canonName,
+    detectWhName: detectWhName,
+    nameFromGrid: nameFromGrid,
+    nameFromLines: nameFromLines,
+    normWhText: normWhText,
     attrsOf: attrsOf,
     concSame: concSame,
     formSame: formSame,
