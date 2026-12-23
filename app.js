@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.20.72';
-  var APP_EDITS = 177;
+  var APP_VERSION = '2.20.73';
+  var APP_EDITS = 178;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -1161,6 +1161,116 @@
     window.addEventListener('scroll', scrollHandler, { passive: true });
   }
 
+  /* ===== V.292: لمسة واحدة — كل التراكيز المتاحة لنفس الاسم ===== */
+  var FORM_AR = {
+    tab: 'أقراص', cap: 'كبسول', syr: 'شراب', supp: 'لبوس', amp: 'امبول', vial: 'فيال',
+    drop: 'قطرة', oint: 'مرهم', cream: 'كريم', gel: 'جل', eff: 'فوار', spray: 'بخاخ'
+  };
+  var CONC_RE = /[0-9]+(?:[.][0-9]+)?\s*(?:%|ملجم|مجم|مج|جرام|جم|مل|mcg|mg|ml|gm|g)/;
+
+  /* كل التركيزات اللي موجودة فعلاً لنفس الاسم في كل الشيتات */
+  function concVariants(name) {
+    var sig = P.signatureOf(name) || {};
+    var core = String(sig.core || '').trim();
+    if (!core) return Promise.resolve([]);
+    return loadSearchCorpus().then(function (corpus) {
+      var byKey = {};
+      (corpus || []).forEach(function (c) {
+        var raw = String(c.raw || c.n || '');
+        if (!raw) return;
+        var s2 = P.signatureOf(raw) || {};
+        if (String(s2.core || '').trim() !== core) return;
+        var a = P.attrsOf(raw);
+        if (!a.conc) return;
+        var m = raw.match(CONC_RE);
+        if (!m) return;
+        var disp = m[0].replace(/\s+/g, ' ').trim();
+        var key = disp.replace(/\s+/g, '') + '|' + (a.form || '');
+        if (!byKey[key]) {
+          byKey[key] = { conc: a.conc, form: a.form || '', disp: disp, count: 0 };
+        }
+        byKey[key].count++;
+      });
+      var curDisp = (String(name).match(CONC_RE) || [''])[0].replace(/\s+/g, ' ').trim();
+      var cur = P.attrsOf(name);
+      var out = Object.keys(byKey).map(function (k) { return byKey[k]; });
+      var formsSeen = {};
+      out.forEach(function (v) { if (v.form) formsSeen[v.form] = 1; });
+      var manyForms = Object.keys(formsSeen).length > 1;
+      out.forEach(function (v) {
+        v.current = (v.disp.replace(/\s+/g, '') === curDisp.replace(/\s+/g, '') && (v.form || '') === (cur.form || ''));
+        v.label = v.disp + (manyForms && v.form && FORM_AR[v.form] ? ' · ' + FORM_AR[v.form] : '');
+      });
+      out.sort(function (x, y) {
+        if (x.current !== y.current) return x.current ? -1 : 1;
+        return y.count - x.count;
+      });
+      return out;
+    }).catch(function () { return []; });
+  }
+
+  function openVariants(it, row) {
+    var box = row.querySelector('.rv-vars');
+    if (!box) return;
+    if (!box.hidden) { box.hidden = true; return; }
+    box.hidden = false;
+    box.innerHTML = '<div class="rv-vars-h">بيدور على التركيزات…</div>';
+    concVariants(it.name).then(function (vars) {
+      if (!vars.length) {
+        box.innerHTML = '<div class="rv-vars-h">مفيش تراكيز تانية لنفس الاسم في الشيتات — عدّل الاسم بنفسك.</div>';
+        return;
+      }
+      box.innerHTML = '<div class="rv-vars-h">اختار التركيز الصح:</div><div class="rv-chips">' +
+        vars.map(function (v, i) {
+          return '<button class="rv-chip' + (v.current ? ' on' : '') + '" data-var="' + i + '">' +
+            esc(v.label) + '<span class="c">' + fmtInt(v.count) + '</span></button>';
+        }).join('') + '</div>';
+      box.querySelectorAll('[data-var]').forEach(function (b) {
+        b.addEventListener('click', function () {
+          var v = vars[Number(b.getAttribute('data-var'))];
+          if (!v) return;
+          if (v.current) { box.hidden = true; return; }
+          applyConcVariant(it, v);
+        });
+      });
+    }).catch(function () {
+      box.innerHTML = '<div class="rv-vars-h">مقدرتش أجيب التركيزات — جرّب تاني.</div>';
+    });
+  }
+
+  /* بيبني الاسم الجديد بالتركيز المختار (دالة صافية عشان تتختبر لوحدها) */
+  function concNameFor(raw, disp) {
+    raw = String(raw || '');
+    disp = String(disp || '').trim();
+    if (!raw || !disp) return '';
+    var newName;
+    if (CONC_RE.test(raw)) {
+      newName = raw.replace(CONC_RE, disp);
+    } else {
+      var words = raw.split(/\s+/).filter(function (x) { return !!x; });
+      var coreN = String((P.signatureOf(raw) || {}).core || '').trim().split(/\s+/).filter(function (x) { return !!x; }).length;
+      if (!coreN || coreN > words.length) coreN = words.length;
+      words.splice(coreN, 0, disp);
+      newName = words.join(' ');
+    }
+    return newName.replace(/\s+/g, ' ').trim();
+  }
+
+  /* بيحط التركيز المختار في اسم الصنف ويحفظه ويعتمده */
+  function applyConcVariant(it, v) {
+    var newName = concNameFor(it.name, v.disp);
+    if (!newName) return;
+    var updated = {
+      id: it.id, wid: it.wid, seq: it.seq, name: newName, price: it.price, discount: it.discount,
+      oldPrice: it.oldPrice, oldDiscount: it.oldDiscount, needsReview: 0, flag: ''
+    };
+    DB.updateItem(updated).then(function () {
+      it.name = newName; it.needsReview = 0; it.flag = '';
+      dropReviewRow(it);
+      toast('اتحدد التركيز: ' + v.disp);
+    }).catch(function (e) { reportFailure('تحديد التركيز', e); });
+  }
+
   function buildRow(it) {
     var div = document.createElement('div');
     div.className = 'rv-row' + (it.needsReview ? ' bad' : '');
@@ -1171,14 +1281,18 @@
       '<div class="rv-name">' + esc(it.name || '—') + '</div>' +
       '<div class="rv-meta">خصم <b>' + esc(fmtPct(it.discount)) + '</b> · سعر ' + esc(fmtPrice(it.price)) + '</div>' +
       (it.flag ? '<div class="rv-flag">' + esc(it.flag) + '</div>' : '') +
+      '<div class="rv-vars" hidden></div>' +
       '</div>' +
       '<div class="rv-acts">' +
       '<button class="link" data-edit>تعديل</button>' +
       (it.needsReview ? '<button class="link ok" data-approve>تمام</button>' : '') +
+      (it.needsReview ? '<button class="link" data-vars>اختار التركيز</button>' : '') +
       '</div>';
     div.querySelector('[data-edit]').addEventListener('click', function () { openItemEditor(it); });
     var ap = div.querySelector('[data-approve]');
     if (ap) ap.addEventListener('click', function () { approveItem(it, ap); });
+    var vb = div.querySelector('[data-vars]');
+    if (vb) vb.addEventListener('click', function () { openVariants(it, div); });
     return div;
   }
 
@@ -2177,6 +2291,7 @@
                 id: it.id,
                 wid: it.wid,
                 n: nm,
+                raw: it.name || '',
                 compact: nm.replace(/ /g, ''),
                 words: nm.split(' ').filter(function (x) { return x.length >= 3; }),
                 sk: P.translitSkeleton(nm),

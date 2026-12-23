@@ -618,3 +618,11 @@ table.ord .ord-nm { font-weight: 700; }
 
 /* V.290 — تحذير «تركيز مختلف» في أقرب حاجة */
 .near-warn { font-size: 12px; font-weight: 700; color: #b23a2f; margin-top: 4px; }
+
+/* V.292 — اختيار التركيز بلمسة واحدة في المراجعة */
+.rv-vars { margin-top: 2px; }
+.rv-vars-h { font-size: 12px; color: #5b6b5b; margin-bottom: 4px; }
+.rv-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.rv-chip { border: 1px solid #cfd8cf; background: #fff; border-radius: 999px; padding: 6px 10px; font-family: inherit; font-size: 13px; font-weight: 700; color: #17331f; }
+.rv-chip.on { background: #eef6ef; border-color: #9dc39f; }
+.rv-chip .c { font-size: 11px; color: #6a7a6a; margin-inline-start: 6px; font-weight: 400; }
