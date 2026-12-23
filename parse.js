@@ -293,7 +293,7 @@
       if (price !== null && price <= 0) flags.push('سعر صفر أو سالب');
       var rawDiscNum = toNumber(discountRaw);
       if (rawDiscNum !== null && rawDiscNum > 100) flags.push('خصم أكبر من ١٠٠٪');
-      else if (discount !== null && discount > 80) flags.push('خصم عالي جدًا (أكتر من ٨٠٪)');
+      else if (discount !== null && discount >= 90) flags.push('خصم عالي جدًا (٩٠٪ أو أكتر)');
 
       if (guessUncertain) flags.push('تخمين الأعمدة مش مؤكد');
       var needsReview = flags.length > 0;
