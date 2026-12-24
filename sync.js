@@ -1121,9 +1121,11 @@
   var OWNER_MODE = /(?:[?&#])owner=1(?:&|#|$)/.test(String(location.search || '') + String(location.hash || ''));
   var EM_PW = ''; /* الباسورد المكتوب — عشان ما يتمسحش لما الشريط يعيد الرسم */
   var SUPPORT_WA = '201091555008'; /* رقم التواصل للدعم — للتواصل بس، مش صلاحية */
+  var OWNER_PHONE = '01091555008'; /* رقم صاحب الأداة — بياخد طريق دخول المالك بدل ما يقف */
   var LIC_KEY = 'lic_v1';
   var DEV_KEY = 'dev_id_v1';
   var LIC_DAYS = 7;
+  var LAST_PHONE = ''; /* آخر رقم اتكتب في شاشة الدخول — عشان شاشة «مش مفعّل» تعرضه */
 
   function devId() {
     try {
@@ -1264,7 +1266,7 @@
       if (old && old.parentNode) old.parentNode.removeChild(old);
       return;
     }
-    var ph = licPhone();
+    var ph = licPhone() || LAST_PHONE;
 
     if (state === 'ask') {
       licCard('<div class="lic-ico">📱</div>' +
@@ -1313,7 +1315,14 @@
       '<button class="lic-btn" id="lic-retry" type="button">حاول تاني</button>' +
       '<a class="lic-btn wa" id="lic-wa" href="' + waHref(ph) + '" target="_blank" rel="noopener" ' +
         'style="display:block;text-align:center;text-decoration:none;background:#25d366;color:#fff;line-height:1.6">تواصل مع مصمم التطبيق</a>' +
-      '<button class="lic-btn ghost" id="lic-out" type="button">خروج من الحساب</button>');
+      '<button class="lic-btn ghost" id="lic-out" type="button">خروج من الحساب</button>' +
+      (normPhone(ph) === OWNER_PHONE
+        ? '<button class="lic-btn" id="lic-own-open" type="button" style="background:#0f6b5a">دخول صاحب الأداة</button>'
+        : ''));
+    /* V.320: رقم صاحب الأداة ما يقفش على شاشة «مش مفعّل» — يفتحله دخول المالك
+       (إيميل وباسورد) بدل ما يتقفل بره أداته على جهاز جديد */
+    var ownOpen = document.getElementById('lic-own-open');
+    if (ownOpen) ownOpen.addEventListener('click', function () { licOwnerForm(); });
     var r = document.getElementById('lic-retry');
     if (r) r.addEventListener('click', function () {
       setStatus('busy', 'بنراجع التفعيل…');
@@ -1331,6 +1340,7 @@
      licenses/{phone} لما يكون في حساب → وإلا رسالة «الرقم ده مش مفعّل». */
   function licCheck(phone) {
     var p = normPhone(phone);
+    LAST_PHONE = p || '';
     if (!p) { licPaint('ask'); return Promise.resolve(false); }
     if (isOwnerUser()) {
       licCacheSet(p); licPaint('ok'); paint(); return Promise.resolve(true);
