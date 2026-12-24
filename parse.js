@@ -301,6 +301,8 @@
       else if (discount !== null && discount >= 90) flags.push('خصم عالي جدًا (٩٠٪ أو أكتر)');
 
       if (guessUncertain) flags.push('تخمين الأعمدة مش مؤكد');
+      /* V.318: الصف جاي من PDF وفيه خانة سعر مش واضحة → مراجعة إجبارية */
+      if (row && row.flag === 'price?') flags.push('خانة السعر مش واضحة');
       var needsReview = flags.length > 0;
       if (needsReview) flagCount++;
 
@@ -524,6 +526,25 @@
     return isFinite(n) ? n : null;
   }
 
+  /* V.318: قراءة خانة رقم من مكانها في الشيت.
+     - بنجمّع الأرقام المتلاصقة (اللي بينها ١٢px أو أقل) في رقم واحد، فالعلامة العشرية بتفضل
+     - بناخد الرقم اللي جوه نص المسافة لعمود الخانة
+     - لو فيه أكتر من رقم جوه المسافة → مش بنختار، بنعلّم للمراجعة
+     - لو مفيش → الخانة فاضية (null) */
+  function pickValue(cells, anchor, gap) {
+    var nums = (cells || []).filter(function (c) { return c.val !== null && c.val !== undefined; });
+    function within(factor) {
+      return nums.filter(function (c) { return Math.abs(c.x - anchor) <= gap * factor; });
+    }
+    var w = within(0.6);
+    if (w.length === 1) return { value: w[0].val, ambiguous: false };
+    if (w.length > 1) return { value: null, ambiguous: true };
+    var w2 = within(1.2);
+    if (w2.length === 1) return { value: w2[0].val, ambiguous: false };
+    if (w2.length > 1) return { value: null, ambiguous: true };
+    return { value: null, ambiguous: false };
+  }
+
   function pdfRowsFromItems(items, carryBlocks) {
     var raw = items.map(function (it) { return { x: it.x, y: it.y, s: pdfClean(it.str) }; })
       .filter(function (o) { return o.s; })
@@ -578,28 +599,26 @@
         else if (name.slice(0, head.length) === head) name = name.slice(head.length).trim();
         /* V.313: ناخد أقرب رقم لكل عمود بس (بمسافة سماحية) — قبل كده كان بيلم أي رقم
            داخل نطاق البلوك، فكان رقم البلوك اللي جنبه بيلزق في الخصم (مثال: 25 + 32 = 2532) */
-        function cellNum(list, target) {
-          if (!list.length) return null;
-          var sorted = list.slice().sort(function (a, b2) { return Math.abs(a.x - target) - Math.abs(b2.x - target); });
-          var best = sorted[0];
-          if (!best || Math.abs(best.x - target) > 30) return null;
-          var parts = [best];
-          for (var i = 1; i < sorted.length; i++) {
-            if (Math.abs(sorted[i].x - best.x) <= 12) parts.push(sorted[i]);
-          }
-          return pdfNum(parts.sort(function (a, b2) { return b2.x - a.x; }).map(function (c) { return c.s; }).join(' '));
-        }
-        /* الخصم: لو التجميع القديم طلّع رقم مستحيل (>١٠٠) نستخدم أقرب رقم للعمود بس */
-        var dzJoin = pdfNum(dz.map(function (c) { return c.s; }).join(' '));
-        var dzVal = (dzJoin !== null && dzJoin > 100) ? cellNum(dz, b.discount) : dzJoin;
-        var pzVal = pdfNum(pz.map(function (c) { return c.s; }).join(' '));
-        /* V.317: سعر أقل من جنيه واحد = قراءة غلط (التجميع ضم «0» من عمود تاني).
-           بناخد أقرب رقم لعمود السعر بدل التجميع. */
-        if (pzVal !== null && pzVal > 0 && pzVal < 1) {
-          var pzAlt = cellNum(pz, b.price);
-          if (pzAlt !== null && pzAlt >= 1) pzVal = pzAlt;
-        }
-        out.push([name, dzVal, pzVal]);
+        /* V.318: حدود الخانة = نص المسافة بين عمودين، وجوه حدود البلوك.
+           الرقم اللي بره الحدود مش بتاع الخانة، حتى لو قريب. */
+        var gapPD = Math.abs(b.discount - b.price) / 2 || 30;
+        var clusters = [];
+        numeric.slice().sort(function (a2, b2) { return b2.x - a2.x; }).forEach(function (c) {
+          var last = clusters[clusters.length - 1];
+          if (last && Math.abs(last.x - c.x) <= 12) last.parts.push(c);
+          else clusters.push({ x: c.x, parts: [c] });
+        });
+        clusters = clusters.map(function (cl) {
+          return { x: cl.x, val: pdfNum(cl.parts.sort(function (a2, b2) { return b2.x - a2.x; }).map(function (q) { return q.s; }).join('')) };
+        });
+        var pv = pickValue(clusters, b.price, gapPD);
+        var dv = pickValue(clusters, b.discount, gapPD);
+        var dzVal = dv.value;
+        var pzVal = pv.value;
+        var row = [name, dzVal, pzVal];
+        /* V.318: خانة فيها أكتر من رقم = مش واضحة → تتعلم للمراجعة، من غير ما نختار رقم */
+        if (pv.ambiguous) row.flag = 'price?';
+        out.push(row);
       });
     });
     return { rows: out, blocks: blocks };
@@ -1348,6 +1367,7 @@
   }
 
   window.WHParse = {
+    pickValue: pickValue,
     canonName: canonName,
     detectWhName: detectWhName,
     nameFromGrid: nameFromGrid,

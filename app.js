@@ -6,7 +6,7 @@
   var DB = window.WHDB;
 
   var APP_VERSION = '2.20.96';
-  var APP_EDITS = 203;
+  var APP_EDITS = 204;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -2741,6 +2741,11 @@
     });
   }
 
+  /* V.318: الاسم فيه حجم/تركيز؟ (رقم) — لو لأ، الخانة مش مؤكدة ومش بتدخل «أعلى خصم» ولا قوايم الطلب */
+  function sizeKnown(it) {
+    return /[0-9\u0660-\u0669\u06F0-\u06F9]/.test(String((it && it.name) || ''));
+  }
+
   function paintCompare(items, tokens, totalIds) {
     var rawQuery = state.compare.rawQuery || '';
     var summary = document.getElementById('cmp-summary');
@@ -2901,6 +2906,7 @@
     list.forEach(function (g) {
       Object.keys(g.byWh).forEach(function (wid) {
         var it = g.byWh[wid];
+        if (!sizeKnown(it)) return;
         var d = typeof it.discount === 'number' ? it.discount : null;
         if (d === null) return;
         if (!(wid in topDiscount) || d > topDiscount[wid]) topDiscount[wid] = d;
@@ -3083,6 +3089,7 @@
         (state.compare.groups || []).forEach(function (g) {
           var it = g.byWh[wid];
           if (!it) return;
+          if (!sizeKnown(it)) return; /* V.318: اسم من غير حجم ميدخلش الطلبية */
           var f = finalPriceOf(it);
           if (f === null) return;
           n++;
@@ -3106,6 +3113,7 @@
         state.compare.groups.forEach(function (g) {
           var it = g.byWh[wid];
           if (!it || typeof it.discount !== 'number') return;
+          if (!sizeKnown(it)) return; /* V.318 */
           if (!best || it.discount > best.discount) best = it;
         });
         if (!best) { toast('مفيش أصناف للمخزن ده في النتايج', true); return; }
@@ -3123,6 +3131,7 @@
         state.compare.groups.forEach(function (g) {
           var it = g.byWh[wid];
           if (!it) return;
+          if (!sizeKnown(it)) return; /* V.318 */
           lines.push((lines.length + 1) + '. ' + lineFor(it));
         });
         if (!lines.length) { toast('مفيش أصناف للمخزن ده في النتايج', true); return; }
@@ -3212,7 +3221,7 @@
       var isTop = d !== null && rowMax !== null && Math.abs(d - rowMax) < 0.005;
       var rev = (it.needsReview === true) || (d !== null && d >= 90);
       /* V.317: اسم من غير حجم/تركيز = الخانة مش مؤكدة */
-      var noSize = !/[0-9\u0660-\u0669\u06F0-\u06F9]/.test(String(it.name || ''));
+      var noSize = !sizeKnown(it);
       return '<td class="mx-cell' + (isTop ? ' mx-top' : '') + '">' +
         '<div class="mx-disc">' + esc(fmtPct(it.discount)) + '</div>' +
         '<div class="mx-psm">' + esc(f === null ? fmtPrice(it.price) : fmtPrice(f)) + '</div>' +
