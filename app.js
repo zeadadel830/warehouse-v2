@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.20.116';
-  var APP_EDITS = 221;
+  var APP_VERSION = '2.20.117';
+  var APP_EDITS = 222;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -993,10 +993,10 @@
             }).then(function (saved) {
               /* V.331: تقرير الصفوف المرفوضة — سطور مش أصناف (شكل/رقم بس) */
               try {
-                if (saved && (saved.rejectedRows || saved.mergedRows)) {
+                if (saved && (saved.reviewCount || saved.mergedRows)) {
                   var bits = [];
                   if (saved.mergedRows) bits.push('اتضم ' + arNum(saved.mergedRows) + ' سطر لاسم الصنف');
-                  if (saved.rejectedRows) bits.push('اتشال ' + arNum(saved.rejectedRows) + ' صف مش صنف');
+                  if (saved.reviewCount) bits.push(arNum(saved.reviewCount) + ' صف محتاج مراجعة الاسم');
                   toast(bits.join(' · '));
                 }
               } catch (e) { void 0; }
@@ -1090,12 +1090,19 @@
         built.items = joined;
         built.mergedRows = mergedN;
       } catch (e) { void 0; }
+      /* V.336: الصفوف اللي مش اسم دوا كامل ماتتحذفش — بتتعلّم «راجع الاسم» وتظهر في المراجعة بس */
+      try {
+        built.items.forEach(function (it) {
+          var why = P.junkReason(it.name, it.price, it.discount);
+          if (why === 'كلمة شكل بس' || why === 'أرقام بس' || why === 'مش اسم صنف' || why === 'اسم قصير أو مقطوع') {
+            it.needsReview = 1;
+            it.flag = [it.flag, 'اسم ناقص'].filter(Boolean).join(' · ');
+          }
+        });
+      } catch (e) { void 0; }
       var cleaned = P.dropJunkItems(built.items);
-      built.rejectedRows = cleaned.dropped || 0;
-      if (cleaned.dropped) {
-        built.items = cleaned.items;
-        built.flagged = built.items.filter(function (x) { return x.needsReview; }).length;
-      }
+      built.rejectedRows = 0;   /* V.336: مفيش حذف — كله بيروح المراجعة */
+      built.flagged = built.items.filter(function (x) { return x.needsReview; }).length;
     } catch (e) {}
     var wh = {
       id: uid(),
@@ -2214,7 +2221,8 @@
             rows.forEach(function (it) {
               var nm = P.normalize(it.name);
               if (!nm) return;
-              /* V.333: صف اسمه كلمة شكل/تركيز بس (فوار / شراب 150) مش صنف — ميدخلش البحث */
+              /* V.333/V.336: صف مش اسم دوا كامل (أو محتاج مراجعة) ميدخلش البحث خالص */
+              if (it.needsReview) return;
               if (P.junkReason && P.junkReason(it.name, it.price, it.discount) === 'كلمة شكل بس') return;
               corpus.push({
                 id: it.id,
@@ -2471,7 +2479,8 @@
     return DB.getItems(ids).then(function (items) {
       var ok = {};
       (items || []).forEach(function (it) {
-        /* V.333: صف من غير اسم دوا (كلمة شكل بس) مايظهرش في النتايج */
+        /* V.333/V.336: صف من غير اسم دوا كامل مايظهرش في النتايج */
+        if (it.needsReview) return;
         if (P.junkReason && P.junkReason(it.name, it.price, it.discount) === 'كلمة شكل بس') return;
         /* V.295: القاعدة الصارمة (علامة + شكل + تركيز) بدل المقارنة المرنة */
         if (!specMatch(spec, it.name)) {

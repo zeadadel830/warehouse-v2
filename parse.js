@@ -294,6 +294,10 @@
       if (discount === null && !badDiscount) flags.push('الخصم مش واضح');
       if (price === null && !badPrice) flags.push('السعر ناقص');
       if (looksCut(name)) flags.push('الاسم مقطوع');
+      /* V.336: اسم مش كامل (شكل بس / أرقام بس) = مراجعة إجبارية، ومش بيظهر في البحث */
+      var jr = junkReason(name, price, discount);
+      if (jr === 'كلمة شكل بس') flags.push('اسم ناقص (شكل بس)');
+      else if (jr === 'أرقام بس' || jr === 'مش اسم صنف') flags.push('اسم ناقص (أرقام بس)');
       /* V.309: أرقام مش منطقية — بتتعلّم «محتاج مراجعة» وبتظهر في تاب المراجعة قبل الحفظ */
       if (price !== null && price <= 0) flags.push('سعر صفر أو سالب');
       var rawDiscNum = toNumber(discountRaw);
