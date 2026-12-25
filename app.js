@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.20.109';
-  var APP_EDITS = 214;
+  var APP_VERSION = '2.20.110';
+  var APP_EDITS = 215;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -416,6 +416,7 @@
   function go(view, opts) {
     opts = opts || {};
     state.view = view;
+    parkAppInfo();
     homeBtn.hidden = (view === 'home');
     main.innerHTML = '';
     if (view === 'home') return renderHome();
@@ -448,7 +449,18 @@
   homeBtn.addEventListener('click', function () { go('home'); });
   /* V.311: زرار الإعدادات (المظهر + عملائي) — الإعدادات مالهاش علاقة بالنسخ الاحتياطي */
   var setBtn = document.getElementById('set-btn');
-  if (setBtn) setBtn.addEventListener('click', function () { go('settings'); });
+  if (setBtn) {
+    setBtn.addEventListener('click', function () { go('settings'); });
+    /* V.329: تأكيد إن الترس ثابت فعلًا — لو أي حاجة كسرت الـfixed بنفرضه */
+    try {
+      if (getComputedStyle(setBtn).position !== 'fixed') {
+        setBtn.style.position = 'fixed';
+        setBtn.style.top = 'calc(12px + env(safe-area-inset-top,0px))';
+        setBtn.style.left = 'calc(12px + env(safe-area-inset-left,0px))';
+        setBtn.style.zIndex = '95';
+      }
+    } catch (e) { void 0; }
+  }
 
   function setTopChip(name, sub, off) {
     if (!name) { topSlot.innerHTML = ''; return; }
@@ -1704,6 +1716,11 @@
     var th = savedTheme();
     main.innerHTML = '<h1>الإعدادات</h1>' +
       '<div class="card">' +
+      '<h2 style="margin:0 0 6px">التطبيق</h2>' +
+      '<p class="sub small">رقم النسخة الحالية وزرار التحديث.</p>' +
+      '<div id="set-app-slot" class="app-info"></div>' +
+      '</div>' +
+      '<div class="card">' +
       '<h2 style="margin:0 0 6px">المظهر</h2>' +
       '<p class="sub small">اختار شكل الأداة اللي يريحك.</p>' +
       '<div class="scan-actions" style="display:flex;gap:10px;flex-wrap:wrap;margin-top:12px">' +
@@ -1726,6 +1743,7 @@
       if (window.WHSync && window.WHSync.openAdmin) window.WHSync.openAdmin();
       else toast('لوحة العملاء للمالك بس', true);
     });
+    mountAppInfo();
   }
 
   function renderWarehouses() {
@@ -5977,6 +5995,34 @@
     });
   }
 
+  /* ---------- شارة النسخة + زرار التحديث ----------
+     V.329: الاتنين اتشالوا من الواجهة الرئيسية، وبقوا جوه شاشة الإعدادات.
+     العنصرين بيفضلوا في الصفحة (عشان كل الأسلاك القديمة شغالة)، وبننقلهم
+     جوه كارت الإعدادات وقت الفتح ونرجّعهم بره لما نسيب الشاشة. */
+  var lastRefresh = { mode: 'ok', ver: '' };
+
+  function parkAppInfo() {
+    var els = [document.getElementById('vbadge'), document.getElementById('vrefresh')];
+    for (var i = 0; i < els.length; i++) {
+      var el = els[i];
+      if (!el) continue;
+      el.classList.remove('in-settings');
+      el.classList.add('park');
+      if (el.parentNode !== document.body) document.body.appendChild(el);
+    }
+  }
+
+  function mountAppInfo() {
+    var slot = document.getElementById('set-app-slot');
+    if (!slot) return;
+    var b = document.getElementById('vbadge');
+    var r = document.getElementById('vrefresh');
+    if (b) { b.classList.remove('park'); b.classList.add('in-settings'); slot.appendChild(b); }
+    if (r) { r.classList.remove('park'); r.classList.add('in-settings'); slot.appendChild(r); }
+    paintBadge();
+    paintRefresh(lastRefresh.mode, lastRefresh.ver);
+  }
+
   /* ---------- شارة النسخة + زرار التحديث ---------- */
   function paintBadge() {
     vbadge.textContent = 'V.' + totalEdits();
@@ -6021,6 +6067,8 @@
 
   /* حالة زرار التحديث: أخضر = مفيش تحديث · أحمر = فيه تحديث · برتقالي = بيرفع التحديث · رمادي = مش متأكد */
   function paintRefresh(mode, ver) {
+    lastRefresh.mode = mode;
+    lastRefresh.ver = ver || '';
     if (!vrefresh) return;
     vrefresh.classList.toggle('red', mode === 'new');
     vrefresh.classList.toggle('busy', mode === 'busy');

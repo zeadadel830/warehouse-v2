@@ -748,3 +748,14 @@ html.dark .mx-src { color: #8fa39b; }
 .form-chip.on { background: #111; color: #fff; border-color: #111; font-weight: 600; }
 html.dark .form-chip { background: #17201d; color: #e7efec; border-color: #26332f; }
 html.dark .form-chip.on { background: #e7efec; color: #101614; border-color: #e7efec; }
+
+/* V.329: رقم النسخة وزرار التحديث جوه الإعدادات بس */
+.vbadge.park, .vrefresh.park { display: none !important; }
+.app-info { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
+.vbadge.in-settings, .vrefresh.in-settings {
+  position: static !important; bottom: auto !important; left: auto !important; right: auto !important;
+  box-shadow: none; transform: none;
+}
+.vbadge.in-settings { pointer-events: auto; order: 2; }
+.vrefresh.in-settings { order: 1; }
+html, body { transform: none; }
