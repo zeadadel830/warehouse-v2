@@ -38,7 +38,7 @@ html.dark .set-btn { background: #16211c; border-color: #2a3a33; color: #e7efec;
 .top {
   position: sticky;
   top: 0;
-  z-index: 70;
+  z-index: 999;
   display: flex; align-items: center; justify-content: space-between; gap: 10px;
   min-height: 48px;
   margin: 0 -15px; padding: calc(8px + env(safe-area-inset-top, 0px)) 15px 8px;
@@ -772,6 +772,7 @@ html.dark .form-chip.on { background: #e7efec; color: #101614; border-color: #e7
   position: static !important; bottom: auto !important; left: auto !important; right: auto !important;
   box-shadow: none; transform: none;
 }
+.vbadge.in-settings, .vrefresh.in-settings { z-index: auto; }
 .vbadge.in-settings { pointer-events: auto; order: 2; }
 .vrefresh.in-settings { order: 1; }
 html, body { transform: none; }
