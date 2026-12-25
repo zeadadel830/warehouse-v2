@@ -1228,6 +1228,7 @@
       '<input class="input plain" id="lic-pw" type="password" autocomplete="current-password" placeholder="الباسورد" style="margin-top:8px" />' +
       '<div id="lic-res" class="small muted" style="min-height:18px"></div>' +
       '<button class="lic-btn" id="lic-own-go" type="button">دخول</button>' +
+      '<button class="lic-btn ghost" id="lic-own-reset" type="button">تعيين باسورد جديد</button>' +
       '<button class="lic-btn ghost" id="lic-back" type="button">رجوع</button>');
     var em = document.getElementById('lic-em');
     var pw = document.getElementById('lic-pw');
@@ -1247,6 +1248,25 @@
       });
     };
     document.getElementById('lic-own-go').addEventListener('click', go);
+    /* V.321: نسيان الباسورد — لينك إعادة تعيين على إيميل صاحب الأداة */
+    var resetBtn = document.getElementById('lic-own-reset');
+    if (resetBtn) resetBtn.addEventListener('click', function () {
+      var em2 = String((em && em.value) || OWNER_EMAIL).trim().toLowerCase();
+      if (!S.auth) { if (res) { res.className = 'small err'; res.textContent = 'محتاج نت عشان نبعت اللينك.'; } return; }
+      if (res) { res.className = 'small muted'; res.textContent = 'بنبعت اللينك…'; }
+      S.auth.sendPasswordResetEmail(em2).then(function () {
+        if (!res) return;
+        res.className = 'small ok';
+        res.textContent = 'بعتنا لينك على إيميلك، افتحه وحدد باسورد جديد.';
+      }).catch(function (e) {
+        if (!res) return;
+        var c = String((e && e.code) || '');
+        res.className = 'small err';
+        res.textContent = /user-not-found/i.test(c) ? 'مفيش حساب بالإيميل ده.'
+          : (/too-many-requests/i.test(c) ? 'محاولات كتير — استنى شوية وجرّب تاني.'
+          : ('مش قادر أبعت اللينك (' + emailErrText(c) + ')'));
+      });
+    });
     if (pw) pw.addEventListener('keydown', function (e) { if (e.key === 'Enter') go(); });
     document.getElementById('lic-back').addEventListener('click', function () { licPaint('ask'); });
   }
