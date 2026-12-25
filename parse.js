@@ -932,6 +932,26 @@
     /* ٤) من غير سعر ولا خصم = مش صنف، حتى لو فيه كلمة وحدة (V.306: قاعدة زياد)
        كان قبل كده بيعدّي لو فيه كلمة وحدة، فكانت سطور زي «قرص #» و«مواعيد العمل» توصل للمراجعة */
     if (noMoney) return 'من غير سعر وخصم';
+    /* V.331: اسم مكوّن من كلمة شكل بس (فوار / اقراص / شراب) أو شكل مشوّه + أرقام = جزء سطر، مش صنف.
+       الصفوف دي بتيجي لما اسم الدوا يكون في سطر والبيانات في السطر اللي بعده. */
+    var FORMW = ['شراب','اقراص','أقراص','قرص','كبسول','كبسوله','كبسولة','امبول','أمبول','فيال','لبوس','لبوسه','لبوسة','تحاميل','نقط','قطره','قطرة','فوار','اكياس','أكياس','كيس','كريم','مرهم','محلول','جيل','بخاخ','سبراي','سبراى','لوشن','شامبو','معلق','شربان','شربت','حجم','اقراصه'];
+    var UNITW = /^(مجم|ملجم|مج|جم|مل|mg|ml|gm|g|iu|مليون|وحده|وحدة)$/;
+    function nearFormWord(w) {
+      if (FORMW.indexOf(w) >= 0) return true;
+      for (var i = 0; i < FORMW.length; i++) {
+        var f = FORMW[i];
+        if (f.length === w.length) {
+          var diff = 0;
+          for (var k = 0; k < f.length; k++) if (f.charAt(k) !== w.charAt(k)) diff++;
+          if (diff <= 1) return true;
+        } else if (Math.abs(f.length - w.length) === 1) {
+          if (f.indexOf(w) >= 0 || w.indexOf(f) >= 0) return true;
+        }
+      }
+      return false;
+    }
+    var toks = n.replace(/[\s\d.,\/\-+%؟?()]+/g, ' ').trim().split(' ').filter(Boolean);
+    if (toks.length && toks.every(function (w) { return nearFormWord(w) || UNITW.test(w); })) return 'كلمة شكل بس';
     /* V.315: اسم مكوّن من وحدات وأرقام بس (زي «جم 60») = جزء سطر، مش صنف */
     var bare = n.replace(/(مجم|ملجم|مج|جم|مل|mg|ml|gm|g|iu)/gi, '').replace(/[\s\d.,\/\-+%]+/g, '');
     if (!bare) return 'مش اسم صنف';

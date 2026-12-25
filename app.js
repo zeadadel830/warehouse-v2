@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.20.111';
-  var APP_EDITS = 216;
+  var APP_VERSION = '2.20.112';
+  var APP_EDITS = 217;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -999,6 +999,14 @@
             }).then(function (gate) {
               if (!gate.ok) return null;
               return saveDraft(whName, file, built, hash, readMs, dates);
+            }).then(function (saved) {
+              /* V.331: تقرير الصفوف المرفوضة — سطور مش أصناف (شكل/رقم بس) */
+              try {
+                if (saved && saved.rejectedRows) {
+                  toast('اتشال ' + arNum(saved.rejectedRows) + ' صف مش صنف (شكل أو رقم بس)');
+                }
+              } catch (e) { void 0; }
+              return saved;
             });
           });
         });
@@ -1068,6 +1076,7 @@
     /* V.299: نشيل سطور الرأس/التذييل من أي مسار قبل الحفظ */
     try {
       var cleaned = P.dropJunkItems(built.items);
+      built.rejectedRows = cleaned.dropped || 0;
       if (cleaned.dropped) {
         built.items = cleaned.items;
         built.flagged = built.items.filter(function (x) { return x.needsReview; }).length;
@@ -1076,6 +1085,7 @@
     var wh = {
       id: uid(),
       name: whName,
+      rejectedRows: built.rejectedRows || 0,
       fileName: file.name,
       format: P.detectFormat(file.name),
       hash: hash,
