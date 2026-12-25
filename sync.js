@@ -1223,7 +1223,8 @@
   function licOwnerForm() {
     licCard('<div class="lic-ico">🔑</div>' +
       '<h2>دخول صاحب الأداة</h2>' +
-      '<p>الإيميل والباسورد بتاع حساب صاحب الأداة.</p>' +
+      '<p>دخول بضغطة واحدة بحساب جوجل، أو بالإيميل والباسورد.</p>' +
+      '<button class="lic-btn" id="lic-own-google" type="button">دخول بحساب جوجل</button>' +
       '<input class="input plain" id="lic-em" type="email" inputmode="email" autocomplete="username" value="' + esc(OWNER_EMAIL) + '" />' +
       '<input class="input plain" id="lic-pw" type="password" autocomplete="current-password" placeholder="الباسورد" style="margin-top:8px" />' +
       '<div id="lic-res" class="small muted" style="min-height:18px"></div>' +
@@ -1247,6 +1248,16 @@
         res.textContent = m || '';
       });
     };
+    /* V.323: دخول المالك بجوجل — ضغطة واحدة، والجلسة بتفضل محفوظة بعد كده */
+    var gBtn = document.getElementById('lic-own-google');
+    if (gBtn) gBtn.addEventListener('click', function () {
+      if (res) { res.className = 'small muted'; res.textContent = 'بنسجّل الدخول بجوجل…'; }
+      signIn();
+      setTimeout(function () {
+        if (isOwnerUser()) { licPaint('ok'); paint(); }
+        else if (res) { res.className = 'small muted'; res.textContent = 'لو النافذة قفلت من غير دخول، جرّب تاني.'; }
+      }, 6000);
+    });
     document.getElementById('lic-own-go').addEventListener('click', go);
     /* V.321: نسيان الباسورد — لينك إعادة تعيين على إيميل صاحب الأداة */
     var resetBtn = document.getElementById('lic-own-reset');
@@ -1342,7 +1353,11 @@
     /* V.320: رقم صاحب الأداة ما يقفش على شاشة «مش مفعّل» — يفتحله دخول المالك
        (إيميل وباسورد) بدل ما يتقفل بره أداته على جهاز جديد */
     var ownOpen = document.getElementById('lic-own-open');
-    if (ownOpen) ownOpen.addEventListener('click', function () { licOwnerForm(); });
+    if (ownOpen) ownOpen.addEventListener('click', function () {
+      /* V.323: لو الجلسة موجودة (دخل قبل كده) → يدخل على طول من غير أي سؤال */
+      if (isOwnerUser() || (S.user && isOwnerEmail())) { licPaint('ok'); paint(); return; }
+      licOwnerForm();
+    });
     var r = document.getElementById('lic-retry');
     if (r) r.addEventListener('click', function () {
       setStatus('busy', 'بنراجع التفعيل…');
