@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.20.115';
-  var APP_EDITS = 220;
+  var APP_VERSION = '2.20.116';
+  var APP_EDITS = 221;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -993,8 +993,11 @@
             }).then(function (saved) {
               /* V.331: تقرير الصفوف المرفوضة — سطور مش أصناف (شكل/رقم بس) */
               try {
-                if (saved && saved.rejectedRows) {
-                  toast('اتشال ' + arNum(saved.rejectedRows) + ' صف مش صنف (شكل أو رقم بس)');
+                if (saved && (saved.rejectedRows || saved.mergedRows)) {
+                  var bits = [];
+                  if (saved.mergedRows) bits.push('اتضم ' + arNum(saved.mergedRows) + ' سطر لاسم الصنف');
+                  if (saved.rejectedRows) bits.push('اتشال ' + arNum(saved.rejectedRows) + ' صف مش صنف');
+                  toast(bits.join(' · '));
                 }
               } catch (e) { void 0; }
               return saved;
@@ -1066,6 +1069,27 @@
   function saveDraft(whName, file, built, hash, readMs, dates) {
     /* V.299: نشيل سطور الرأس/التذييل من أي مسار قبل الحفظ */
     try {
+      /* V.335: سطر الاسم اللي اتقطع — نضمّه للصنف اللي قبله بدل ما يبقى صف لوحده */
+      try {
+        var src = built.items || [];
+        var joined = [];
+        var mergedN = 0;
+        src.forEach(function (it) {
+          var why = P.junkReason(it.name, it.price, it.discount);
+          if (why === 'كلمة شكل بس' && joined.length) {
+            var prev = joined[joined.length - 1];
+            var add = String(it.name || '').trim();
+            if (add) {
+              prev.name = (String(prev.name || '') + ' ' + add).replace(/\s+/g, ' ').trim();
+              mergedN++;
+              return;
+            }
+          }
+          joined.push(it);
+        });
+        built.items = joined;
+        built.mergedRows = mergedN;
+      } catch (e) { void 0; }
       var cleaned = P.dropJunkItems(built.items);
       built.rejectedRows = cleaned.dropped || 0;
       if (cleaned.dropped) {
@@ -1086,6 +1110,7 @@
       createdAt: Date.now(),
       status: 'saved',
       rowCount: built.items.length,
+      mergedRows: built.mergedRows || 0,
       reviewCount: built.flagged,
       readMs: readMs,
       headerFound: built.headerFound
