@@ -2,6 +2,14 @@
   "appId": "com.zeadadel.warehouse",
   "appName": "Warehouse Discounts",
   "webDir": "www",
-  "server": { "androidScheme": "https" },
-  "android": { "allowMixedContent": false, "backgroundColor": "#ffffff" }
+  "server": {
+    "url": "https://zeadadel830.github.io/warehouse-v2/",
+    "androidScheme": "https",
+    "errorPath": "offline.html",
+    "allowNavigation": ["zeadadel830.github.io", "*.github.io"]
+  },
+  "android": {
+    "allowMixedContent": false,
+    "backgroundColor": "#ffffff"
+  }
 }
