@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.20.108';
-  var APP_EDITS = 213;
+  var APP_VERSION = '2.20.109';
+  var APP_EDITS = 214;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -2026,6 +2026,7 @@
       '<p class="sub">اكتب اسم الصنف — الجدول بيوريك السعر النهائي بعد الخصم في كل مخزن، والأرخص بيتعلّم لوحده.</p>' +
       '<div class="searchbox">' + ICON_SEARCH +
       '<input id="q" type="search" placeholder="اسم الصنف" autocomplete="off" /></div>' +
+      '<div id="cmp-forms" class="form-chips"></div>' +
       '<div id="cmp-recent" class="recent"></div>' +
       '<div id="cmp-queue" class="chips" hidden></div>' +
       '<div id="cmp-query" class="cmp-query" hidden></div>' +
@@ -2034,8 +2035,32 @@
 
     var input = document.getElementById('q');
     paintRecent();
-    var run = debounce(function () { doCompare(input.value); }, 200);
+    var run = debounce(function () { paintFormChips(); doCompare(input.value); }, 200);
     input.addEventListener('input', run);
+    /* V.328: شريحة الشكل = فلتر بضغطة */
+    function paintFormChips() {
+      var box = document.getElementById('cmp-forms');
+      if (!box) return;
+      var cur = searchFormOf(input.value).form;
+      box.innerHTML = SEARCH_FORM_CHIPS.map(function (c) {
+        return '<button type="button" class="form-chip' + (cur === c[1] ? ' on' : '') +
+          '" data-form="' + c[1] + '" data-word="' + c[0] + '">' + c[0] + '</button>';
+      }).join('');
+    }
+    var chipsBox = document.getElementById('cmp-forms');
+    if (chipsBox) chipsBox.addEventListener('click', function (e) {
+      var b = e.target.closest ? e.target.closest('[data-form]') : null;
+      if (!b) return;
+      var code = b.getAttribute('data-form');
+      var word = b.getAttribute('data-word');
+      var cur = searchFormOf(input.value);
+      var base = cur.form ? cur.base : String(input.value || '').trim();
+      if (!base) { toast('اكتب اسم الصنف الأول'); return; }
+      input.value = (cur.form === code) ? base : (base + ' ' + word);
+      paintFormChips();
+      doCompare(input.value);
+    });
+    paintFormChips();
     input.focus();
     var body = document.getElementById('cmp-body');
     body.innerHTML = '<div class="empty">اكتب حرفين على الأقل من اسم الصنف.</div>';
@@ -2579,6 +2604,26 @@
     return { base: base, form: form, word: word };
   }
 
+  /* V.328: شرائح الشكل تحت خانة البحث */
+  var SEARCH_FORM_CHIPS = [
+    ['شراب', 'syr'], ['أقراص', 'tab'], ['امبول', 'amp'], ['نقط', 'drop'],
+    ['لبوس', 'supp'], ['فوار', 'eff'], ['كريم', 'cream'], ['مرهم', 'oint']
+  ];
+
+  /* الصنف بيطابق الشكل المطلوب؟ (كلمة الشكل، أو نوع الشكل، أو تركيز سائل زي 250 مجم/5 مل) */
+  function formHitsItem(fw, name) {
+    if (!fw || !fw.form) return true;
+    var nm = P.normalize(name);
+    if (fw.word && nm.indexOf(fw.word) >= 0) return true;
+    var fs = (P.attrsOf(name) || {}).forms || [];
+    if (fs.indexOf(fw.form) >= 0) return true;
+    if (fw.form === 'syr' && /\/\s*[0-9.]+\s*مل/.test(nm)) return true;
+    if (fw.form === 'syr' && /(معلق|سسبنشن|شربت)/.test(nm)) return true;
+    if (fw.form === 'sol' && /(محلول|سولوشن)/.test(nm)) return true;
+    if (fw.form === 'drop' && /(قطرة|قطرات)/.test(nm)) return true;
+    return false;
+  }
+
   function queryTokens(q) {
     var norm = P.normalize(q);
     if (!norm) return [];
@@ -2676,22 +2721,25 @@
       }
       state.compare.allIds = ids.slice();
       var capNow = state.compare.cap || COMPARE_CAP;
+      if (fw.form && capNow < 400) capNow = 400;
       var capped = ids.slice(0, capNow);
       return Promise.all([DB.getItems(capped), DB.listWarehouses()]).then(function (res) {
         state.warehouses = res[1];
         var its = res[0] || [];
-        /* V.326: اللي بنفس الشكل المطلوب يطلع الأول، والباقي يفضل موجود */
+        /* V.328: الشكل فلتر مش ترتيب — «بروفين شراب» = الشراب بس.
+           لو مفيش ولا صنف متسجل بالشكل ده، بنعرض كل الأنواع ونقولها بصراحة. */
+        var note = '';
         if (fw.form) {
-          var sameF = [], otherF = [];
-          its.forEach(function (it) {
-            var fs = (P.attrsOf(it.name) || {}).forms || [];
-            var nm = P.normalize(it.name);
-            var hit = fs.indexOf(fw.form) >= 0 || (fw.word && nm.indexOf(fw.word) >= 0);
-            (hit ? sameF : otherF).push(it);
-          });
-          its = sameF.concat(otherF);
+          var keepF = [];
+          its.forEach(function (it) { if (formHitsItem(fw, it.name)) keepF.push(it); });
+          if (keepF.length) { its = keepF; }
+          else { note = 'مفيش ' + fw.word + ' متسجل للصنف ده — دي كل الأنواع.'; }
         }
-        paintCompare(its, tokens, ids.length);
+        paintCompare(its, tokens, its.length);
+        if (note) {
+          var sm = document.getElementById('cmp-summary');
+          if (sm) sm.textContent = note;
+        }
       });
     }).catch(function (e) {
       reportFailure('البحث في الأصناف', e);

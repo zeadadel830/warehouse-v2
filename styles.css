@@ -740,3 +740,11 @@ html.dark .back-bar, html.dark .top { background: transparent; }
 /* V.309: تاريخ رفع الشيت تحت السعر */
 .mx-src { display: block; font-size: 11.5px; color: #7c8a83; margin-top: 1px; }
 html.dark .mx-src { color: #8fa39b; }
+
+/* V.328: شرائح الشكل تحت خانة البحث */
+.form-chips { display: flex; gap: 7px; overflow-x: auto; padding: 8px 2px 4px; -webkit-overflow-scrolling: touch; scrollbar-width: none; }
+.form-chips::-webkit-scrollbar { display: none; }
+.form-chip { flex: 0 0 auto; border: 1px solid #d7dbe0; background: #fff; color: #2b3138; border-radius: 999px; padding: 7px 14px; font-size: 13px; font-family: inherit; line-height: 1; cursor: pointer; }
+.form-chip.on { background: #111; color: #fff; border-color: #111; font-weight: 600; }
+html.dark .form-chip { background: #17201d; color: #e7efec; border-color: #26332f; }
+html.dark .form-chip.on { background: #e7efec; color: #101614; border-color: #e7efec; }
