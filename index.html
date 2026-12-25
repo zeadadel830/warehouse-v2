@@ -5,7 +5,15 @@
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <meta name="description" content="ارفع شيتات خصومات المخازن، راجعها، وقارن خصومات أي صنف في كل المخازن." />
 <title>خصومات المخازن</title>
-<link rel="stylesheet" href="styles.css?v=152" />
+<script>
+/* V.322: بصمة النسخة بتيجي من رابط الصفحة — كده زرار التحديث بيجيب ملفات جديدة فعلًا
+   بدل ما المتصفح يرجّع نسخة قديمة من الكاش بنفس اللينك. */
+(function () {
+  var m = /[?&]v=([^&#]+)/.exec(location.search || '');
+  var stamp = m ? m[1] : '208';
+  document.write('<link rel="stylesheet" href="styles.css?v=' + stamp + '">');
+})();
+</script>
 </head>
 <body>
 <div class="app">
@@ -37,12 +45,24 @@
 <div id="modal-root"></div>
 <div id="toast" class="toast" role="status" hidden></div>
 
-<script src="parse.js?v=155"></script>
-<script src="db.js?v=147"></script>
-<script src="app.js?v=199"></script>
+<script>
+(function () {
+  var m = /[?&]v=([^&#]+)/.exec(location.search || '');
+  var stamp = m ? m[1] : '208';
+  ['parse.js', 'db.js', 'app.js'].forEach(function (f) {
+    document.write('<scr' + 'ipt src="' + f + '?v=' + stamp + '"></scr' + 'ipt>');
+  });
+})();
+</script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
-<script src="sync.js?v=159"></script>
+<script>
+(function () {
+  var m = /[?&]v=([^&#]+)/.exec(location.search || '');
+  var stamp = m ? m[1] : '208';
+  document.write('<scr' + 'ipt src="sync.js?v=' + stamp + '"></scr' + 'ipt>');
+})();
+</script>
 </body>
 </html>
