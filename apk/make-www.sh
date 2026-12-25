@@ -90,6 +90,7 @@ assert s.count(old) == 2
 open(p, 'w', encoding='utf8').write(s.replace(old, ''))
 PY
 cp "$(dirname "$0")/www-extra/lic.js" "$HERE/www/lic.js"
+cp "$(dirname "$0")/www-extra/offline.html" "$HERE/www/offline.html"
 
 # index.html: نفس الماركب، مصادر سكربتات محلية
 python3 - "$TMP/site/index.html" "$HERE/www/index.html" <<'PY'
