@@ -10,7 +10,7 @@
    بدل ما المتصفح يرجّع نسخة قديمة من الكاش بنفس اللينك. */
 (function () {
   var m = /[?&]v=([^&#]+)/.exec(location.search || '');
-  var stamp = m ? m[1] : '210';
+  var stamp = m ? m[1] : '211';
   document.write('<link rel="stylesheet" href="styles.css?v=' + stamp + '">');
 })();
 </script>
@@ -49,7 +49,7 @@
 <script>
 (function () {
   var m = /[?&]v=([^&#]+)/.exec(location.search || '');
-  var stamp = m ? m[1] : '210';
+  var stamp = m ? m[1] : '211';
   ['parse.js', 'db.js', 'app.js'].forEach(function (f) {
     document.write('<scr' + 'ipt src="' + f + '?v=' + stamp + '"></scr' + 'ipt>');
   });
@@ -61,7 +61,7 @@
 <script>
 (function () {
   var m = /[?&]v=([^&#]+)/.exec(location.search || '');
-  var stamp = m ? m[1] : '210';
+  var stamp = m ? m[1] : '211';
   document.write('<scr' + 'ipt src="sync.js?v=' + stamp + '"></scr' + 'ipt>');
 })();
 </script>

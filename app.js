@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.20.105';
-  var APP_EDITS = 210;
+  var APP_VERSION = '2.20.106';
+  var APP_EDITS = 211;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -167,6 +167,12 @@
   /* رسالة فشل موحدة: عنوان + شرح عربي + التفاصيل التقنية */
   function reportFailure(where, err) {
     diagAdd(where, err);
+    /* V.325: لو الخطأ حصل وإحنا في نص دخول جوجل — رسالة واضحة بدل «خطأ غير متوقع» */
+    if (window.__authBusy === true && (where === 'خطأ في الصفحة' || where === 'خطأ غير متوقع')) {
+      window.__authBusy = false;
+      showError('فشل: دخول جوجل', 'دخول جوجل مش شغال على المتصفح ده. سجّل بالإيميل والباسورد تحت، ولو مش فاكره دوس «تعيين باسورد جديد».', '');
+      return;
+    }
     var msg = (err && err.message) ? String(err.message) : '';
     /* أي رسالة فيها لاتيني أو كود خطأ تتشال — تتحول لجملة عربية واحدة */
     if (!msg || /[A-Za-z]{2,}/.test(msg)) msg = 'حصل خطأ غير متوقع في الخطوة دي — جرّب تاني، ولو اتكرر بلّغني.';

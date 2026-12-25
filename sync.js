@@ -1219,6 +1219,16 @@
     return el;
   }
 
+  /* V.325: جوجل مش مضمون جوه متصفحات التطبيقات (واتساب/انستجرام) ولا جوه WebView.
+     بنكتشف البيئة دي قبل ما نعرض زرار جوجل، عشان مانوعدش بحاجة مش شغالة. */
+  function authEnvBlocked() {
+    var ua = navigator.userAgent || '';
+    if (/FBAN|FBAV|FB_IAB|Instagram|Line\/|MicroMessenger|WhatsApp|Snapchat|musical_ly|BytedanceWebview|TikTok/i.test(ua)) return 'inapp';
+    if (/(iPhone|iPad|iPod).*AppleWebKit/i.test(ua) && !/Safari\//i.test(ua) && !/CriOS/i.test(ua)) return 'ioswebview';
+    if (/;\s*wv[;)]/i.test(ua)) return 'webview';
+    return '';
+  }
+
   /* دخول صاحب الأداة بالإيميل والباسورد جوه شاشة الترخيص (لينك المالك أو ٥ دوسات على 📱) */
   function licOwnerForm() {
     licCard('<div class="lic-ico">🔑</div>' +
@@ -1249,13 +1259,33 @@
       });
     };
     /* V.323: دخول المالك بجوجل — ضغطة واحدة، والجلسة بتفضل محفوظة بعد كده */
+    /* V.325: جوه متصفح تطبيق (واتساب/انستجرام) أو WebView جوجل مش شغال، فبنقولها بصراحة
+       من الأول بدل ما نديله زرار بيفشل. */
     var gBtn = document.getElementById('lic-own-google');
+    var envBlock = authEnvBlocked();
+    if (gBtn && envBlock) {
+      gBtn.style.display = 'none';
+      if (res) {
+        res.className = 'small muted';
+        res.textContent = envBlock === 'inapp'
+          ? 'دخول جوجل مش شغال جوه متصفح التطبيقات — افتح اللينك في سفاري أو كروم، أو سجّل بالإيميل والباسورد تحت.'
+          : 'دخول جوجل مش شغال على المتصفح ده — سجّل بالإيميل والباسورد تحت.';
+      }
+    }
     if (gBtn) gBtn.addEventListener('click', function () {
-      if (res) { res.className = 'small muted'; res.textContent = 'بنسجّل الدخول بجوجل…'; }
-      signIn();
+      try {
+        window.__authBusy = true;
+        if (res) { res.className = 'small muted'; res.textContent = 'بنسجّل الدخول بجوجل…'; }
+        signIn();
+      } catch (e) {
+        window.__authBusy = false;
+        if (res) { res.className = 'small err'; res.textContent = 'دخول جوجل مش شغال على المتصفح ده — سجّل بالإيميل والباسورد تحت.'; }
+        return;
+      }
       setTimeout(function () {
+        window.__authBusy = false;
         if (isOwnerUser()) { licPaint('ok'); paint(); }
-        else if (res) { res.className = 'small muted'; res.textContent = 'لو النافذة قفلت من غير دخول، جرّب تاني.'; }
+        else if (res) { res.className = 'small muted'; res.textContent = 'لو النافذة قفلت من غير دخول، سجّل بالإيميل والباسورد تحت.'; }
       }, 6000);
     });
     document.getElementById('lic-own-go').addEventListener('click', go);
