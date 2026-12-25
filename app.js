@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.20.106';
-  var APP_EDITS = 211;
+  var APP_VERSION = '2.20.107';
+  var APP_EDITS = 212;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -2540,6 +2540,43 @@
     if (clr) clr.addEventListener('click', function () { recentClear(); paintRecent(); });
   }
 
+  /* V.326: كلمة الشكل بتتفصل عن الاسم قبل البحث — «بروفين شراب» تدوّر على «بروفين»
+     وترتّب الشراب الأول، بدل ما تتطلب كلمة «شراب» حرفيًا في اسم الصنف. */
+  var SEARCH_FORM_WORDS = {
+    'شراب': 'syr', 'شربات': 'syr', 'syrup': 'syr',
+    'اقراص': 'tab', 'أقراص': 'tab', 'قرص': 'tab', 'قراص': 'tab', 'tab': 'tab', 'tabs': 'tab',
+    'كبسول': 'cap', 'كبسولة': 'cap', 'كبسولات': 'cap', 'cap': 'cap', 'caps': 'cap',
+    'امبول': 'amp', 'أمبول': 'amp', 'امبولة': 'amp', 'امبولات': 'amp', 'amp': 'amp', 'ampoule': 'amp',
+    'فيال': 'vial', 'فيالة': 'vial', 'vial': 'vial',
+    'لبوس': 'supp', 'لبوسة': 'supp', 'لبوسه': 'supp', 'تحاميل': 'supp', 'supp': 'supp',
+    'نقط': 'drop', 'قطرة': 'drop', 'قطرات': 'drop', 'drop': 'drop', 'drops': 'drop',
+    'فوار': 'eff', 'اكياس': 'eff', 'أكياس': 'eff', 'كيس': 'eff', 'eff': 'eff',
+    'كريم': 'cream', 'cream': 'cream',
+    'مرهم': 'oint', 'ointment': 'oint',
+    'محلول': 'sol', 'solution': 'sol',
+    'جل': 'gel', 'جيل': 'gel', 'gel': 'gel',
+    'بخاخ': 'spray', 'سبراي': 'spray', 'سبراى': 'spray', 'spray': 'spray',
+    'لوشن': 'lotion', 'شامبو': 'shampoo'
+  };
+
+  /* بيرجّع {base, form, word}: الاسم من غير كلمة الشكل + كود الشكل اللي اتشال */
+  function searchFormOf(q) {
+    var raw = String(q || '').trim();
+    var out = { base: raw, form: '', word: '' };
+    var parts = P.normalize(raw).split(' ').filter(function (s) { return s.length > 0; });
+    if (parts.length < 2) return out;
+    var keep = [], form = '', word = '';
+    for (var i = 0; i < parts.length; i++) {
+      var code = SEARCH_FORM_WORDS[parts[i]];
+      if (code && !form) { form = code; word = parts[i]; continue; }
+      keep.push(parts[i]);
+    }
+    if (!form) return out;
+    var base = keep.join(' ').trim();
+    if (!base || P.normalize(base).replace(/ /g, '').length < 2) return out;
+    return { base: base, form: form, word: word };
+  }
+
   function queryTokens(q) {
     var norm = P.normalize(q);
     if (!norm) return [];
@@ -2577,7 +2614,10 @@
       return;
     }
 
-    var tokens = queryTokens(raw);
+    /* V.326: البحث بالاسم من غير كلمة الشكل (الشكل بيرتّب النتايج بس) */
+    var fw = searchFormOf(raw);
+    var searchQ = fw.base || raw;
+    var tokens = queryTokens(searchQ);
     state.compare.tokens = tokens;
     state.compare.cap = COMPARE_CAP;
     if (!tokens.length || P.normalize(raw).replace(/ /g, '').length < 2) {
@@ -2596,7 +2636,7 @@
       /* V.315: المطابقة التقريبية بتشتغل دايمًا مع المطابقة المضبوطة —
          قبل كده كانت بتشتغل بس لو مفيش نتيجة خالص، فصنف مكتوب بحرف زيادة
          في مخزن تاني كان يضيع لو مخزن واحد فيه الاسم بالظبط. */
-      return fuzzyIds(raw).then(function (res) {
+      return fuzzyIds(searchQ).then(function (res) {
         state.compare.nearestIds = res.nearest || [];
         var out = (ids || []).slice();
         (res.ids || []).forEach(function (id) { if (out.indexOf(id) === -1) out.push(id); });
@@ -2604,12 +2644,12 @@
       });
     }).then(function (ids) {
       // ضم نتايج المطابقة الصوتية (عربي ↔ إنجليزي) عشان مش تختفي ورا نتيجة واحدة
-      return skeletonIds(raw).then(function (sk) {
+      return skeletonIds(searchQ).then(function (sk) {
         var out = (ids || []).slice();
         (sk || []).forEach(function (id) { if (out.indexOf(id) === -1) out.push(id); });
-        return textNumberIds(raw).then(function (tn) {
+        return textNumberIds(searchQ).then(function (tn) {
           (tn || []).forEach(function (id) { if (out.indexOf(id) === -1) out.push(id); });
-          return filterByNumbers(out, raw);
+          return filterByNumbers(out, searchQ);
         });
       });
     }).then(function (ids) {
@@ -2617,7 +2657,7 @@
         /* V.293: لو الفلترة (تركيز/شكل) هي اللي شالت النتايج، لسه بنجيب «أقرب حاجة» */
         var near = state.compare.nearestIds || [];
         var nearP = near.length ? Promise.resolve(near)
-          : fuzzyIds(raw).then(function (res) { return (res && res.nearest) || []; });
+          : fuzzyIds(searchQ).then(function (res) { return (res && res.nearest) || []; });
         return nearP.then(function (nearIds) {
           if (!nearIds || !nearIds.length) {
             summary.textContent = '';
@@ -2637,7 +2677,19 @@
       var capped = ids.slice(0, capNow);
       return Promise.all([DB.getItems(capped), DB.listWarehouses()]).then(function (res) {
         state.warehouses = res[1];
-        paintCompare(res[0], tokens, ids.length);
+        var its = res[0] || [];
+        /* V.326: اللي بنفس الشكل المطلوب يطلع الأول، والباقي يفضل موجود */
+        if (fw.form) {
+          var sameF = [], otherF = [];
+          its.forEach(function (it) {
+            var fs = (P.attrsOf(it.name) || {}).forms || [];
+            var nm = P.normalize(it.name);
+            var hit = fs.indexOf(fw.form) >= 0 || (fw.word && nm.indexOf(fw.word) >= 0);
+            (hit ? sameF : otherF).push(it);
+          });
+          its = sameF.concat(otherF);
+        }
+        paintCompare(its, tokens, ids.length);
       });
     }).catch(function (e) {
       reportFailure('البحث في الأصناف', e);
