@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.20.113';
-  var APP_EDITS = 218;
+  var APP_VERSION = '2.20.114';
+  var APP_EDITS = 219;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -2035,6 +2035,10 @@
     var rest = nm.split(/\s+/).filter(function (w) {
       return brandWords.indexOf(P.normalize(w)) === -1;
     }).join(' ').trim();
+    /* V.333: «شراب150مل» → «شراب 150 مل» — لزق الحروف بالأرقام هو اللي كان بيخلي الاسم يبان مشوّه */
+    rest = rest.replace(/([^\s\d])(\d)/g, '$1 $2').replace(/(\d)([^\s\d])/g, '$1 $2')
+               .replace(/\s+/g, ' ').trim();
+    if (!/[\p{L}]/u.test(rest)) return 'نسخة';
     return rest || nm || 'نسخة';
   }
 
@@ -2185,6 +2189,8 @@
             rows.forEach(function (it) {
               var nm = P.normalize(it.name);
               if (!nm) return;
+              /* V.333: صف اسمه كلمة شكل/تركيز بس (فوار / شراب 150) مش صنف — ميدخلش البحث */
+              if (P.junkReason && P.junkReason(it.name, it.price, it.discount) === 'كلمة شكل بس') return;
               corpus.push({
                 id: it.id,
                 wid: it.wid,
@@ -2440,6 +2446,8 @@
     return DB.getItems(ids).then(function (items) {
       var ok = {};
       (items || []).forEach(function (it) {
+        /* V.333: صف من غير اسم دوا (كلمة شكل بس) مايظهرش في النتايج */
+        if (P.junkReason && P.junkReason(it.name, it.price, it.discount) === 'كلمة شكل بس') return;
         /* V.295: القاعدة الصارمة (علامة + شكل + تركيز) بدل المقارنة المرنة */
         if (!specMatch(spec, it.name)) {
           /* V.315: استثناء واحد ضيّق — نفس الاسم بغلطة حرف واحدة بالكتير */
