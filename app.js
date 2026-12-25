@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.20.110';
-  var APP_EDITS = 215;
+  var APP_VERSION = '2.20.111';
+  var APP_EDITS = 216;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -2397,6 +2397,22 @@
   /* لو البحث فيه أرقام، النتيجة مالهاش معنى من غيرها */
   /* V.315: أقرب مسافة بين كلمة في البحث وكلمة في اسم الصنف — بتسمح بغلطة حرف
      واحدة في الاسم الطويل، عشان صنف مكتوب «انتينال» يتلاقى لو المستخدم كتب «اتينال». */
+  /* V.330: التسامح المفيد = حرف زيادة أو ناقص (اتينال ↔ انتينال، كونجستال ↔ كنجستال).
+     الاستبدال (بروفين ↔ بروتين) مرفوض — ده اسم دوا تاني، مش غلطة كتابة. */
+  function oneLetterEdit(a, b) {
+    if (a === b) return true;
+    var la = a.length, lb = b.length;
+    if (Math.abs(la - lb) > 1) return false;
+    if (la === lb) return false;                 // نفس الطول = استبدال
+    var sh = la < lb ? a : b, lo = la < lb ? b : a;
+    var i = 0, j = 0, skipped = 0;
+    while (i < sh.length && j < lo.length) {
+      if (sh.charAt(i) === lo.charAt(j)) { i++; j++; }
+      else { skipped++; j++; if (skipped > 1) return false; }
+    }
+    return true;
+  }
+
   function nearWordDist(rawQuery, name) {
     var q = P.normalize(rawQuery).replace(/ /g, '');
     var nm = P.normalize(name);
@@ -2409,7 +2425,7 @@
       var w = words[i];
       if (Math.abs(w.length - q.length) > md) continue;
       var d = lev(q, w, md);
-      if (d < best) best = d;
+      if (d < best && (d === 0 || oneLetterEdit(q, w))) best = d;
       if (best === 0) break;
     }
     return best;
@@ -2491,20 +2507,21 @@
           var md = maxDistFor(compact.length);
           var hardCap = md + 2;               // لسه بنحسب مسافة أكبر شوية لعرض «أقرب حاجة»
           var best = hardCap + 1;
+          var bestOk = false;              /* V.330: مسموح يدخل النتايج بس لو حرف زيادة/ناقص */
           var dWhole = lev(compact, it.compact, hardCap);
-          if (dWhole < best) best = dWhole;
+          if (dWhole < best) { best = dWhole; bestOk = oneLetterEdit(compact, it.compact); }
           /* جسر عربي ↔ إنجليزي: «باراسيتامول» و«paracetamol» بيتقربوا صوتيًا */
           if (qSoft && it.soft) {
             var dSoft = lev(qSoft, it.soft, hardCap);
-            if (dSoft < best) best = dSoft;
+            if (dSoft < best) { best = dSoft; bestOk = oneLetterEdit(qSoft, it.soft); }
           }
           for (var wj = 0; wj < it.words.length && best > 0; wj++) {
             var w = it.words[wj];
             if (Math.abs(w.length - compact.length) > hardCap) continue;
             var d = lev(compact, w, Math.min(best - 1, hardCap));
-            if (d < best) best = d;
+            if (d < best) { best = d; bestOk = oneLetterEdit(compact, w); }
           }
-          if (best <= md) { sc = 600 - best * 40; tier = 'fuzzy'; }
+          if (best <= md && bestOk) { sc = 600 - best * 40; tier = 'fuzzy'; }
           else if (best <= hardCap) { sc = 300 - best * 10; tier = 'near'; }
         }
         /* نفس العلامة بتركيز مختلف → تظهر في «أقرب حاجة» بتحذير، مش في النتايج */
