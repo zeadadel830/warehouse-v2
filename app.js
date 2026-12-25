@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.20.112';
-  var APP_EDITS = 217;
+  var APP_VERSION = '2.20.113';
+  var APP_EDITS = 218;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -451,15 +451,6 @@
   var setBtn = document.getElementById('set-btn');
   if (setBtn) {
     setBtn.addEventListener('click', function () { go('settings'); });
-    /* V.329: تأكيد إن الترس ثابت فعلًا — لو أي حاجة كسرت الـfixed بنفرضه */
-    try {
-      if (getComputedStyle(setBtn).position !== 'fixed') {
-        setBtn.style.position = 'fixed';
-        setBtn.style.top = 'calc(12px + env(safe-area-inset-top,0px))';
-        setBtn.style.left = 'calc(12px + env(safe-area-inset-left,0px))';
-        setBtn.style.zIndex = '95';
-      }
-    } catch (e) { void 0; }
   }
 
   function setTopChip(name, sub, off) {
