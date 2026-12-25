@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.20.107';
-  var APP_EDITS = 212;
+  var APP_VERSION = '2.20.108';
+  var APP_EDITS = 213;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -2243,7 +2243,9 @@
   function wordMatches(qw, w) {
     if (!w) return false;
     /* جسر عربي ↔ إنجليزي: «باراسيتامول» = «paracetamol» */
-    if (qw.phon && w.phon && phonMatches(qw.phon, w.phon)) return true;
+    /* V.327: المفتاح الصوتي بيشيل الحروف المتحركة، فكلمات مختلفة تمامًا بتطلع نفس المفتاح
+       («اموكسيل» و«ميوكوسول» = mksl). لازم الحرف الأول يتطابق قبل ما نعتبرهم نفس الاسم. */
+    if (qw.phon && w.phon && qw.soft && w.soft && qw.soft.charAt(0) === w.soft.charAt(0) && phonMatches(qw.phon, w.phon)) return true;
     if (!w.sk) return false;
     if (w.sk.indexOf(qw.sk) !== 0) return false;
     if (w.soft.charAt(0) !== qw.soft.charAt(0)) return false;
