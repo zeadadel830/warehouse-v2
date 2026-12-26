@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.20.121';
-  var APP_EDITS = 226;
+  var APP_VERSION = '2.20.122';
+  var APP_EDITS = 227;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -977,7 +977,10 @@
           }
           /* V.339: الأرقام اللي شكلها مقلوب بتتقرا من الصفحة المرسومة نفسها قبل أي حساب */
           return fixNumbersFromPage(file, built.items).then(function (fixedN) {
-          if (fixedN) refreshNumFlags(built.items);
+          /* V.341: الحسم بالأدلة + تحديث العلامات دايمًا — قبل كده لو مفيش صف اتصلح
+             بالـOCR، كل الصفوف العشرية كانت بتفضل في المراجعة للأبد */
+          try { resolveDecimalDoubts(built.items); } catch (e) { void 0; }
+          refreshNumFlags(built.items);
           /* V.344: عدّ السطور اللي اتشالت كفوتر/هيدر */
           try {
             var f1 = (res.footerRows || []).length, f2 = (res.glyphFooter || []).length;
@@ -1087,12 +1090,14 @@
         if (!f) return false;
         var pSure = (it.priceOk || it.priceFixed) && !it.priceDoubt;
         var dSure = (it.discountOk || it.discountFixed) && !it.discountDoubt;
-        if (f === 'فاصلة الخصم مش متأكدة') return !(dSure || !numSuspect(it.discount));
-        if (f === 'فاصلة السعر مش متأكدة') return !(pSure || !numSuspect(it.price));
+        /* V.341: علامة الفاصلة بتتشال بس بدليل حسم (OCR/مكرر/ثقة عمود/غير PDF) —
+           الشكل الطبيعي لوحده مش دليل لو العمود فيه مشكوك غير محسوم */
+        if (f === 'فاصلة الخصم مش متأكدة') return !dSure;
+        if (f === 'فاصلة السعر مش متأكدة') return !pSure;
         if (f === 'رقم عشري من PDF — غير مؤكد') {
-          var pOk2 = !numSuspect(it.price) || pSure;
-          var dOk2 = !numSuspect(it.discount) || dSure;
-          return !(pOk2 && dOk2);
+          var pDec = it.price !== null && it.price !== undefined && String(it.price).indexOf('.') >= 0;
+          var dDec = it.discount !== null && it.discount !== undefined && String(it.discount).indexOf('.') >= 0;
+          return !((!pDec || pSure) && (!dDec || dSure));
         }
         return true;
       });
@@ -1160,6 +1165,82 @@
     return /^[0-9]\.[0-9]{2,}$/.test(String(v));
   }
 
+  /* V.341: حسم شك الفاصلة بأدلة من الشيت نفسه — من غير قلب أي قيمة تلقائيًا.
+     قلب الفاصلة عيب في طبقة نص الملف كله، مش في خلية واحدة: لو عمود فيه أرقام
+     عشرية طبيعية الشكل كتير ومفيش ولا رقم مشكوك غير محسوم، يبقى الملف ده مش
+     بيقلب أصلًا والقراءة موثوقة. ولو فيه مشكوك غير محسوم، العمود كله يفضل شك.
+     أدلة تانية آمنة: خصم مشكوك قلبه فوق ٩٠٪ (مستحيل عمليًا) فالقراءة هي الصح،
+     ونفس الصنف مكرر في الشيت بقيمة واضحة الشكل تحسم بين القراءة وقلبها،
+     وأرقام ملفات غير الـPDF (Excel/CSV) قيم حقيقية مفيهاش قلب. */
+  function resolveDecimalDoubts(items) {
+    var list = items || [];
+    function isDec(v) { return v !== null && v !== undefined && String(v).indexOf('.') >= 0; }
+    function sure(it, kind) {
+      return kind === 'price' ? (it.priceOk || it.priceFixed) : (it.discountOk || it.discountFixed);
+    }
+    var resolved = 0;
+    /* ١) نفس الصنف مكرر بقيمة واضحة: تحسم المشكوك (تأكيد أو قلب مؤكد بالمكرر) */
+    var byName = {};
+    list.forEach(function (it) {
+      var k = P.normalize(it.name || '');
+      if (k) (byName[k] = byName[k] || []).push(it);
+    });
+    list.forEach(function (it) {
+      var group = byName[P.normalize(it.name || '')] || [];
+      if (group.length < 2) return;
+      ['price', 'discount'].forEach(function (kind) {
+        var v = it[kind];
+        if (!numSuspect(v) || sure(it, kind)) return;
+        var swap = kind === 'price' ? it.priceSwap : it.discountSwap;
+        var clear = {};
+        group.forEach(function (o) {
+          if (o === it) return;
+          var ov = o[kind];
+          if (ov !== null && ov !== undefined && !numSuspect(ov)) clear[ov] = 1;
+        });
+        var vals = Object.keys(clear).map(Number);
+        if (vals.length !== 1) return;
+        if (Math.abs(vals[0] - v) < 0.001) {
+          if (kind === 'price') it.priceOk = 1; else it.discountOk = 1;
+          resolved++;
+        } else if (swap != null && Math.abs(vals[0] - swap) < 0.001 &&
+                   (kind !== 'discount' || (swap >= 0 && swap <= 100))) {
+          it[kind] = swap;
+          if (kind === 'price') it.priceFixed = 1; else it.discountFixed = 1;
+          resolved++;
+        }
+      });
+    });
+    /* ٢) خصم مشكوك قلبه فوق ٩٠٪: القلب مستحيل، فالقراءة المخزّنة هي الصح */
+    list.forEach(function (it) {
+      if (numSuspect(it.discount) && !sure(it, 'discount') &&
+          it.discountSwap != null && it.discountSwap > 90) {
+        it.discountOk = 1;
+        resolved++;
+      }
+    });
+    /* ٣) ثقة العمود: أرقام عشرية طبيعية كتير + صفر مشكوك غير محسوم = الملف مش بيقلب */
+    ['price', 'discount'].forEach(function (kind) {
+      var normal = 0, unresolved = 0;
+      list.forEach(function (it) {
+        if (!it.pg) return;
+        var v = it[kind];
+        if (numSuspect(v)) { if (!sure(it, kind)) unresolved++; }
+        else if (isDec(v)) normal++;
+      });
+      var trusted = normal >= 5 && unresolved === 0;
+      list.forEach(function (it) {
+        var v = it[kind];
+        if (!isDec(v) || sure(it, kind)) return;
+        if (!it.pg || trusted) {
+          if (kind === 'price') it.priceOk = 1; else it.discountOk = 1;
+          resolved++;
+        }
+      });
+    });
+    return resolved;
+  }
+
   /* V.339: نقرا الرقم من الصفحة المرسومة نفسها (OCR محلي) بدل طبقة النص */
   function fixNumbersFromPage(file, items) {
     try {
@@ -1171,9 +1252,13 @@
           it.discountFixed = 1;
         }
       });
+      /* V.341: نحسم بالأدلة الأول عشان الـOCR يشتغل بس على اللي لسه مشكوك فعلًا */
+      try { resolveDecimalDoubts(items); } catch (e) { void 0; }
       if (!file || P.detectFormat(file.name) !== 'pdf' || !P.renderCells) return Promise.resolve(0);
       var need = (items || []).filter(function (x) {
-        return x.pg && x.cellX && (numSuspect(x.price) || numSuspect(x.discount));
+        return x.pg && x.cellX &&
+          ((numSuspect(x.price) && !x.priceOk && !x.priceFixed) ||
+           (numSuspect(x.discount) && !x.discountOk && !x.discountFixed));
       });
       if (!need.length) return Promise.resolve(0);
       setBusyStage('بيقرا أرقام ' + fmtInt(need.length) + ' صف من الصفحة…', 38);
