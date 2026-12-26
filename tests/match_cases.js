@@ -21,7 +21,7 @@ function extractFn(name) {
   }
   return null;
 }
-const names = ['esc', 'fmtInt', 'arNum', 'numsParts', 'queryParts', 'maxDistFor', 'lev', 'phonMatches', 'wordMatches', 'coreWordsMatch', 'orderNameMatch', 'groupSameName', 'strictSameName', 'cardKeyOf', 'variantLabelOf', 'variantLabelOfName', 'compareRowLabelHtml', 'compareRowsBefore'];
+const names = ['esc', 'fmtInt', 'arNum', 'numsParts', 'queryParts', 'maxDistFor', 'lev', 'phonMatches', 'wordMatches', 'coreWordsMatch', 'orderNameMatch', 'brandWordOf', 'groupSameName', 'strictSameName', 'cardKeyOf', 'variantLabelOf', 'variantLabelOfName', 'compareRowLabelHtml', 'compareRowsBefore'];
 let src = '';
 for (const n of names) { const f = extractFn(n); if (f) src += f + '\n'; }
 const stubs = `

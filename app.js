@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.20.129';
-  var APP_EDITS = 234;
+  var APP_VERSION = '2.20.130';
+  var APP_EDITS = 235;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -2819,6 +2819,33 @@
     return true;
   }
 
+  /* V.349: كلمة العلامة من الاسم مهما الشيت كتبها فين: شركة قبل الاسم
+     («نوفارتس كتافلام») أو شكل/رقم في الأول («كريم لاميفين» / «50 مجم
+     كتافلام») كانوا بيحطوا الصنف في سلة تانية أو يوقعوه من المقارنة أصلًا.
+     بنتخطى الشركات والأشكال والوحدات وكلمات الخط، وأول كلمة اسم حقيقية
+     هي العلامة. بتستخدم في سلة paintCompare وفي groupSameName معًا. */
+  function brandWordOf(name) {
+    var SKIP = {};
+    ('نوفارتس novartis سانوفي sanofi فايزر pfizer ايفا eva فاركو pharco امون amoun ' +
+     'الحكمه hikma جلاكسو gsk استرازينيكا astrazeneca ميرك merck باير bayer روش roche ' +
+     'ابوت abbott ليلي lilly سيديكو cidico النيل ميديزن medizen فارم pharma ' +
+     'قرص اقراص تاب كبسول شراب امبول فيال لبوس نقط قطره كريم مرهم محلول فوار بخاخ بخاخه ' +
+     'جل لوشن لوسيون شامبو غسول مضمضه تحاميل ساشيت بودره مسحوق حقن اكياس كيس ' +
+     'tab tabs tablet tablets cap caps capsule syr syrup supp amp ampoule vial drop drops ' +
+     'oint ointment cream gel eff spray sol solution lotion shampoo wash mouthwash powder sachet ' +
+     'مجم ملجم مج جم جرام غم غرام مل ملي مللي ميكروجرام وحده مليون شريط شرايط علبه باكت كرتونه عبوه ' +
+     'mg mcg ml gm g iu ' +
+     'فورت forte fort اكسترا extra بلس plus ادفانس advance advanced جونيور junior اطفال kids children child ' +
+     'مغلف').split(' ').forEach(function (w) { SKIP[w] = 1; });
+    var toks = P.normalize(P.canonName(name)).split(' ').filter(function (t) { return !!t; });
+    for (var i = 0; i < toks.length; i++) {
+      var w = toks[i].replace(/[0-9].*$/, '');
+      if (w.length >= 2 && !SKIP[w] && !SKIP[toks[i]]) return w;
+    }
+    var core = String((P.signatureOf(name || '') || {}).core || '').trim();
+    return core.split(' ')[0] || '';
+  }
+
   /* V.344: قاعدة زياد للتجميع في جدول المقارنة — الاسم متشابه والتركيز واحد
      يبقى صف واحد، مهما المخزن كتب كلمات زيادة في الاسم (شركة/وصف/أي كلمة).
      اللي لسه بيفرّق الصف عشان أمان الفلوس:
@@ -2844,13 +2871,15 @@
       'اطفال': 'kids', 'children': 'kids', 'child': 'kids', 'kids': 'kids'
     };
     var FORM_WORDS = {};
-    ('قرص اقراص ق تاب كبسول كب شراب شر امبول امب فيال لبوس لب نقط قطره قط كريم كر مرهم مر ' +
-     'محلول فوار بخاخ جل tab tabs tablet tablets cap caps capsule syr syrup supp amp ampoule ' +
-     'vial drop drops oint ointment cream gel eff spray sol solution').split(' ')
+    ('قرص اقراص ق تاب كبسول كب شراب شر امبول امب امبوله فيال لبوس لب نقط قطره قط كريم كر مرهم مر ' +
+     'محلول فوار بخاخ بخاخه جل لوشن لوسيون شامبو غسول مضمضه تحاميل ساشيت بودره مسحوق حقن اكياس كيس ' +
+     'tab tabs tablet tablets cap caps capsule syr syrup supp amp ampoule ' +
+     'vial drop drops oint ointment cream gel eff spray sol solution lotion shampoo wash mouthwash powder sachet').split(' ')
       .forEach(function (w) { FORM_WORDS[w] = 1; });
     var STRIP_WORDS = { 'شريط': 1, 'شرايط': 1, 'علبه': 1, 'باكت': 1, 'كرتونه': 1 };
     /* V.347: أشكال الحجم فيها (جم/مل) حجم عبوة مش تركيز */
-    var SIZE_FORMS = { cream: 1, oint: 1, gel: 1, syr: 1, drop: 1, sol: 1, spray: 1, lotion: 1, shampoo: 1 };
+    /* V.349: حجم الامبول/الفيال بالمل وغسول/مضمضة/بودرة حجم عبوة برضه */
+    var SIZE_FORMS = { cream: 1, oint: 1, gel: 1, syr: 1, drop: 1, sol: 1, spray: 1, lotion: 1, shampoo: 1, amp: 1, vial: 1, wash: 1, mouthwash: 1, powder: 1 };
 
     function tokensOf(name) {
       return P.normalize(P.canonName(name).replace(/([0-9])\.([0-9])/g, '$1ع$2'))
@@ -2904,15 +2933,19 @@
           var w0 = toks0[ti0].replace(/[^\p{L}]/gu, '');
           if (w0.length >= 4 && !/^(مجم|ملجم|مج|جم|مل|قرص|اقراص|شريط|كيس|كبسول|امبول|فيال|لبوس|نقط|قطره|كريم|مرهم|شراب|فوار|محلول)$/.test(w0)) { cut = ti0; break; }
         }
-        if (cut > 0 && /[0-9]/.test(toks0.slice(0, cut).join(' '))) scan = toks0.slice(cut).join(' ');
+        /* V.349: تركيز واحد قبل الاسم («50 مجم كتافلام») تركيز حقيقي مش شظية؛
+           الشظية أرقام كتير قبل الاسم فتتقطع زي ما هي */
+        if (cut > 0 && (toks0.slice(0, cut).join(' ').match(/[0-9]+(?:\.[0-9]+)?/g) || []).length >= 2)
+          scan = toks0.slice(cut).join(' ');
         var UNIT = {
           'مجم': 'mg', 'ملجم': 'mg', 'مج': 'mg', 'mg': 'mg',
           'ميكروجرام': 'mcg', 'mcg': 'mcg',
-          'جم': 'g', 'جرام': 'g', 'g': 'g', 'gm': 'g',
-          'مل': 'ml', 'ml': 'ml',
+          'جم': 'g', 'جرام': 'g', 'غم': 'g', 'غرام': 'g', 'g': 'g', 'gm': 'g',
+          'مل': 'ml', 'ملي': 'ml', 'مللي': 'ml', 'ml': 'ml',
           'iu': 'iu', 'وحده': 'iu', 'وحدة': 'iu', 'مليون': 'mu'
         };
-        var re = /([0-9]+(?:\.[0-9]+)?)(?:\s*\/\s*([0-9]+(?:\.[0-9]+)?))?\s*(مجم|ملجم|مج|ميكروجرام|mcg|جرام|جم|gm|g|مل|ml|iu|وحده|وحدة|مليون|mg)/g;
+        /* V.349: حد كلمة بعد الوحدة — «مليون» مش «مل» و«gel» مش جرام */
+        var re = /([0-9]+(?:\.[0-9]+)?)(?:\s*\/\s*([0-9]+(?:\.[0-9]+)?))?\s*(مجم|ملجم|مج|ميكروجرام|mcg|جرام|غرام|جم|غم|gm|g|مللي|ملي|مل|ml|iu|وحده|وحدة|مليون|mg)(?![A-Za-z\u0600-\u06FF])/g;
         var m;
         while ((m = re.exec(scan)) !== null) {
           var a = parseFloat(m[1]);
@@ -2961,12 +2994,15 @@
           if (FORM_WORDS[next] || FORM_WORDS[prev]) pack[v] = 1;
         }
       });
+      /* V.349: العلامة من brandWordOf (شركة/شكل/رقم في الأول ما يفصلوش) */
+      var brand = brandWordOf(name);
       return {
-        coreWords: coreWords, quals: quals, letters: letters,
+        coreWords: coreWords.length ? coreWords : (brand ? [brand] : []),
+        quals: quals, letters: letters,
         forms: forms, concE: concE, sizeForm: sizeForm, bare: bare,
         pack: pack, stripUnknown: stripUnknown.sort(),
-        brandForms: coreWords.length
-          ? [coreWords[0]].concat(P.aliasForms(coreWords[0])).map(function (w) {
+        brandForms: brand
+          ? [brand].concat(P.aliasForms(brand)).map(function (w) {
               return { raw: w, sk: P.translitSkeleton(w), soft: P.translitSoft(w), phon: P.translitPhon(w) };
             })
           : []
@@ -3031,8 +3067,15 @@
             side.forms.indexOf('drop') < 0;
           /* «شراب 1 جم/5 مل»: الجرام الصغير مع مقام مل تركيز مش حجم */
           var strengthG = e.u === 'g' && e.v <= 2 && hasDenomMl && syrSol;
-          if (!denomLike && !strengthG &&
-              (side.sizeForm || (e.u === 'g' ? e.v >= 5 : e.v >= 10))) isSize = true;
+          /* V.349: الجرام حجم أنبوبة في كريم/مرهم/جل/بودرة بس — في فيال/امبول
+             «1 جم» كمية الدوا نفسها (تركيز)، وحجمهم بالمل بس */
+          var gSizeForm = ['cream', 'oint', 'gel', 'powder'].some(function (f) {
+            return A.forms.indexOf(f) >= 0 || B.forms.indexOf(f) >= 0;
+          });
+          if (!denomLike && !strengthG) {
+            if (e.u === 'g') isSize = gSizeForm && (side.sizeForm || e.v >= 5);
+            else isSize = side.sizeForm || e.v >= 10;
+          }
         }
         if (isSize) { size.push(String(e.v) + e.u); return; }
         var v = e.v, u = e.u;
@@ -3055,6 +3098,17 @@
       return bareOk(A.bare, B.bare);
     }
     if (!ca.trueC.length && !cb.trueC.length) {
+      /* V.349: بخاخ/كريم/شراب... حجم بوحدة في طرف ورقم عاري في التاني
+         («150 مل بخاخه» قصاد «بخاخه - 25») الرقم العاري تفصيلة حجم مكتوبة
+         من غير وحدة (جرام/مل مختصرة) مش تركيز، فيتجمعوا وفلتر السعر
+         >3 أضعاف هو الحارس. الرقمين العاريين المختلفين في الاتنين
+         («بخاخه 25» قصاد «بخاخه 50») يفضلوا صفين: دول حجمين مختلفين
+         مكتوبين بنفس الصيغة. */
+      if (pairSizeForm && (!!ca.size.length) !== (!!cb.size.length)) {
+        var bareSide = ca.size.length ? B : A;
+        var sizeSide = ca.size.length ? A : B;
+        return bareOk(sizeSide.bare, bareSide.bare) || bareOk(sizeSide.bare, []);
+      }
       /* مفيش تركيز بوحدة في الاتنين: الرقم الزيادة لازم يكون عدد عبوة،
          غير كده ده تركيز مكتوب من غير وحدة في طرف واحد بس فيفرّق */
       if (!bareOk(A.bare, B.bare)) return false;
@@ -3782,7 +3836,8 @@
     var vals = [];
     var units = {};
     var unitOf = {};
-    var re = /([0-9]+(?:[.ع][0-9]+)?)\s*(mg|mcg|ml|gm|g|جم|مجم|مل|iu)?/g;
+    /* V.349: حد كلمة بعد الوحدة — «مليون» مش «مل» */
+    var re = /([0-9]+(?:[.ع][0-9]+)?)(?:\s*(mg|mcg|ml|gm|g|جم|مجم|مل|iu)(?![A-Za-z\u0600-\u06FF]))?/g;
     var m;
     while ((m = re.exec(n)) !== null) {
       var num = parseFloat(m[1].replace('ع', '.'));
@@ -3891,7 +3946,8 @@
       if (!whById[it.wid]) return; // مسودة أو مخزن مكسور: مش داخل المقارنة
       itemsById[it.id] = it;
       var sig = P.signatureOf(it.name);
-      if (!sig.core) return;
+      /* V.349: اسم بيبدأ برقم/شكل قلبه فاضي — كان بيقع من المقارنة خالص */
+      if (!sig.core && !brandWordOf(it.name)) return;
       /* التجميع بالقلب الصوتي بس — الشكل الناقص في شيت ما يفصلش الصف،
          والشكل المتعارض بيتمنع جوه groupSameName.
          V.343: السلة بأول كلمة في القلب بس — كلمة شركة/وصف زيادة
@@ -3900,7 +3956,8 @@
          V.344: المفتاح الصوتي لأول كلمة بيجمع اختلافات الكتابة واللغة في سلة
          واحدة (كتافلام/كاتافلام/Cataflam = ktflm)، فالسلة مش بتفصل اللي
          قاعدة التجميع الجديدة هتجمعه. السلة على نتايج البحث بس، مش الشيت كله. */
-      var brandWord = String(sig.core).split(' ')[0] || sig.core;
+      /* V.349: العلامة متخطية الشركة/الشكل/الرقم في الأول، زي groupSameName */
+      var brandWord = brandWordOf(it.name) || String(sig.core).split(' ')[0] || sig.core;
       var base = 's:' + (P.translitPhon(canonBrand(brandWord)) || canonBrand(brandWord));
       if (!byBase[base]) byBase[base] = [];
       byBase[base].push(it);
