@@ -1403,7 +1403,8 @@
     ['بروفين فلو', 'brufen flu'], ['بانادول اكسترا', 'panadol extra'],
     ['كلاريتين', 'claritine'], ['زيرتك', 'zyrtec'], ['فنتولين', 'ventolin'],
     ['لوسك', 'losec'], ['انتودين', 'antodine'], ['سبازمو', 'spasmo'],
-    ['ديكلوفين', 'diclofen'], ['سيفوتاكس', 'cefotax'], ['اموكسان', 'amoxan']
+    ['ديكلوفين', 'diclofen'], ['سيفوتاكس', 'cefotax'], ['اموكسان', 'amoxan'],
+    ['فورت', 'forte'], ['اكسترا', 'extra']
   ];
   var ALIAS_AR2EN = {};
   var ALIAS_EN2AR = {};
@@ -1479,6 +1480,7 @@
     'جل': 'gel', 'gel': 'gel',
     'فوار': 'eff', 'eff': 'eff',
     'بخاخ': 'spray', 'spray': 'spray',
+    'محلول': 'sol', 'solution': 'sol', 'sol': 'sol',
     'لبوسه': 'supp',
     /* اختصارات شايعة في شيتات المخازن */
     'ق': 'tab', 'قر': 'tab', 'اقر': 'tab', 'ت': 'tab',
@@ -1654,8 +1656,25 @@
   function concSame(a, b) {
     var A = concVals(attrsOf(a).conc);
     var B = concVals(attrsOf(b).conc);
-    if (!A.length || !B.length) return true;
-    for (var i = 0; i < A.length; i++) { if (B.indexOf(A[i]) < 0) return false; }
+    if (A.length && B.length) {
+      for (var i = 0; i < A.length; i++) { if (B.indexOf(A[i]) < 0) return false; }
+      return true;
+    }
+    if (A.length) return true;   /* الصنف ناقص التركيز = مش معروف، مش مختلف */
+    if (!B.length) return true;
+    /* السؤال فيه رقم من غير وحدة («بروفين 400») والصنف تركيزه مكتوب بوحدة:
+       الرقم ده تركيز مقصود، فلازم يطابق تركيز الصنف (أو يكون عدد العبوة
+       المذكور في اسم الصنف، أو 1 = 1 جم = 1000 مجم). غير كده تركيز مختلف. */
+    var bare = (normalize(canonName(a)).match(/[0-9]+(?:[.][0-9]+)?/g) || []).map(Number);
+    if (!bare.length) return true;
+    var bNums = (normalize(canonName(b)).match(/[0-9]+(?:[.][0-9]+)?/g) || []).map(Number);
+    for (var j = 0; j < bare.length; j++) {
+      var x = bare[j];
+      if (B.indexOf(String(x)) >= 0) continue;
+      if (B.indexOf(String(x * 1000)) >= 0) continue;
+      if (bNums.indexOf(x) >= 0) continue;
+      return false;
+    }
     return true;
   }
 

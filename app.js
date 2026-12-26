@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.20.120';
-  var APP_EDITS = 225;
+  var APP_VERSION = '2.20.121';
+  var APP_EDITS = 226;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -2637,6 +2637,78 @@
     return false;
   }
 
+  /* قلب الاسم (العلامة + أي كلمة وصفية زي فورت/اكسترا) لازم يتطابق كلمة كلمة:
+     كلمة زيادة في الصنف = خط تاني من نفس العلامة، مش نفس الصنف.
+     المقارنة صوتية عشان العربي يطابق اللاتيني وغلطة حرف واحد تعدّي. */
+  function coreWordsMatch(aName, bName) {
+    var aCore = String((P.signatureOf(aName || '') || {}).core || '').trim();
+    var bCore = String((P.signatureOf(bName || '') || {}).core || '').trim();
+    if (!aCore || !bCore) return false;
+    var aw = aCore.split(' ').filter(function (w) { return !!w; });
+    var bw = bCore.split(' ').filter(function (w) { return !!w; });
+    if (aw.length !== bw.length) return false;
+    function mk(w) {
+      return { raw: w, sk: P.translitSkeleton(w), soft: P.translitSoft(w), phon: P.translitPhon(w) };
+    }
+    for (var i = 0; i < aw.length; i++) {
+      var forms = [aw[i]].concat(P.aliasForms(aw[i]));
+      var hit = false;
+      for (var f = 0; f < forms.length && !hit; f++) {
+        if (wordMatches(mk(forms[f]), mk(bw[i]))) hit = true;
+      }
+      if (!hit) return false;
+    }
+    return true;
+  }
+
+  /* مطابقة اسم طلبية بصنف: نفس القلب، وشكل وتركيز متوافقين.
+     الصنف الناقص التركيز يعدّي كمرشح (مش معروف)، والتركيز المختلف ممنوع. */
+  function orderNameMatch(query, itemName) {
+    if (!P.concSame(query, itemName)) return false;
+    if (!P.formSame(query, itemName)) return false;
+    if (!coreWordsMatch(query, itemName)) return false;
+    /* لو السؤال فيه شكل، أي رقم زيادة عن التركيز ده عدد عبوة ولازم يطابق */
+    var qa = P.attrsOf(query);
+    if (qa.forms && qa.forms.length) {
+      var qConc = P.concVals(qa.conc).map(Number);
+      var qVals = numsParts(query).vals.map(Number);
+      var iVals = numsParts(itemName).vals.map(Number);
+      for (var i = 0; i < qVals.length; i++) {
+        if (qConc.indexOf(qVals[i]) >= 0) continue;
+        if (iVals.indexOf(qVals[i]) < 0) return false;
+      }
+    }
+    return true;
+  }
+
+  /* نفس الصنف في جدول المقارنة؟ نفس القلب، شكل مش متعارض (الناقص يعدّي)،
+     تركيز متوافق في الاتجاهين، والأرقام تتطابق أو الفرق تركيز مذكور بوحدة.
+     حجم الإزازة (مل زيادة عن تركيز مجم/مل) مش بيفرّق الصف، لكن عدد العبوة بيفرّق. */
+  function groupSameName(aName, bName) {
+    if (!coreWordsMatch(aName, bName)) return false;
+    if (!P.formSame(aName, bName)) return false;
+    if (!P.concSame(aName, bName) || !P.concSame(bName, aName)) return false;
+    function stripBottle(name) {
+      var np = numsParts(name);
+      var conc = P.concVals(P.attrsOf(name).conc);
+      var vals = np.vals.filter(function (v) {
+        return !(np.unitOf && np.unitOf[v] === 'ml' && conc.indexOf(v) < 0);
+      });
+      return { vals: vals, units: np.units };
+    }
+    var a = stripBottle(aName), b = stripBottle(bName);
+    var small = a.vals.length <= b.vals.length ? a : b;
+    var large = a.vals.length <= b.vals.length ? b : a;
+    for (var i = 0; i < small.vals.length; i++) {
+      if (large.vals.indexOf(small.vals[i]) === -1) return false;
+    }
+    for (var j = 0; j < large.vals.length; j++) {
+      if (small.vals.indexOf(large.vals[j]) !== -1) continue;
+      if (!large.units[large.vals[j]]) return false;
+    }
+    return true;
+  }
+
   /* ===== V.295: قاعدة زياد — التخصيص بيضيّق النتيجة وميوسّعهاش ===== */
   function querySpec(raw) {
     var sig = P.signatureOf(raw) || {};
@@ -2645,7 +2717,12 @@
     var nums = (String(raw).match(/[0-9]+(?:[.][0-9]+)?/g) || []).map(Number);
     var unitNums = [];
     var re = /([0-9]+(?:[.][0-9]+)?)\s*(%|ملجم|مجم|مج|جرام|جم|مل|mcg|mg|ml|gm|g)/g, m;
-    while ((m = re.exec(String(raw)))) unitNums.push(Number(m[1]));
+    while ((m = re.exec(String(raw)))) {
+      var v = Number(m[1]);
+      /* الجرام يتحوّل لمجم عشان «1 جم» تطابق صنف مكتوب «1000 مجم» */
+      if (m[2] === 'جم' || m[2] === 'جرام' || m[2] === 'g' || m[2] === 'gm') v = v * 1000;
+      unitNums.push(v);
+    }
     var concNums = unitNums.length ? unitNums : (nums.length === 1 ? nums.slice() : []);
     return {
       core: core,
@@ -2667,15 +2744,21 @@
     if (!spec || !spec.coreSk) return true;
     /* V.338: بنقارن هيكل كلمات اسم الصنف — الشيت بيلزق الرقم في الاسم
        فـ signatureOf.core بيرجع فاضي، والمقارنة الحرفية كانت بترفض الصنف الصح. */
-    var itemSk = P.skeletonOf(itemName).split(' ').filter(function (w) { return w; });
-    var hitName = false;
-    for (var wi = 0; wi < itemSk.length && !hitName; wi++) {
-      var w = itemSk[wi];
-      if (w === spec.coreSk) hitName = true;
-      else if (lev(w, spec.coreSk) <= 1) hitName = true;
-      else if (spec.coreSk.length >= 4 && w.length >= 4 && (w.indexOf(spec.coreSk) === 0 || spec.coreSk.indexOf(w) === 0)) hitName = true;
+    /* القلب لازم يتطابق كله: «بروفين فورت» مش «بروفين»، واللاتيني يطابق العربي صوتيًا */
+    var itemCore = String((P.signatureOf(itemName) || {}).core || '').trim();
+    if (spec.core && itemCore) {
+      if (!coreWordsMatch(spec.core, itemName)) return false;
+    } else {
+      var itemSk = P.skeletonOf(itemName).split(' ').filter(function (w) { return w; });
+      var hitName = false;
+      for (var wi = 0; wi < itemSk.length && !hitName; wi++) {
+        var w = itemSk[wi];
+        if (w === spec.coreSk) hitName = true;
+        else if (lev(w, spec.coreSk) <= 1) hitName = true;
+        else if (spec.coreSk.length >= 4 && w.length >= 4 && (w.indexOf(spec.coreSk) === 0 || spec.coreSk.indexOf(w) === 0)) hitName = true;
+      }
+      if (!hitName) return false;
     }
-    if (!hitName) return false;
     if (spec.forms && spec.forms.length) {
       var f = P.attrsOf(itemName).forms || [];
       if (!f.length) return false;
@@ -3194,17 +3277,23 @@
     var n = P.normalize(P.canonName(name));
     var vals = [];
     var units = {};
+    var unitOf = {};
     var re = /([0-9]+(?:[.][0-9]+)?)\s*(mg|mcg|ml|gm|g|جم|مجم|مل|iu)?/g;
     var m;
     while ((m = re.exec(n)) !== null) {
       var num = parseFloat(m[1]);
       if (!isFinite(num)) continue;
+      var u = m[2] || '';
+      /* الجرام يتحوّل لمجم: «1 جم» و«1000 مجم» نفس الرقم */
+      if (u === 'جم' || u === 'g' || u === 'gm') { num = num * 1000; u = 'mg'; }
+      else if (u === 'مجم') u = 'mg';
+      else if (u === 'مل') u = 'ml';
       var v = String(num);
       if (vals.indexOf(v) === -1) vals.push(v);
-      if (m[2]) units[v] = 1;
+      if (u) { units[v] = 1; unitOf[v] = u; }
     }
     vals.sort();
-    return { vals: vals, units: units };
+    return { vals: vals, units: units, unitOf: unitOf };
   }
 
   /* V.294: هل التحذير «تركيز مختلف» لازم يظهر؟
@@ -3292,7 +3381,9 @@
       itemsById[it.id] = it;
       var sig = P.signatureOf(it.name);
       if (!sig.core) return;
-      var base = 's:' + canonBrand(sig.core) + '|' + (sig.form || 'any');
+      /* التجميع بالقلب الصوتي بس — الشكل الناقص في شيت ما يفصلش الصف،
+         والشكل المتعارض بيتمنع جوه groupSameName */
+      var base = 's:' + (P.translitPhon(canonBrand(sig.core)) || canonBrand(sig.core));
       if (!byBase[base]) byBase[base] = [];
       byBase[base].push(it);
     });
@@ -3305,19 +3396,8 @@
       function find(x) { while (parent[x] !== x) { parent[x] = parent[parent[x]]; x = parent[x]; } return x; }
       function union(x, y) { var rx = find(x), ry = find(y); if (rx !== ry) parent[ry] = rx; }
       function subsetMerge(a, b) {
-        /* V.289: تركيزين مختلفين = صفين منفصلين دايمًا */
-        if (!P.concSame(a.it.name, b.it.name)) return false;
-        var A = a.np.vals, B = b.np.vals;
-        var small = A.length <= B.length ? A : B;
-        var large = A.length <= B.length ? B : A;
-        var largeItem = A.length <= B.length ? b : a;
-        for (var i = 0; i < small.length; i++) if (large.indexOf(small[i]) === -1) return false;
-        /* كل رقم زيادة لازم يكون مذكور بوحدة في الاسم الكبير */
-        for (var j = 0; j < large.length; j++) {
-          if (small.indexOf(large[j]) !== -1) continue;
-          if (!largeItem.np.units[large[j]]) return false;
-        }
-        return true;
+        /* V.289: تركيزين مختلفين = صفين منفصلين دايمًا — القاعدة كلها في groupSameName */
+        return groupSameName(a.it.name, b.it.name);
       }
       for (var i = 0; i < arr.length; i++) {
         for (var j = i + 1; j < arr.length; j++) {
@@ -4951,6 +5031,7 @@
               }
               if (d <= md) sc = 600 - d * 40;
             }
+            if (!sc && orderNameMatch(n, it.raw || it.n)) sc = 850;
             if (!sc) {
               var qp2 = queryParts(n);
               if (qp2.words.length && (!qp2.nums.length || qp2.nums.every(function (x) { return it.nums.indexOf(x) >= 0; }))) {
@@ -6475,6 +6556,9 @@
     lastRefresh.ver = ver || '';
     if (!vrefresh) return;
     vrefresh.classList.toggle('red', mode === 'new');
+    /* V.340: نقطة حمرا جنب ترس الإعدادات لما فيه تحديث جديد */
+    var gear = document.getElementById('set-btn');
+    if (gear) gear.classList.toggle('has-update', mode === 'new');
     vrefresh.classList.toggle('busy', mode === 'busy');
     vrefresh.classList.toggle('unknown', mode === 'unknown');
     var t = document.getElementById('vrefresh-txt');

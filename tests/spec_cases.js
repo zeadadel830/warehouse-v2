@@ -8,7 +8,7 @@ new Function('window', fs.readFileSync(path.join(CUR, 'parse.js'), 'utf8'))(win)
 const P = win.WHParse;
 const appSrc = fs.readFileSync(path.join(CUR, 'app.js'), 'utf8');
 function ex(n) { const i = appSrc.indexOf('function ' + n + '('); if (i < 0) return null; let j = appSrc.indexOf('{', i), d = 0; for (let k = j; k < appSrc.length; k++) { const c = appSrc[k]; if (c === '{') d++; else if (c === '}') { d--; if (!d) return appSrc.slice(i, k + 1); } } return null; }
-const parts = ['querySpec', 'concNumsOf', 'specMatch'].map(ex);
+const parts = ['lev', 'phonMatches', 'wordMatches', 'coreWordsMatch', 'querySpec', 'concNumsOf', 'specMatch'].map(ex);
 if (parts.some(x => !x)) { console.log('SKIP: القاعدة الصارمة مش موجودة في النسخة دي'); process.exit(2); }
 const M = new Function('P', parts.join('\n') + ';return {querySpec:querySpec,specMatch:specMatch,concNumsOf:concNumsOf};')(P);
 

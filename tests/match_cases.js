@@ -21,7 +21,7 @@ function extractFn(name) {
   }
   return null;
 }
-const names = ['numsParts', 'queryParts', 'maxDistFor', 'lev', 'strictSameName'];
+const names = ['numsParts', 'queryParts', 'maxDistFor', 'lev', 'phonMatches', 'wordMatches', 'coreWordsMatch', 'orderNameMatch', 'groupSameName', 'strictSameName'];
 let src = '';
 for (const n of names) { const f = extractFn(n); if (f) src += f + '\n'; }
 const stubs = `
@@ -29,7 +29,7 @@ var state = { dict: { byAr: {}, byEn: {} } };
 function canonBrand(b){ return b; }
 `;
 const mod = new Function('P', 'console', stubs + src +
-  ';return {numsParts:numsParts,queryParts:queryParts,maxDistFor:maxDistFor,lev:lev,strictSameName:strictSameName};')(P, console);
+  ';return {numsParts:numsParts,queryParts:queryParts,maxDistFor:maxDistFor,lev:lev,orderNameMatch:orderNameMatch,groupSameName:groupSameName,strictSameName:strictSameName};')(P, console);
 
 // نفس منطق filterByNumbers (بدون التخزين)
 function searchKeep(query, itemName) {
@@ -41,42 +41,14 @@ function searchKeep(query, itemName) {
   return qp.nums.every(x => ns.indexOf(x) >= 0);
 }
 
-// نفس منطق subsetMerge في paintCompare
-function subsetMerge(a, b) {
-  const A = a.np.vals, B = b.np.vals;
-  const small = A.length <= B.length ? A : B;
-  const large = A.length <= B.length ? B : A;
-  const largeItem = A.length <= B.length ? b : a;
-  for (let i = 0; i < small.length; i++) if (large.indexOf(small[i]) === -1) return false;
-  for (let j = 0; j < large.length; j++) {
-    if (small.indexOf(large[j]) !== -1) continue;
-    if (!largeItem.np.units[large[j]]) return false;
-  }
-  return true;
-}
+// التجميع الفعلي في paintCompare: groupSameName من app.js
 function sameRow(aName, bName) {
-  const sa = P.signatureOf(aName), sb = P.signatureOf(bName);
-  if (!sa.core || !sb.core) return false;
-  const baseA = 's:' + sa.core + '|' + (sa.form || 'any');
-  const baseB = 's:' + sb.core + '|' + (sb.form || 'any');
-  if (baseA !== baseB) return false;
-  return subsetMerge({ np: mod.numsParts(aName) }, { np: mod.numsParts(bName) });
+  return mod.groupSameName(aName, bName);
 }
 
-// مطابقة الطلبية الفعلية: نفس منطق matchScannedNames (مسافة تعديل + سماحية)
+// مطابقة الطلبية الفعلية: orderNameMatch من app.js (قلب الاسم + تركيز + شكل)
 function orderMatch(query, itemName) {
-  if (typeof P.concSame === 'function') {
-    if (!P.concSame(query, itemName)) return false;
-  }
-  if (typeof P.formSame === 'function') {
-    if (!P.formSame(query, itemName)) return false;
-  }
-  const a = P.normalize(P.canonName(query));
-  const b = P.normalize(P.canonName(itemName));
-  if (!a || !b) return false;
-  if (b.indexOf(a) >= 0) return true;
-  const md = mod.maxDistFor(a.length);
-  return mod.lev(a, b, md) <= md;
+  return mod.orderNameMatch(query, itemName);
 }
 
 const cases = [

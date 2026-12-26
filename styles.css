@@ -31,6 +31,14 @@ body {
   box-shadow: 0 1px 3px rgba(0,0,0,.06);
 }
 .set-btn:active { background: #eef2ee; }
+/* V.340: نقطة حمرا على ترس الإعدادات لما فيه تحديث جديد */
+.set-btn { position: relative; }
+.set-btn.has-update::after {
+  content: ''; position: absolute; top: -3px; inset-inline-end: -3px;
+  width: 11px; height: 11px; border-radius: 50%;
+  background: #e5484d; border: 2px solid #fff;
+}
+html.dark .set-btn.has-update::after { border-color: #16211c; }
 html.dark .set-btn { background: #16211c; border-color: #2a3a33; color: #e7efec; }
 
 /* ---------- الهيدر ---------- */
