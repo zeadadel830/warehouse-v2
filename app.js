@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.20.126';
-  var APP_EDITS = 231;
+  var APP_VERSION = '2.20.127';
+  var APP_EDITS = 232;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -2453,6 +2453,27 @@
     return rest || nm || 'نسخة';
   }
 
+  /* V.346: كل صف مقارنة ياخد اسم الدواء مرقّم وتحته التركيز/الشكل،
+     مش أول صف في الكارت بس — «١- كتافلام / 50 مجم 20 قرص»،
+     «٢- كتافلام / 25 مجم 20 قرص»، «٣- كتافلام / 6 امبول» */
+  function compareRowLabelHtml(cardName, variantLabel, rowNo) {
+    var label = '<div class="mx-drug"><span class="mx-no-num">' + arNum(rowNo) + '- </span>' + esc(cardName) + '</div>';
+    var vl = String(variantLabel || '').trim();
+    if (vl) label += '<div class="mx-form">' + esc(vl) + '</div>';
+    return label;
+  }
+
+  /* V.346: الترقيم على الصفوف كلها مش الكروت، فبنحسب صفوف الكروت اللي قبل
+     الصفحة المعروضة عشان الترقيم يكمّل صح مع زرار «زوّد أصناف» */
+  function compareRowsBefore(cards, upto) {
+    var n = 0;
+    for (var i = 0; i < upto && i < cards.length; i++) {
+      var c = cards[i];
+      n += (c.variants && c.variants.length) ? c.variants.length : (c.active ? 1 : 0);
+    }
+    return n;
+  }
+
   function renderCompare() {
     setTopChip('');
     main.innerHTML =
@@ -4235,9 +4256,9 @@
     }
 
     var html = '';
-    var rowNo = from;
+    /* V.346: رقم لكل صف (تركيز/شكل)، بيكمّل عبر الصفحات */
+    var rowNo = compareRowsBefore(list, from);
     for (var i = from; i < to; i++) {
-      rowNo++;
       var card = list[i];
       var vars = (card.variants && card.variants.length) ? card.variants
         : (card.active ? [card.active] : []);
@@ -4249,12 +4270,8 @@
           if (!it0 || typeof it0.discount !== 'number') return;
           if (rowMax === null || it0.discount > rowMax) rowMax = it0.discount;
         });
-        var label = '';
-        if (vi === 0) {
-          label = '<div class="mx-drug"><span class="mx-no-num">' + arNum(rowNo) + '- </span>' + esc(card.name) + '</div>';
-        }
-        var vl = String(g.variantLabel || '').trim();
-        if (vl) label += '<div class="mx-form">' + esc(vl) + '</div>';
+        rowNo++;
+        var label = compareRowLabelHtml(card.name, g.variantLabel, rowNo);
         html += '<tr><td class="mx-label">' + label + '</td>';
         mainCols.forEach(function (wid) { html += cellHtml(g, wid, rowMax); });
         html += extraCellHtml(g, rowMax);

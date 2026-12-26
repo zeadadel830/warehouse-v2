@@ -21,7 +21,7 @@ function extractFn(name) {
   }
   return null;
 }
-const names = ['numsParts', 'queryParts', 'maxDistFor', 'lev', 'phonMatches', 'wordMatches', 'coreWordsMatch', 'orderNameMatch', 'groupSameName', 'strictSameName', 'cardKeyOf', 'variantLabelOf'];
+const names = ['esc', 'fmtInt', 'arNum', 'numsParts', 'queryParts', 'maxDistFor', 'lev', 'phonMatches', 'wordMatches', 'coreWordsMatch', 'orderNameMatch', 'groupSameName', 'strictSameName', 'cardKeyOf', 'variantLabelOf', 'compareRowLabelHtml', 'compareRowsBefore'];
 let src = '';
 for (const n of names) { const f = extractFn(n); if (f) src += f + '\n'; }
 const stubs = `
@@ -29,7 +29,7 @@ var state = { dict: { byAr: {}, byEn: {} } };
 function canonBrand(b){ return b; }
 `;
 const mod = new Function('P', 'console', stubs + src +
-  ';return {numsParts:numsParts,queryParts:queryParts,maxDistFor:maxDistFor,lev:lev,orderNameMatch:orderNameMatch,groupSameName:groupSameName,strictSameName:strictSameName,cardKeyOf:cardKeyOf,variantLabelOf:variantLabelOf};')(P, console);
+  ';return {numsParts:numsParts,queryParts:queryParts,maxDistFor:maxDistFor,lev:lev,orderNameMatch:orderNameMatch,groupSameName:groupSameName,strictSameName:strictSameName,cardKeyOf:cardKeyOf,variantLabelOf:variantLabelOf,compareRowLabelHtml:compareRowLabelHtml,compareRowsBefore:compareRowsBefore};')(P, console);
 
 // نفس منطق filterByNumbers (بدون التخزين)
 function searchKeep(query, itemName) {
@@ -188,7 +188,19 @@ for (const [desc, kind, q, item, expected] of cases) {
 const extra = [
   ['كارت واحد لعنقودين', mod.cardKeyOf({ key: 's:ktflm#0' }) === mod.cardKeyOf({ key: 's:ktflm#3' })],
   ['عنوان فرعي علامة ملزوقة', mod.variantLabelOf({ displayName: 'كتافلام50 مجم 20 ق' }, 'كتافلام') === '50 مجم 20 ق'],
-  ['عنوان فرعي عادي', mod.variantLabelOf({ displayName: 'كتافلام 50 مجم 20 قرص' }, 'كتافلام') === '50 مجم 20 قرص']
+  ['عنوان فرعي عادي', mod.variantLabelOf({ displayName: 'كتافلام 50 مجم 20 قرص' }, 'كتافلام') === '50 مجم 20 قرص'],
+  // V.346: كل صف مقارنة اسمه مرقّم وتحته التركيز/الشكل، مش أول صف بس
+  ['صف ١ اسم وتركيز', mod.compareRowLabelHtml('كتافلام', '50 مجم 20 قرص', 1) ===
+    '<div class="mx-drug"><span class="mx-no-num">١- </span>كتافلام</div><div class="mx-form">50 مجم 20 قرص</div>'],
+  ['صف ٢ اسم وتركيز', mod.compareRowLabelHtml('كتافلام', '25 مجم 20 قرص', 2) ===
+    '<div class="mx-drug"><span class="mx-no-num">٢- </span>كتافلام</div><div class="mx-form">25 مجم 20 قرص</div>'],
+  ['صف ٣ اسم وشكل', mod.compareRowLabelHtml('كتافلام', '6 امبول', 3) ===
+    '<div class="mx-drug"><span class="mx-no-num">٣- </span>كتافلام</div><div class="mx-form">6 امبول</div>'],
+  ['صف من غير عنوان فرعي', mod.compareRowLabelHtml('بروفين', '', 1) ===
+    '<div class="mx-drug"><span class="mx-no-num">١- </span>بروفين</div>'],
+  ['ترقيم بيكمّل بعد كارت ٣ صفوف', mod.compareRowsBefore(
+    [{ variants: [1, 2, 3] }, { variants: [1] }, { active: {} }], 1) === 3],
+  ['ترقيم من الأول صفر', mod.compareRowsBefore([{ variants: [1, 2] }], 0) === 0]
 ];
 for (const [desc, ok] of extra) {
   results.push({ desc, kind: 'تجميع', q: '', item: '', expected: true, got: ok, ok });
