@@ -135,7 +135,7 @@
     }
     if (!S.user) {
       /* مفيش زرار جوجل للعامة:
-         - صاحب الأداة: بعد الإيماءة المخفية (٥ دوسات على رقم النسخة)
+         - صاحب الأداة: من لينك المالك (?owner=1) بس
          - عميل مفعّل ترخيصه على الجهاز: «اربط حساب جوجل للمزامنة»
          - أي حد تاني: مفيش زرار خالص */
       var licensed = false;
@@ -187,28 +187,6 @@
     if (o) o.addEventListener('click', signOut);
     var la = document.getElementById('lic-admin-btn');
     if (la) la.addEventListener('click', openLicAdmin);
-  }
-
-  /* إيماءة مخفية: ٥ دوسات ورا بعض على رقم النسخة (V.xxx) بتظهر زرار دخول صاحب الأداة */
-  var GESTURE_TAPS = 0;
-  var GESTURE_LAST = 0;
-  function bindOwnerGesture() {
-    var vb = document.getElementById('vbadge');
-    if (!vb || vb.getAttribute('data-gesture') === '1') return;
-    vb.setAttribute('data-gesture', '1');
-    vb.style.cursor = 'pointer';
-    vb.addEventListener('click', function () {
-      var now = Date.now();
-      if (now - GESTURE_LAST > 3000) GESTURE_TAPS = 0;
-      GESTURE_LAST = now;
-      GESTURE_TAPS++;
-      if (GESTURE_TAPS >= 5) {
-        GESTURE_TAPS = 0;
-        S.ownerGesture = true;
-        try { sessionStorage.setItem('wh_owner_gesture', '1'); } catch (e) { void 0; }
-        paint();
-      }
-    });
   }
 
   function clock(t) {
@@ -1121,7 +1099,6 @@
   var OWNER_MODE = /(?:[?&#])owner=1(?:&|#|$)/.test(String(location.search || '') + String(location.hash || ''));
   var EM_PW = ''; /* الباسورد المكتوب — عشان ما يتمسحش لما الشريط يعيد الرسم */
   var SUPPORT_WA = '201091555008'; /* رقم التواصل للدعم — للتواصل بس، مش صلاحية */
-  var OWNER_PHONE = '01091555008'; /* رقم صاحب الأداة — بياخد طريق دخول المالك بدل ما يقف */
   var LIC_KEY = 'lic_v1';
   var DEV_KEY = 'dev_id_v1';
   var LIC_DAYS = 7;
@@ -1161,6 +1138,39 @@
     try { localStorage.removeItem(LIC_KEY); } catch (e) { void e; }
   }
   function licPhone() { var c = licCacheGet(); return c ? c.phone : ''; }
+  /* V.348: تفعيل قفل الترخيص فعليًا. القرار دالة نقية عشان تتختبر لوحدها:
+     مالك → يدخل. مستند مفعّل ونفس الجهاز (أو جهاز لسه ما اتربطش) → يدخل ويربط.
+     مفيش مستند/موقوف/جهاز تاني → يقف. أوفلاين: كاش آخر تحقق ناجح أقل من
+     LIC_DAYS (٧ أيام) → يدخل، أقدم من كده → لازم تحقق أونلاين. */
+  function licDecide(o) {
+    o = o || {};
+    if (o.owner) return { allow: true, state: 'owner', bind: false };
+    if (o.docState === 'ok') {
+      if (o.docActive === false) return { allow: false, state: 'inactive', bind: false };
+      if (o.docDevice && o.docDevice !== o.dev) return { allow: false, state: 'other', bind: false };
+      return { allow: true, state: 'ok', bind: !o.docDevice };
+    }
+    if (o.docState === 'missing') return { allow: false, state: 'missing', bind: false };
+    if (o.docState === 'denied') return { allow: false, state: 'denied', bind: false };
+    /* أوفلاين أو لسه مفيش تحقق أونلاين: مهلة الكاش بس */
+    if (o.cachePhone && o.cachePhone === o.phone && o.cacheTs &&
+        (o.now - o.cacheTs) < LIC_DAYS * 86400000) {
+      return { allow: true, state: 'grace', bind: false };
+    }
+    return { allow: false, state: o.docState === 'offline' ? 'offline' : 'ask', bind: false };
+  }
+  function licCacheFresh(phone) {
+    var c = licCacheGet();
+    return !!(c && c.phone === phone && c.ts && (Date.now() - c.ts) < LIC_DAYS * 86400000);
+  }
+  function licGenCode() {
+    var abc = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789', out = '';
+    var buf = new Uint8Array(8);
+    if (window.crypto && window.crypto.getRandomValues) window.crypto.getRandomValues(buf);
+    else for (var i = 0; i < 8; i++) buf[i] = Math.floor(Math.random() * 256);
+    for (var j = 0; j < 8; j++) out += abc[buf[j] % abc.length];
+    return out;
+  }
   /* المالك بقى من مستند admins/{uid} في السيرفر. القواعد هي اللي بتحمي فعليًا،
      والفحص ده للواجهة بس. لو المستند لسه مااتعملش، بنعتمد على حساب جوجل الموثق (bootstrap مؤقت). */
   /* المالك الحقيقي بس (بالإيميل) — زرار التشخيص بيظهر له هو بس */
@@ -1229,7 +1239,7 @@
     return '';
   }
 
-  /* دخول صاحب الأداة بالإيميل والباسورد جوه شاشة الترخيص (لينك المالك أو ٥ دوسات على 📱) */
+  /* دخول صاحب الأداة بالإيميل والباسورد جوه شاشة الترخيص (لينك المالك ?owner=1 بس) */
   function licOwnerForm() {
     licCard('<div class="lic-ico">🔑</div>' +
       '<h2>دخول صاحب الأداة</h2>' +
@@ -1314,14 +1324,10 @@
 
   /* شاشة إدخال الرقم / شاشة القفل */
   function licPaint(state, msg) {
-    if (OWNER_MODE) {
-      /* لينك المالك: مفيش شاشة ترخيص خالص */
-      if (state === 'ok') {
-        var og = document.getElementById('lic-gate');
-        if (og && og.parentNode) og.parentNode.removeChild(og);
-      }
-      return;
-    }
+    /* V.348: لينك المالك (?owner=1) ما بقاش يعدّي من غير دخول — كان ثغرة:
+       أي حد معاه اللينك يستخدم الأداة من غير ترخيص. البوابة بتتشال بس
+       لما صاحب الأداة يسجّل دخوله فعلًا (state==='ok' من مسار المالك). */
+    if (OWNER_MODE && state !== 'ok' && !isOwnerUser()) { licOwnerForm(); return; }
     if (state === 'ok') {
       var old = document.getElementById('lic-gate');
       if (old && old.parentNode) old.parentNode.removeChild(old);
@@ -1330,12 +1336,14 @@
     var ph = licPhone() || LAST_PHONE;
 
     if (state === 'ask') {
+      if (msg) setTimeout(function () { var r0 = document.getElementById('lic-res'); if (r0) r0.textContent = msg; }, 0);
       licCard('<div class="lic-ico">📱</div>' +
-        '<h2>ادخل برقم موبايلك</h2>' +
-        '<p>اكتب رقم الموبايل بتاعك ودوس دخول.</p>' +
-        '<input class="input plain" id="lic-phone" inputmode="tel" placeholder="01xxxxxxxxx" autocomplete="off" />' +
+        '<h2>تفعيل التطبيق</h2>' +
+        '<p>اكتب رقم موبايلك وكود التفعيل اللي وصلك من صاحب التطبيق.</p>' +
+        '<input class="input plain" id="lic-phone" inputmode="tel" placeholder="01xxxxxxxxx" autocomplete="off" value="' + esc(ph) + '" />' +
+        '<input class="input plain" id="lic-code" placeholder="كود التفعيل" autocomplete="off" style="margin-top:8px;text-transform:uppercase" />' +
         '<div id="lic-res" class="small muted" style="min-height:18px"></div>' +
-        '<button class="lic-btn" id="lic-go" type="button">دخول</button>' +
+        '<button class="lic-btn" id="lic-go" type="button">تفعيل ودخول</button>' +
         '<a class="lic-btn wa" id="lic-wa" href="' + waHref(ph) + '" target="_blank" rel="noopener" ' +
           'style="display:block;text-align:center;text-decoration:none;background:#25d366;color:#fff;line-height:1.6">تواصل مع مصمم التطبيق</a>');
       var inp = document.getElementById('lic-phone');
@@ -1343,23 +1351,11 @@
       function go() {
         var v = normPhone(inp.value);
         if (v.length < 9) { res.textContent = 'اكتب رقم صح.'; return; }
-        res.textContent = 'بنتأكد من الرقم…';
-        licCheck(v);
+        var cd = document.getElementById('lic-code');
+        res.textContent = 'بنتأكد من التفعيل…';
+        licCheck(v, cd ? String(cd.value || '').trim().toUpperCase() : '');
       }
       document.getElementById('lic-go').addEventListener('click', go);
-      /* ٥ دوسات على أيقونة 📱 = طريق احتياطي لدخول صاحب الأداة (مفيش زرار ظاهر) */
-      var ic = document.querySelector('#lic-gate .lic-ico');
-      if (ic) {
-        var taps = 0, lastTap = 0;
-        ic.style.cursor = 'pointer';
-        ic.addEventListener('click', function () {
-          var t = Date.now();
-          if (t - lastTap > 3000) taps = 0;
-          lastTap = t;
-          taps++;
-          if (taps >= 5) { taps = 0; licOwnerForm(); }
-        });
-      }
       inp.addEventListener('keydown', function (e) { if (e.key === 'Enter') go(); });
       try { inp.focus(); } catch (e) { void e; }
       return;
@@ -1376,18 +1372,7 @@
       '<button class="lic-btn" id="lic-retry" type="button">حاول تاني</button>' +
       '<a class="lic-btn wa" id="lic-wa" href="' + waHref(ph) + '" target="_blank" rel="noopener" ' +
         'style="display:block;text-align:center;text-decoration:none;background:#25d366;color:#fff;line-height:1.6">تواصل مع مصمم التطبيق</a>' +
-      '<button class="lic-btn ghost" id="lic-out" type="button">خروج من الحساب</button>' +
-      (normPhone(ph) === OWNER_PHONE
-        ? '<button class="lic-btn" id="lic-own-open" type="button" style="background:#0f6b5a">دخول صاحب الأداة</button>'
-        : ''));
-    /* V.320: رقم صاحب الأداة ما يقفش على شاشة «مش مفعّل» — يفتحله دخول المالك
-       (إيميل وباسورد) بدل ما يتقفل بره أداته على جهاز جديد */
-    var ownOpen = document.getElementById('lic-own-open');
-    if (ownOpen) ownOpen.addEventListener('click', function () {
-      /* V.323: لو الجلسة موجودة (دخل قبل كده) → يدخل على طول من غير أي سؤال */
-      if (isOwnerUser() || (S.user && isOwnerEmail())) { licPaint('ok'); paint(); return; }
-      licOwnerForm();
-    });
+      '<button class="lic-btn ghost" id="lic-out" type="button">خروج من الحساب</button>');
     var r = document.getElementById('lic-retry');
     if (r) r.addEventListener('click', function () {
       setStatus('busy', 'بنراجع التفعيل…');
@@ -1400,58 +1385,79 @@
     });
   }
 
-  /* V.319: الدخول برقم الموبايل بس — مفيش كود تفعيل.
-     التحقق: الترخيص المحفوظ على الجهاز (أوفلاين) → سيرفر الترخيص لو متظبط → قراءة
-     licenses/{phone} لما يكون في حساب → وإلا رسالة «الرقم ده مش مفعّل». */
-  function licCheck(phone) {
+  /* V.348: قفل الترخيص مفعّل. المسار: جلسة (مجهولة لو مفيش حساب) → قراءة
+     licenses/{phone} (القواعد بتسمح لصاحب المستند المربوط بس) → لو القراءة
+     اترفضت ومع العميل كود التفعيل، الربط الأول بيتم بـbindProof زي ما القواعد
+     مصممة: الكود الصحيح يربط uid+deviceId مرة واحدة، وبعدها القراءة تشتغل.
+     الكاش المحلي مهلة أوفلاين ٧ أيام من آخر تحقق ناجح أونلاين، مش دخول أبدي. */
+  var LIC_BUSY = false;
+  function licCheck(phone, code) {
     var p = normPhone(phone);
     LAST_PHONE = p || '';
-    if (!p) { licPaint('ask'); return Promise.resolve(false); }
-    if (isOwnerUser()) {
-      licCacheSet(p); licPaint('ok'); paint(); return Promise.resolve(true);
+    if (isOwnerUser()) { licPaint('ok'); paint(); return Promise.resolve(true); }
+    if (!p) {
+      if (licCacheFresh(licPhone())) { licPaint('ok'); return Promise.resolve(true); }
+      licPaint('ask'); return Promise.resolve(false);
     }
     var dev = devId();
-    /* V.319: الرقم بس — مفيش كود. الترخيص المحفوظ على الجهاز بيفضل شغال أوفلاين */
-    if (!S.user) {
-      var cLoc = licCacheGet();
-      if (cLoc && cLoc.phone === p) { licPaint('ok'); paint(); return Promise.resolve(true); }
-      /* V.319: مفيش تحقق أونلاين من غير تسجيل دخول (قواعد Firestore مقفولة) —
-         بنقولها صريحة بدل ما ندخل بالشك */
-      licPaint('locked', 'الرقم ده مش مفعّل — كلم صاحب الأداة.');
-      return Promise.resolve(false);
+    var cache = licCacheGet() || {};
+    function offlineOrAsk() {
+      var d = licDecide({ docState: 'offline', phone: p, dev: dev,
+        cachePhone: cache.phone || '', cacheTs: cache.ts || 0, now: Date.now() });
+      if (d.allow) { licPaint('ok'); paint(); return true; }
+      licPaint('locked', 'محتاج نت مرة واحدة عشان نتأكد من التفعيل. جرّب تاني لما النت يرجع.');
+      return false;
     }
-    var ref = S.fs.collection('licenses').doc(p);
-    var me = (S.user && S.user.uid) ? S.user.uid : '';
-
-    function afterRead(snap) {
-      var d = snap && snap.exists ? (snap.data() || {}) : null;
-      if (!d) { licCacheClear(); licPaint('locked', 'الرقم ده مش مفعّل — كلم صاحب الأداة.'); return false; }
-      if (d.active === false) { licCacheClear(); licPaint('locked', 'الرقم ده موقوف — كلم صاحب الأداة.'); return false; }
-      var boundDev = String(d.deviceId || '');
-      if (boundDev && boundDev !== dev) { licPaint('other'); return false; }
-      licCacheSet(p); licPaint('ok'); paint();
-      if (!boundDev) {
-        ref.update({ deviceId: dev, lastSeen: Date.now() }).catch(function () { void 0; });
-      } else {
-        ref.update({ lastSeen: Date.now() }).catch(function () { void 0; });
+    if (!S.auth || !S.fs) return Promise.resolve(offlineOrAsk());
+    if (LIC_BUSY) return Promise.resolve(false);
+    LIC_BUSY = true;
+    var ensureUser = S.user ? Promise.resolve(S.user)
+      : S.auth.signInAnonymously().then(function (r) { S.user = r.user; return r.user; });
+    return ensureUser.then(function (user) {
+      var ref = S.fs.collection('licenses').doc(p);
+      function afterRead(snap) {
+        var d = snap && snap.exists ? (snap.data() || {}) : null;
+        var dec = licDecide({ docState: d ? 'ok' : 'missing', docActive: d ? d.active !== false : false,
+          docDevice: d ? String(d.deviceId || '') : '', dev: dev, phone: p,
+          cachePhone: cache.phone || '', cacheTs: cache.ts || 0, now: Date.now() });
+        if (!dec.allow) {
+          if (dec.state === 'other') licPaint('other');
+          else { licCacheClear(); licPaint('locked', dec.state === 'inactive'
+            ? 'الرقم ده موقوف — كلم صاحب التطبيق.' : 'الرقم ده مش مفعّل — كلم صاحب التطبيق.'); }
+          return false;
+        }
+        licCacheSet(p); licPaint('ok'); paint();
+        var upd = { lastSeen: Date.now() };
+        if (dec.bind) upd.deviceId = dev;
+        ref.update(upd).catch(function () { void 0; });
+        return true;
       }
-      return true;
-    }
-
-    return ref.get().then(afterRead).catch(function (e) {
+      return ref.get().then(afterRead).catch(function (e) {
+        var codeStr = String((e && (e.code || e.message)) || '');
+        if (/permission-denied|insufficient/i.test(codeStr)) {
+          /* مستند مش مربوط بالحساب ده: الربط الأول بكود التفعيل */
+          if (!code) {
+            licPaint('ask', 'اكتب كود التفعيل اللي وصلك من صاحب التطبيق.');
+            return false;
+          }
+          return ref.update({ uid: user.uid, bindProof: code, deviceId: dev, lastSeen: Date.now() })
+            .then(function () { return ref.get().then(afterRead); })
+            .catch(function () {
+              licPaint('locked', 'كود التفعيل مش صحيح أو الرقم مش مفعّل — كلم صاحب التطبيق.');
+              return false;
+            });
+        }
+        return offlineOrAsk();
+      });
+    }).catch(function (e) {
       var codeStr = String((e && (e.code || e.message)) || '');
-      if (/permission-denied|insufficient/i.test(codeStr)) {
-        /* V.319: مفيش كود ومفيش قراءة عامة — رسالة واضحة */
-        licPaint('locked', 'الرقم ده مش مفعّل — كلم صاحب الأداة.');
+      if (/operation-not-allowed/i.test(codeStr)) {
+        licPaint('locked', 'التفعيل مش جاهز من ناحية صاحب التطبيق لسه — كلمه على واتساب.');
         return false;
       }
-      var c = licCacheGet();
-      /* التطبيق محلي: الترخيص المحفوظ على الجهاز بيفضل شغال من غير نت */
-      var fresh = c && c.phone === p;
-      if (fresh) { licPaint('ok'); return true; }
-      licPaint('locked', 'محتاج نت عشان نتأكد من التفعيل. جرّب تاني لما النت يرجع.');
-      return false;
-    });
+      return offlineOrAsk();
+    }).then(function (v) { LIC_BUSY = false; return v; },
+            function () { LIC_BUSY = false; return false; });
   }
 
   /* شاشة إدارة التراخيص — لصاحب الأداة بس */
@@ -1533,10 +1539,12 @@
                 '<div class="muted" dir="ltr" style="text-align:right">' + esc(r.phone) + '</div>' +
                 '<div class="muted">آخر ظهور: ' + esc(seenLabel(r.seen)) + '</div>' +
                 '<div class="muted">' + (r.active ? 'مفعّل' : 'موقوف') + ' · جهاز: ' + esc(r.dev ? r.dev.slice(-6) : 'مش مربوط') + '</div>' +
+                '<div class="muted">كود التفعيل: ' + esc(r.code || 'مفيش — ولّد كود') + '</div>' +
               '</div>' +
               '<div style="display:flex;flex-direction:column;gap:6px">' +
                 '<button class="btn soft small" data-act="toggle" data-p="' + esc(r.phone) + '" data-a="' + (r.active ? '0' : '1') + '" type="button">' + (r.active ? 'إيقاف' : 'تفعيل') + '</button>' +
                 '<button class="btn soft small" data-act="unbind" data-p="' + esc(r.phone) + '" type="button">فك ربط الجهاز</button>' +
+                '<button class="btn soft small" data-act="code" data-p="' + esc(r.phone) + '" type="button">كود تفعيل جديد</button>' +
                 '<button class="btn soft small" data-act="del" data-p="' + esc(r.phone) + '" type="button">حذف</button>' +
               '</div>' +
             '</div></div>';
@@ -1548,12 +1556,15 @@
             if (act === 'del' && !window.confirm('تحذف ' + p + ' من التراخيص؟')) return;
             res.textContent = 'بننفذ…';
             var job;
-            if (act === 'unbind') job = S.fs.collection('licenses').doc(p).update({ deviceId: '' });
+            /* V.348: فك الربط بيمسح الجهاز والحساب المربوط وبيولّد كود جديد،
+               عشان العميل يفعّل على جهازه الجديد بالكود الجديد بس */
+            if (act === 'unbind') job = S.fs.collection('licenses').doc(p).update({ deviceId: '', uid: '', bindProof: '', code: licGenCode(), updatedAt: Date.now() });
+            else if (act === 'code') job = S.fs.collection('licenses').doc(p).update({ code: licGenCode(), updatedAt: Date.now() });
             else if (act === 'toggle') job = S.fs.collection('licenses').doc(p).update({ active: b.getAttribute('data-a') === '1', updatedAt: Date.now() });
             else job = S.fs.collection('licenses').doc(p).delete();
             job.then(function () {
               adminLog(act === 'del' ? 'lic-delete' : (act === 'unbind' ? 'lic-unbind' : 'lic-toggle'), p);
-              res.textContent = act === 'del' ? 'اتحذف: ' + p : (act === 'unbind' ? 'اتفك الربط: ' + p : 'اتغيّرت الحالة: ' + p);
+              res.textContent = act === 'del' ? 'اتحذف: ' + p : (act === 'unbind' ? 'اتفك الربط واتولّد كود جديد: ' + p : (act === 'code' ? 'اتولّد كود جديد: ' + p : 'اتغيّرت الحالة: ' + p));
               paintList();
             }).catch(function (e) { res.textContent = 'مش قادر: ' + msgOf(e); });
           });
@@ -1584,11 +1595,12 @@
       if (!nm) { res.textContent = 'اكتب اسم الصيدلية.'; return; }
       if (!p || p.length < 9) { res.textContent = 'اكتب رقم صح.'; return; }
       res.textContent = 'بنحفظ…';
-      /* V.319: مفيش كود تفعيل — الرقم يتضاف مفعّل على طول */
-      var payload = { name: nm, phone: p, active: true, updatedAt: Date.now() };
+      /* V.348: كل صيدلية جديدة بكود تفعيل — العميل بيكتبه مرة واحدة مع رقمه */
+      var newCode = licGenCode();
+      var payload = { name: nm, phone: p, active: true, code: newCode, deviceId: '', uid: '', updatedAt: Date.now() };
       S.fs.collection('licenses').doc(p).set(payload, { merge: true }).then(function () {
         adminLog('lic-add', p);
-        res.textContent = 'اتضافت: ' + nm + ' — ' + p;
+        res.textContent = 'اتضافت: ' + nm + ' — ' + p + ' · كود التفعيل: ' + newCode;
         form.style.display = 'none';
         wrap.querySelector('#lic-name').value = '';
         wrap.querySelector('#lic-phone2').value = '';
@@ -1632,10 +1644,16 @@
     /* V.301: مفيش شيتات على السحابة خلاص — بنفضّي أي علامات مزامنة قديمة */
     if (SHEETS_LOCAL) { try { S.pending = { push: {}, del: {} }; savePending(); } catch (e) {} }
     fillFooter();
-    try { S.ownerGesture = sessionStorage.getItem('wh_owner_gesture') === '1'; } catch (e) { S.ownerGesture = false; }
-    if (OWNER_MODE) { S.ownerGesture = true; try { sessionStorage.setItem('wh_owner_gesture', '1'); } catch (e) { void 0; } }
-    bindOwnerGesture();
-    if (!window.firebase || !window.firebase.initializeApp) { paint(); return; }
+    /* V.348: دخول صاحب الأداة من لينك المالك (?owner=1) بس — مفيش زرار ظاهر
+       ولا إيماءة مخفية في الواجهة العادية، ومفيش علامة بتتساب في الجلسة. */
+    S.ownerGesture = OWNER_MODE;
+    try { sessionStorage.removeItem('wh_owner_gesture'); } catch (e) { void 0; }
+    if (!window.firebase || !window.firebase.initializeApp) {
+      paint();
+      /* V.348: حتى لو مكتبة Firebase محمّلتش، البوابة شغالة بمهلة الكاش */
+      if (!licCacheFresh(licPhone())) licPaint('ask');
+      return;
+    }
     try {
       if (!window.firebase.apps || !window.firebase.apps.length) window.firebase.initializeApp(CFG);
       S.auth = window.firebase.auth();
@@ -1681,19 +1699,16 @@
 
     Promise.all([loadIndex(), loadPending()]).then(function () {
       paint();
-      /* V.304: ما نعرضش شاشة العميل قبل ما نعرف حالة الدخول — كانت بتظهر للمالك لحظة التحميل */
-      var authSeen = false;
-      setTimeout(function () {
-        if (!authSeen && !S.user && !isOwnerUser() && !OWNER_MODE && !licPhone()) licPaint('ask');
-      }, 3000);
-      if (OWNER_MODE) {
-        setTimeout(function () { if (!S.user) licOwnerForm(); }, 1200);
-      }
+      /* V.348: البوابة من أول لحظة — مفيش استخدام قبل التفعيل. الاستثناء:
+         كاش تحقق ناجح لسه في مهلة الـ٧ أيام (يدخل ويتحقق في الخلفية)،
+         أو جلسة صاحب الأداة اللي بتترجع وبتشيل البوابة لوحدها. */
+      if (OWNER_MODE) { if (!isOwnerUser()) licOwnerForm(); }
+      else if (!licCacheFresh(licPhone())) licPaint('ask');
       S.auth.onAuthStateChanged(function (user) {
-        try { authSeen = true; } catch (e) { void e; }
         S.user = user || null;
         /* V.303: مسح شيتات المالك من السحابة مرة واحدة — مع أي طريقة دخول (جوجل/إيميل/جلسة محفوظة) */
         if (user) { try { purgeOwnerCloudOnce(); } catch (e) { void 0; } }
+        if (user && user.isAnonymous) { licCheck(licPhone()); return; }
         if (user && !isOwnerEmail() && !licPhone()) {
           /* إيميل مش بتاع صاحب الأداة ومفيش ترخيص على الجهاز: رسالة واضحة (مش خروج —
              عشان لو ده عميل عنده كود تفعيل يقدر يفعّل بنفس الحساب) */
@@ -1806,11 +1821,6 @@
     purgeCloudSheets: purgeCloudSheets,
     start: start,
     signIn: signIn,
-    ownerGesture: function () {
-      S.ownerGesture = true;
-      try { sessionStorage.setItem('wh_owner_gesture', '1'); } catch (e) { void 0; }
-      paint();
-    },
     signOut: signOut,
     syncNow: syncNow,
     status: function () { return { status: S.status, msg: S.msg, user: S.user ? S.user.email : null, lastOk: S.lastOk, index: S.index }; }

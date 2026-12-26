@@ -25,7 +25,11 @@ service cloud.firestore {
       allow list: if isOwner();
       allow create, delete: if isOwner();
       allow update: if isOwner()
-        || (boundToMe() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['deviceId', 'lastSeen']))
+        /* V.348: صاحب الترخيص ما يقدرش ينقل الترخيص لجهاز تاني بنفسه —
+           deviceId بيتكتب بس لو فاضي (أول ربط)، وفك الربط للمالك بس */
+        || (boundToMe() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['deviceId', 'lastSeen'])
+            && (resource.data.get('deviceId', '') == ''
+                || request.resource.data.get('deviceId', '') == resource.data.get('deviceId', '')))
         || (unbound()
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['deviceId', 'lastSeen', 'uid', 'bindProof'])
             && request.resource.data.get('uid', '') == request.auth.uid
