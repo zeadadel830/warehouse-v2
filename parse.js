@@ -1482,6 +1482,10 @@
     'بخاخ': 'spray', 'spray': 'spray',
     'محلول': 'sol', 'solution': 'sol', 'sol': 'sol',
     'لبوسه': 'supp',
+    /* V.342: صيغ واختصارات شايعة في شيتات المخازن كانت ناقصة فبتفصل الصف */
+    'تاب': 'tab', 'tablets': 'tab', 'نقط': 'drop',
+    'امبولات': 'amp', 'فيالات': 'vial', 'بخاخه': 'spray',
+    'شرابات': 'syr', 'كريمات': 'cream', 'مراهم': 'oint', 'لبوسات': 'supp',
     /* اختصارات شايعة في شيتات المخازن */
     'ق': 'tab', 'قر': 'tab', 'اقر': 'tab', 'ت': 'tab',
     'ك': 'cap', 'كب': 'cap',
@@ -1494,10 +1498,15 @@
     'فواره': 'eff', 'اكياس': 'eff', 'كيس': 'eff'
   };
 
-  /* شكل الصنف من كلمة ممكن يكون ملزوق فيها رقم: «30قرص» أو «10كيس» */
-  function formOfToken(tok) {
+  /* شكل الصنف من كلمة ممكن يكون ملزوق فيها رقم: «30قرص» أو «10كيس».
+     V.342: الاختصار حرف واحد («ق» قرص، «ك» كبسول) مايتاخدش شكل إلا في مكان
+     العبوة بعد رقم («20 ق») — «فيتامين ك» الحرف فيها اسم مش شكل. */
+  function formOfToken(tok, prevTok) {
     if (!tok) return '';
-    if (FORM_MAP[tok]) return FORM_MAP[tok];
+    if (FORM_MAP[tok]) {
+      if (String(tok).length === 1 && !/[0-9]/.test(String(prevTok || ''))) return '';
+      return FORM_MAP[tok];
+    }
     var stripped = String(tok).replace(/[0-9٠-٩.]+/g, '');
     if (stripped && stripped !== tok && FORM_MAP[stripped]) return FORM_MAP[stripped];
     /* كلمة ملزوقة في آخرها الشكل: «30قرص» / «10كيس» */
@@ -1548,14 +1557,15 @@
         if (lead.length >= 2) coreWords.push(lead);
         break;
       }
-      if (formOfToken(t)) break;
-      if (t.length >= 2) coreWords.push(t);
+      if (formOfToken(t, tokens[i - 1])) break;
+      /* V.342: حرف واحد بعد الاسم جزء من الاسم («فيتامين ك» غير «فيتامين د») */
+      if (t.length >= 2 || (t.length === 1 && coreWords.length)) coreWords.push(t);
       if (coreWords.length >= 4) break;
     }
     var core = coreWords.join(' ');
     var forms = {};
-    tokens.forEach(function (t) {
-      var f = formOfToken(t);
+    tokens.forEach(function (t, ti) {
+      var f = formOfToken(t, tokens[ti - 1]);
       if (f) forms[f] = 1;
     });
     var formKeys = Object.keys(forms);
@@ -1633,7 +1643,7 @@
       pack = String(rest[r]);
       break;
     }
-    toks.forEach(function (x) { var f = formOfToken(x); if (f) forms[f] = 1; });
+    toks.forEach(function (x, xi) { var f = formOfToken(x, toks[xi - 1]); if (f) forms[f] = 1; });
     var fk = Object.keys(forms);
     if (concs.length > 2) concs = concs.slice(0, 2);
     return { conc: concs.join('/'), concG: concG, form: fk.length === 1 ? fk[0] : '', forms: fk, pack: pack };

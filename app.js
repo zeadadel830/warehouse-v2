@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.20.122';
-  var APP_EDITS = 227;
+  var APP_VERSION = '2.20.123';
+  var APP_EDITS = 228;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -2777,7 +2777,18 @@
       var np = numsParts(name);
       var conc = P.concVals(P.attrsOf(name).conc);
       var vals = np.vals.filter(function (v) {
-        return !(np.unitOf && np.unitOf[v] === 'ml' && conc.indexOf(v) < 0);
+        if (np.unitOf && np.unitOf[v] === 'ml' && conc.indexOf(v) < 0) return false;
+        /* V.342: عدد الشرايط يتجاهل بس لو العدد الكلي مكتوب وبيتقسم عليه
+           («2 شريط 20 ق» = «20 قرص») — من غير عدد كلي يفضل يفرّق الصف */
+        if (np.unitOf && np.unitOf[v] === 'strip') {
+          var sv = parseFloat(v);
+          var total = np.vals.some(function (o) {
+            var ov = parseFloat(o);
+            return o !== v && !np.unitOf[o] && ov > sv && ov % sv === 0;
+          });
+          if (total) return false;
+        }
+        return true;
       });
       return { vals: vals, units: np.units };
     }
@@ -3360,6 +3371,11 @@
   /* أرقام الاسم: القيم نفسها + هل الرقم ده مذكور بوحدة (تركيز) ولا لأ (عدد في العلبة) */
   function numsParts(name) {
     var n = P.normalize(P.canonName(name));
+    /* V.342: «2x10 ق» هي نفس عبوة «20 قرص» — حاصل الضرب هو عدد العبوة */
+    n = n.replace(/([0-9]+)\s*[x×]\s*([0-9]+)/g, function (m, a, b) {
+      a = parseInt(a, 10); b = parseInt(b, 10);
+      return (a >= 2 && b >= 2) ? String(a * b) : m;
+    });
     var vals = [];
     var units = {};
     var unitOf = {};
@@ -3376,6 +3392,13 @@
       var v = String(num);
       if (vals.indexOf(v) === -1) vals.push(v);
       if (u) { units[v] = 1; unitOf[v] = u; }
+    }
+    /* V.342: رقم قبل «شريط/علبة» ده عدد شرايط مش عدد عبوة («2 شريط 20 ق») */
+    var sre = /([0-9]+(?:[.][0-9]+)?)\s*(شريط|شرايط|علبه|باكت|كرتونه)/g;
+    var sm;
+    while ((sm = sre.exec(n)) !== null) {
+      var sv = String(parseFloat(sm[1]));
+      if (vals.indexOf(sv) >= 0 && !unitOf[sv]) unitOf[sv] = 'strip';
     }
     vals.sort();
     return { vals: vals, units: units, unitOf: unitOf };
