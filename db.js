@@ -394,7 +394,9 @@
             code: it.code || '',
             arKey: P.arKeyOf(it.name),
             enKey: P.enKeyOf(it.name),
-            searchKeys: P.searchKeys([it.name])
+            searchKeys: P.searchKeys([it.name]),
+            sk: P.skeletonOf(it.name),   /* V.338: هيكل الحروف وقت الرفع */
+            crop: it.crop || ''          /* V.338: قصاصة صورة الصف للمراجعة */
           });
         }
       }).then(function () {
@@ -484,10 +486,27 @@
         oldDiscount: item.oldDiscount,
         needsReview: item.needsReview ? 1 : 0,
         flag: item.flag || '',
-        searchKeys: window.WHParse.searchKeys([item.name])
+        searchKeys: window.WHParse.searchKeys([item.name]),
+        sk: item.sk || window.WHParse.skeletonOf(item.name),   /* V.338 */
+        crop: item.crop || ''
       };
       t.objectStore('items').put(rec);
       return rec;
+    });
+  }
+
+  /* V.338: بيحسب الهيكل للأصناف القديمة ويحفظه من غير ما يمس باقي الحقول */
+  function setItemSk(id, sk) {
+    return run('items', 'readwrite', function (t) {
+      var store = t.objectStore('items');
+      var g = store.get(id);
+      g.onsuccess = function () {
+        var rec = g.result;
+        if (!rec || !sk) return;
+        rec.sk = sk;
+        store.put(rec);
+      };
+      return true;
     });
   }
 
@@ -736,6 +755,7 @@
     countItems: countItems,
     pageItems: pageItems,
     updateItem: updateItem,
+    setItemSk: setItemSk,
     deleteItem: deleteItem,
     getItems: getItems,
     searchIds: searchIds,

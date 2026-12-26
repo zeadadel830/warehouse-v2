@@ -10,7 +10,7 @@
    بدل ما المتصفح يرجّع نسخة قديمة من الكاش بنفس اللينك. */
 (function () {
   var m = /[?&]v=([^&#]+)/.exec(location.search || '');
-  var stamp = m ? m[1] : '222';
+  var stamp = m ? m[1] : '223';
   document.write('<link rel="stylesheet" href="styles.css?v=' + stamp + '">');
 })();
 </script>
@@ -39,7 +39,7 @@
 </div>
 
 <!-- شارة النسخة الثابتة: ما تتحركش مع الاسكرول -->
-<div class="vbadge park" id="vbadge" title="نسخة التطبيق وعدد التعديلات">V.170</div>
+<div class="vbadge park" id="vbadge" title="نسخة التطبيق وعدد التعديلات">V.344</div>
 <button class="vrefresh park" id="vrefresh" type="button" aria-label="تحديث التطبيق" title="آخر نسخة"><span class="vr-ico" aria-hidden="true">⟳</span><span class="vr-txt" id="vrefresh-txt">آخر نسخة</span></button>
 
 <div id="modal-root"></div>
@@ -48,7 +48,7 @@
 <script>
 (function () {
   var m = /[?&]v=([^&#]+)/.exec(location.search || '');
-  var stamp = m ? m[1] : '222';
+  var stamp = m ? m[1] : '223';
   ['parse.js', 'db.js', 'app.js'].forEach(function (f) {
     document.write('<scr' + 'ipt src="' + f + '?v=' + stamp + '"></scr' + 'ipt>');
   });
@@ -60,7 +60,7 @@
 <script>
 (function () {
   var m = /[?&]v=([^&#]+)/.exec(location.search || '');
-  var stamp = m ? m[1] : '222';
+  var stamp = m ? m[1] : '223';
   document.write('<scr' + 'ipt src="sync.js?v=' + stamp + '"></scr' + 'ipt>');
 })();
 </script>

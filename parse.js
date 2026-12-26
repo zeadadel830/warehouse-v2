@@ -11,8 +11,12 @@
   function normalize(s) {
     if (s === null || s === undefined) return '';
     var t = String(s);
+    /* V.338: NFKC بيحوّل أشكال العرض (ﺍﺳﯾﺎ) لحروف عادية */
+    try { if (t.normalize) t = t.normalize('NFKC'); } catch (e) {}
     t = t.replace(/[\u064B-\u0652\u0670\u0640\u200c-\u200f]/g, ''); // تشكيل + تطويل + محارف اتجاه
     t = t.replace(/[إأآٱا]/g, 'ا');
+    /* V.338: ھ (Heh Doachashmee) اللي بتطلع من طابعات التقارير بدل ه */
+    t = t.replace(/[\u06BE\u06C1\u06D5\u06C0\u06D3]/g, 'ه');
     /* V.315: ی و ک الفارسية بتتكتب في شيتات كتير بدل ي و ك — من غير التوحيد
        ده الصنف بيفضل مش بيتلاقي لو المستخدم كتبه بالحرف العربي. */
     t = t.replace(/[ىئیۍ]/g, 'ي').replace(/ؤ/g, 'و').replace(/ة/g, 'ه');
@@ -20,7 +24,7 @@
     t = t.replace(/[٠-٩]/g, function (d) { return String(AR_DIGITS.indexOf(d)); });
     t = t.replace(/[۰-۹]/g, function (d) { return String(FA_DIGITS.indexOf(d)); });
     t = t.toLowerCase();
-    t = t.replace(/[^\p{L}\p{N}\s]/gu, ' ');
+    t = t.replace(/[^\p{L}\p{N}\s\/]/gu, ' ');   /* V.338: نسيب / عشان التركيز المركب 80/10 */
     t = t.replace(/\s+/g, ' ').trim();
     return t;
   }
@@ -284,6 +288,16 @@
         if (!name) continue;
       }
 
+      /* V.337: لزق الحروف بالأرقام من الـOCR («اتورستات 10ق») — بنفصلهم ونسيب علامة مراجعة */
+      var gluedBefore = '';
+      if (name) {
+        var fixed = String(name)
+          .replace(/([^\s\d])(\d)/g, '$1 $2')
+          .replace(/(\d)([^\s\d])/g, '$1 $2')
+          .replace(/\s+/g, ' ').trim();
+        if (fixed !== name) { gluedBefore = name; name = fixed; }
+      }
+
       /* V.315: «صنف جديد» علامة في الشيت مش جزء من اسم الصنف */
       if (name) name = String(name).replace(/\s*[-–—]*\s*صنف\s*جد[يی]د\s*$/,'').replace(/\s*[-–—]*\s*جد[يی]د\s*$/,'').trim();
       var flags = [];
@@ -298,13 +312,50 @@
       var jr = junkReason(name, price, discount);
       if (jr === 'كلمة شكل بس') flags.push('اسم ناقص (شكل بس)');
       else if (jr === 'أرقام بس' || jr === 'مش اسم صنف') flags.push('اسم ناقص (أرقام بس)');
+      /* V.337: علامات قراءة ضعيفة — الصف يروح مراجعة بدل ما يظهر كأنه سليم */
+      /* V.338: «ی/ک/ھ» بقت متوحّدة، فمفيش داعي نعلّم عليها. الفارسي الحقيقي بس (پ چ ژ گ).
+         ولزق الحروف بالأرقام أسلوب الشيت نفسه — مش عيب (قاعدة زياد). */
+      if (/[پچژگ]/.test(name)) flags.push('حروف غريبة (OCR)');
+      /* V.341: شظية من صف مجاور التزقت في أول الاسم («3 شريط- 20 اتوموكس…») */
+      if (/^[-–]?\s*[0-9]+([.,][0-9]+)?\s*(مجم|ملجم|مج|جم|مل|قرص|اقراص|شريط|كيس|كبسول|ق)\b/.test(String(name).trim()) ||
+          /^[0-9]+\s*[-–]/.test(String(name).trim())) {
+        flags.push('شظية في الاسم');
+      }
+      /* V.338: الشرطات المتكررة أسلوب الشيت نفسه (زي «2 ق-- 25») — مش عيب قراءة */
+      var lettersN = (name.match(/[\p{L}]/gu) || []).length;
+      if (lettersN && lettersN < 5) flags.push('اسم قصير جدًا');
       /* V.309: أرقام مش منطقية — بتتعلّم «محتاج مراجعة» وبتظهر في تاب المراجعة قبل الحفظ */
       if (price !== null && price <= 0) flags.push('سعر صفر أو سالب');
       var rawDiscNum = toNumber(discountRaw);
       if (rawDiscNum !== null && rawDiscNum > 100) flags.push('خصم أكبر من ١٠٠٪');
       else if (discount !== null && discount >= 90) flags.push('خصم عالي جدًا (٩٠٪ أو أكتر)');
 
-      if (guessUncertain) flags.push('تخمين الأعمدة مش مؤكد');
+      /* V.338: الفاصلة العشرية بتتقلب في طبقة نص بعض الملفات (22.5 → 5.22) —
+         أي رقم بخانتين عشريتين بيتعلّم للمراجعة بدل ما يعدّي ساكت */
+      var decOf = function (v) {
+        var t = String(v === null || v === undefined ? '' : v);
+        var i = t.indexOf('.');
+        return i < 0 ? 0 : t.length - i - 1;
+      };
+      if (decOf(discount) >= 2) flags.push('فاصلة الخصم مش متأكدة');
+      if (decOf(price) >= 2) flags.push('فاصلة السعر مش متأكدة');
+      /* V.339 (حماية فورية): أي رقم عشري جاي من PDF = غير مؤكد لحد ما يتأكد من الصفحة */
+      /* V.340: مرشّح «القلب» — نبدّل الجزءين حوالين الفاصلة (22.5 → 5.22 → 22.5) */
+      var swapOf = function (v) {
+        if (v === null || v === undefined) return null;
+        var t = String(v);
+        if (!/^[0-9]+\.[0-9]+$/.test(t)) return null;
+        var i = t.indexOf('.');
+        var cand = parseFloat(t.slice(i + 1) + '.' + t.slice(0, i));
+        return isFinite(cand) ? cand : null;
+      };
+      var priceSwap = swapOf(price), discSwap = swapOf(discount);
+      var fromPdf = !!(row && row.page);
+      if (fromPdf && (decOf(price) > 0 || decOf(discount) > 0)) {
+        flags.push('رقم عشري من PDF — غير مؤكد');
+      }
+      /* V.338: «تخمين الأعمدة مش مؤكد» كان بيعلّم كل صفوف الشيتات ٣ أعمدة (٩٨٪)
+         فبقى بلا معنى. بدله: فحص الأرقام نفسه تحت. */
       /* V.318: الصف جاي من PDF وفيه خانة سعر مش واضحة → مراجعة إجبارية */
       if (row && row.flag === 'price?') flags.push('خانة السعر مش واضحة');
       var needsReview = flags.length > 0;
@@ -317,6 +368,11 @@
         oldPrice: oldPrice,
         oldDiscount: oldDiscount,
         code: code,
+        priceSwap: priceSwap,
+        discountSwap: discSwap,
+        pg: row && row.page ? row.page : null,
+        cellX: (row && row.cellX) ? row.cellX : null,
+        bbox: (row && row.bbox) ? row.bbox : null,
         needsReview: needsReview ? 1 : 0,
         flag: flags.join(' · ')
       });
@@ -541,12 +597,12 @@
       return nums.filter(function (c) { return Math.abs(c.x - anchor) <= gap * factor; });
     }
     var w = within(0.6);
-    if (w.length === 1) return { value: w[0].val, ambiguous: false };
-    if (w.length > 1) return { value: null, ambiguous: true };
+    if (w.length === 1) return { value: w[0].val, ambiguous: false, x: w[0].x };
+    if (w.length > 1) return { value: null, ambiguous: true, x: null };
     var w2 = within(1.2);
-    if (w2.length === 1) return { value: w2[0].val, ambiguous: false };
-    if (w2.length > 1) return { value: null, ambiguous: true };
-    return { value: null, ambiguous: false };
+    if (w2.length === 1) return { value: w2[0].val, ambiguous: false, x: w2[0].x };
+    if (w2.length > 1) return { value: null, ambiguous: true, x: null };
+    return { value: null, ambiguous: false, x: null };
   }
 
   function pdfRowsFromItems(items, carryBlocks) {
@@ -620,6 +676,15 @@
         var dzVal = dv.value;
         var pzVal = pv.value;
         var row = [name, dzVal, pzVal];
+        /* V.338: مكان الصف على الصفحة — عشان نقص صورته في شاشة المراجعة */
+        var xs = nz.map(function (c) { return c.x; });
+        clusters.forEach(function (cl) { xs.push(cl.x); });
+        row.cellX = { price: pv.x, disc: dv.x };   /* V.339: مكان الخانة لقراءتها من الصفحة */
+        row.bbox = {
+          x0: Math.min.apply(null, xs) - 6,
+          x1: Math.max.apply(null, xs) + 14,
+          y: y
+        };
         /* V.318: خانة فيها أكتر من رقم = مش واضحة → تتعلم للمراجعة، من غير ما نختار رقم */
         if (pv.ambiguous) row.flag = 'price?';
         out.push(row);
@@ -894,12 +959,13 @@
   function pdfGlyphRows(pages) {
     var rows = [['الصنف', 'الخصم', 'السعر']];
     var blocks = null;
-    (pages || []).forEach(function (items) {
+    (pages || []).forEach(function (items, pi) {
       var res = pdfRowsFromItems(items, blocks);
       blocks = res.blocks;
       res.rows.forEach(function (r) {
         /* V.298: سطور العنوان/التاريخ/التليفون في رأس كل صفحة مش أصناف — بنشيلها */
         if (r[1] === null && r[2] === null) return;
+        r.page = pi + 1;   /* V.338: رقم الصفحة لقصاصة المراجعة */
         rows.push(r);
       });
     });
@@ -962,6 +1028,51 @@
     return '';
   }
 
+  /* V.344: سطر فوتر/هيدر — تليفون، ساعة، تاريخ، «مواعيد العمل»، شركة/سوفت */
+  var FOOTER_PAT = [
+    /تليفون|تليفونات|فاكس|موبايل|واتس|هاتف/,
+    /\d{1,2}\s*[:.]\s*\d{2}\s*[:.]\s*\d{2}/,
+    /\d{1,2}\s*[:.]\s*\d{2}\s*(ص|م|صباح|مساء)/,
+    /مواعيد\s*العمل|مواعيد العمل/,
+    /شركة|شركه|سوفت|company|soft/i,
+    /(السبت|الاحد|الأحد|الاثنين|الإثنين|الثلاثاء|الاربعاء|الأربعاء|الخميس|الجمعة)\s*\/?\s*\d{1,2}\s*\/\s*\d{1,2}/,
+    /\d{1,2}\s*\/\s*\d{1,2}\s*(يناير|فبراير|مارس|ابريل|مايو|يونيو|يوليو|اغسطس|سبتمبر|اكتوبر|نوفمبر|ديسمبر)/
+  ];
+
+  function footerReason(name) {
+    var n = String(name || '').trim();
+    if (!n) return '';
+    for (var i = 0; i < FOOTER_PAT.length; i++) { if (FOOTER_PAT[i].test(n)) return 'نمط فوتر'; }
+    if (/^[\s0-9+\-()\/.,]+$/.test(n) && n.replace(/[^0-9]/g, '').length >= 7) return 'أرقام تليفون';
+    return '';
+  }
+
+  /* بيرجّع {rows, footer} — الصفوف اللي مش أصناف بتتشال ومعاها سببها */
+  function splitFooterRows(rows) {
+    var list = (rows || []).filter(function (r) { return r && r.length; });
+    var pages = {};
+    list.forEach(function (r) { if (r.page) pages[r.page] = 1; });
+    var pageCount = Object.keys(pages).length || 1;
+    var seen = {};
+    list.forEach(function (r) {
+      if (r[1] !== null && r[2] !== null) return;   /* فيه سعر أو خصم = مش فوتر */
+      var k = normalize(String(r[0] || ''));
+      if (!k) return;
+      (seen[k] = seen[k] || { n: 0, rows: [] }).n++;
+      seen[k].rows.push(r);
+    });
+    var out = [], footer = [];
+    list.forEach(function (r) {
+      if (r[1] !== null && r[2] !== null) { out.push(r); return; }
+      var k = normalize(String(r[0] || ''));
+      var why = footerReason(r[0]);
+      if (!why && seen[k] && seen[k].n >= Math.max(2, Math.ceil(pageCount * 0.7))) why = 'بيتكرر في كل صفحة';
+      if (why) { r.footer = why; footer.push({ name: r[0], why: why }); return; }
+      out.push(r);   /* من غير سعر/خصم بس شكله اسم دوا → يفضل مراجعة */
+    });
+    return { rows: out, footer: footer };
+  }
+
   function dropJunkItems(items) {
     var out = [], dropped = 0;
     (items || []).forEach(function (it) {
@@ -999,18 +1110,25 @@
                 if (pageNo === 1 && !headLines.length) headLines = topLines(items, 8);
                 var res = pdfRowsFromItems(items, blocks);
                 blocks = res.blocks;
-                res.rows.forEach(function (r) { rows.push(r); });
+                res.rows.forEach(function (r) { r.page = pageNo; rows.push(r); });
                 return next();
               });
             }
             return next().then(function () {
+              /* V.344: نشيل سطور الهيدر/الفوتر قبل أي حساب */
+              var sp = splitFooterRows(rows);
+              rows = sp.rows;
               /* V.297: مسار فك الجلِفات — بيستخدم بس لو طلع منه صفوف أكتر */
               return pdfGlyphPages(rawCopy || new ArrayBuffer(0)).then(function (pages) {
-                var alt = null;
-                try { alt = pdfGlyphRows(pages).rows; } catch (e) { alt = null; }
-                resolve({ rows: rows, glyphRows: alt, headLines: headLines, sheetName: 'PDF', sheetCount: doc.numPages });
+                var alt = null, altFooter = [];
+                try {
+                  var gr = pdfGlyphRows(pages);
+                  var sp2 = splitFooterRows(gr.rows);
+                  alt = sp2.rows; altFooter = sp2.footer;
+                } catch (e) { alt = null; }
+                resolve({ rows: rows, glyphRows: alt, footerRows: sp.footer, glyphFooter: altFooter, headLines: headLines, sheetName: 'PDF', sheetCount: doc.numPages });
               }).catch(function () {
-                resolve({ rows: rows, headLines: headLines, sheetName: 'PDF', sheetCount: doc.numPages });
+                resolve({ rows: rows, footerRows: sp.footer, headLines: headLines, sheetName: 'PDF', sheetCount: doc.numPages });
               });
             });
           }, reject).catch(reject);
@@ -1019,6 +1137,125 @@
         fr.readAsArrayBuffer(file);
       });
     });
+  }
+
+  /* V.338: بيقص صورة الصف من صفحته — بترجع مصفوفة بنفس ترتيب الأصناف */
+  function renderCrops(file, items, onStage) {
+    return loadPdfJs().then(function (pdfjs) {
+      return new Promise(function (resolve) {
+        var fr = new FileReader();
+        fr.onload = function () {
+          var task = pdfjs.getDocument({ data: new Uint8Array(fr.result) });
+          task.promise.then(function (doc) {
+            var byPage = {};
+            (items || []).forEach(function (it) {
+              if (!it.pg || !it.bbox) return;
+              (byPage[it.pg] = byPage[it.pg] || []).push(it);
+            });
+            var pages = Object.keys(byPage).map(Number).sort(function (a, b) { return a - b; });
+            var out = new Array((items || []).length);
+            var idxOf = new Map();
+            (items || []).forEach(function (it, i) { idxOf.set(it, i); });
+            var pi = 0;
+            var SCALE = 1.7;
+            function next() {
+              if (pi >= pages.length) return Promise.resolve();
+              var pno = pages[pi++];
+              if (onStage) onStage('بيقص صورة صفحة ' + pno + '…');
+              return doc.getPage(pno).then(function (page) {
+                var vp = page.getViewport({ scale: SCALE });
+                var cv = document.createElement('canvas');
+                cv.width = Math.round(vp.width);
+                cv.height = Math.round(vp.height);
+                var ctx = cv.getContext('2d');
+                return page.render({ canvasContext: ctx, viewport: vp }).promise.then(function () {
+                  byPage[pno].forEach(function (it) {
+                    try {
+                      var b = it.bbox;
+                      var x0 = Math.max(0, b.x0 * SCALE);
+                      var x1 = Math.min(cv.width, b.x1 * SCALE);
+                      var yTop = Math.max(0, vp.height - (b.y + 7.5) * SCALE);
+                      var h = Math.min(cv.height - yTop, 15 * SCALE);
+                      var w = Math.max(1, x1 - x0);
+                      var cc = document.createElement('canvas');
+                      cc.width = Math.round(w);
+                      cc.height = Math.round(h);
+                      cc.getContext('2d').drawImage(cv, x0, yTop, w, h, 0, 0, cc.width, cc.height);
+                      out[idxOf.get(it)] = cc.toDataURL('image/jpeg', 0.6);
+                    } catch (e) {}
+                  });
+                  return next();
+                });
+              });
+            }
+            return next().then(function () { resolve(out); });
+          }, function () { resolve([]); });
+        };
+        fr.onerror = function () { resolve([]); };
+        fr.readAsArrayBuffer(file);
+      });
+    }).catch(function () { return []; });
+  }
+
+  /* V.339: بيقص خانات الأرقام اللي محتاجة تتقرا من الصفحة المرسومة نفسها */
+  function renderCells(file, items, onStage) {
+    return loadPdfJs().then(function (pdfjs) {
+      return new Promise(function (resolve) {
+        var fr = new FileReader();
+        fr.onload = function () {
+          var task = pdfjs.getDocument({ data: new Uint8Array(fr.result) });
+          task.promise.then(function (doc) {
+            var byPage = {};
+            (items || []).forEach(function (it) {
+              if (!it.pg || !it.cellX) return;
+              (byPage[it.pg] = byPage[it.pg] || []).push(it);
+            });
+            var pages = Object.keys(byPage).map(Number).sort(function (a, b) { return a - b; });
+            var out = new Array((items || []).length);
+            var idxOf = new Map();
+            (items || []).forEach(function (it, i) { idxOf.set(it, i); });
+            var pi = 0, SCALE = 3;
+            function next() {
+              if (pi >= pages.length) return Promise.resolve();
+              var pno = pages[pi++];
+              if (onStage) onStage('بيقرا أرقام صفحة ' + pno + '…');
+              return doc.getPage(pno).then(function (page) {
+                var vp = page.getViewport({ scale: SCALE });
+                var cv = document.createElement('canvas');
+                cv.width = Math.round(vp.width);
+                cv.height = Math.round(vp.height);
+                return page.render({ canvasContext: cv.getContext('2d'), viewport: vp }).promise.then(function () {
+                  byPage[pno].forEach(function (it) {
+                    try {
+                      var y = it.bbox.y;
+                      var yTop = Math.max(0, vp.height - (y + 8) * SCALE);
+                      var h = Math.min(cv.height - yTop, 15 * SCALE);
+                      var res = {};
+                      ['price', 'disc'].forEach(function (k) {
+                        var xc = it.cellX[k];
+                        if (xc === null || xc === undefined) return;
+                        var x0 = Math.max(0, (xc - 22) * SCALE);
+                        var x1 = Math.min(cv.width, (xc + 26) * SCALE);
+                        var w = Math.max(1, x1 - x0);
+                        var cc = document.createElement('canvas');
+                        cc.width = Math.round(w); cc.height = Math.round(h);
+                        cc.getContext('2d').drawImage(cv, x0, yTop, w, h, 0, 0, cc.width, cc.height);
+                        res[k] = cc.toDataURL('image/png');
+                      });
+                      out[idxOf.get(it)] = res;
+                    } catch (e) {}
+                  });
+                  return next();
+                });
+              });
+            }
+            return next().then(function () { resolve(out); });
+          }, function () { resolve([]); });
+        };
+        fr.onerror = function () { resolve([]); };
+        fr.readAsArrayBuffer(file);
+      });
+    }).catch(function () { return []; });
   }
 
   /* بيقرا الملف ويرجع { rows, meta } — rows جاهزة لـ buildItems */
@@ -1303,7 +1540,13 @@
     var coreWords = [];
     for (var i = 0; i < tokens.length; i++) {
       var t = tokens[i];
-      if (/[0-9]/.test(t) || formOfToken(t)) break;
+      if (/[0-9]/.test(t)) {
+        /* V.338: رقم ملزوق في الاسم («ابكسيدون2مجم») كان بيمسح الاسم الأساسي كله */
+        var lead = t.replace(/[0-9].*$/, '');
+        if (lead.length >= 2) coreWords.push(lead);
+        break;
+      }
+      if (formOfToken(t)) break;
       if (t.length >= 2) coreWords.push(t);
       if (coreWords.length >= 4) break;
     }
@@ -1327,54 +1570,72 @@
     'iu': 'iu', 'وحده': 'iu', 'وحدة': 'iu', 'مليون': 'mu'
   };
 
+  /* V.338: استخراج التركيز بقوة أكبر — بيدوّر على «رقم + وحدة» جوه النص كله،
+     مش لازم الرقم يبدأ التوكن (الشيتات بتكتب «بروفين400مجم» ملزوق)، وبيفهم التركيب 80/10 والكسر 1/2. */
+  var UNIT_ALTS = 'مجم|ملجم|مج|ميكروجرام|mcg|جرام|جم|gm|g|مل|ml|iu|وحده|وحدة|مليون';
+  var CONC_RE = new RegExp('([0-9]+(?:\\.[0-9]+)?)(?:\\s*\\/\\s*([0-9]+(?:\\.[0-9]+)?))?\\s*(' + UNIT_ALTS + ')', 'g');
+
+  function round3(v) { return Math.round(v * 1000) / 1000; }
+
   function attrsOf(name) {
     var raw = canonName(name);
     var norm = normalize(raw);
-    if (!norm) return { conc: '', form: '', forms: [], pack: '' };
-    var toks = norm.split(' ').filter(function (t) { return !!t; });
+    if (!norm) return { conc: '', concG: false, form: '', forms: [], pack: '' };
     var concs = [];
-    var pm = String(raw).match(/([0-9]+(?:[.][0-9]+)?)\s*%/g) || [];
+    var concG = false;
+    var usedNums = {};
+    var pm = String(raw).replace(/[٠-٩]/g, function (d) { return String(AR_DIGITS.indexOf(d)); })
+      .match(/([0-9]+(?:\.[0-9]+)?)\s*%/g) || [];
     pm.forEach(function (x) {
       var v = parseFloat(String(x).replace('%', '').trim());
       if (isFinite(v)) concs.push(String(v) + '%');
     });
+    /* V.342: شظية في أول الاسم («4 مجم- 100 مل - 25 - اتوموكس 25 مجم») مالهاش علاقة بالتركيز —
+       بنبدأ العدّ من أول كلمة اسم حقيقية، ونسيب المقدمة. */
+    var scan = norm;
+    var toks0 = norm.split(' ');
+    var cut = 0;
+    for (var ti0 = 0; ti0 < toks0.length; ti0++) {
+      var w0 = toks0[ti0].replace(/[^\p{L}]/gu, '');
+      if (w0.length >= 4 && !UNIT_MAP[toks0[ti0]] && !formOfToken(toks0[ti0]) && !/^(مجم|ملجم|مج|جم|مل|قرص|اقراص|شريط|كيس|كبسول|امبول|فيال|لبوس|نقط|قطره|كريم|مرهم|شراب|فوار|محلول)$/.test(w0)) { cut = ti0; break; }
+    }
+    if (cut > 0) {
+      var head = toks0.slice(0, cut).join(' ');
+      if (/[0-9]/.test(head)) scan = toks0.slice(cut).join(' ');   /* V.342 */
+    }
+    var m;
+    CONC_RE.lastIndex = 0;
+    while ((m = CONC_RE.exec(scan))) {
+      var a = parseFloat(m[1]);
+      var b = (m[2] !== undefined && m[2] !== '') ? parseFloat(m[2]) : null;
+      var u = UNIT_MAP[m[3]] || '';
+      if (u === 'g') concG = true;
+      usedNums[a] = 1; if (b !== null) usedNums[b] = 1;
+      if (!u) continue;
+      var conv = function (v) { return u === 'g' ? v * 1000 : (u === 'mu' ? v * 1000000 : v); };
+      var uu = u === 'g' ? 'mg' : (u === 'mu' ? 'iu' : u);
+      if (b === null) {
+        concs.push(String(round3(conv(a))) + uu);
+      } else if (a < b && a === 1) {
+        concs.push(String(round3(conv(a) / b)) + uu);   /* 1/2 مجم = نص مجم */
+      } else {
+        concs.push(String(round3(conv(a))) + '/' + String(round3(conv(b))) + uu);
+      }
+    }
+    var toks = norm.split(' ').filter(function (t) { return !!t; });
     var pack = '';
     var forms = {};
-    for (var i = 0; i < toks.length; i++) {
-      var t = toks[i];
-      var num = null;
-      var unit = '';
-      var glued = t.match(/^([0-9]+(?:[.][0-9]+)?)(.+)$/);
-      if (glued) {
-        unit = UNIT_MAP[glued[2]] || '';
-        if (unit) num = parseFloat(glued[1]);
-      }
-      if (num === null && /^[0-9]+(?:[.][0-9]+)?$/.test(t)) num = parseFloat(t);
-      if (num === null || !isFinite(num)) continue;
-      if (!unit) {
-        var nx = toks[i + 1] || '';
-        var u2 = UNIT_MAP[nx] || '';
-        if (u2) { unit = u2; i++; }
-      }
-      if (unit) {
-        var v = num;
-        var u = unit;
-        if (u === 'g') { v = num * 1000; u = 'mg'; }
-        if (u === 'mu') { v = num * 1000000; u = 'iu'; }
-        concs.push(String(Math.round(v * 1000) / 1000) + u);
-        continue;
-      }
-      var nf = formOfToken(toks[i + 1] || '');
-      if (nf && !pack) { pack = String(num); forms[nf] = 1; }
+    var rest = (scan.match(/[0-9]+(?:[.][0-9]+)?/g) || []).map(parseFloat);   /* V.343: أرقام الشظية مش عبوة */
+    for (var r = 0; r < rest.length; r++) {
+      if (!isFinite(rest[r]) || usedNums[rest[r]]) continue;
+      pack = String(rest[r]);
+      break;
     }
     toks.forEach(function (x) { var f = formOfToken(x); if (f) forms[f] = 1; });
     var fk = Object.keys(forms);
-    /* أكتر من مكونين = أول اتنين تركيز (250مجم/5مل) والباقي حجم عبوة (100 مل) */
     if (concs.length > 2) concs = concs.slice(0, 2);
-    return { conc: concs.join('/'), form: fk.length === 1 ? fk[0] : '', forms: fk, pack: pack };
+    return { conc: concs.join('/'), concG: concG, form: fk.length === 1 ? fk[0] : '', forms: fk, pack: pack };
   }
-
-  /* الشكلين متوافقين؟ لو واحد منهم مش معروف بنقول آه */
   function formSame(a, b) {
     var A = attrsOf(a).forms || [];
     var B = attrsOf(b).forms || [];
@@ -1383,14 +1644,36 @@
     return false;
   }
 
+  /* V.338: التركيز يطابق لو كل مكوّن في السؤال موجود في الصنف (مش العكس) */
+  function concVals(conc) {
+    return String(conc || '').split('/').map(function (x) {
+      return String(x).replace(/[^0-9.]/g, '');
+    }).filter(function (x) { return x !== ''; });
+  }
+
   function concSame(a, b) {
-    var A = attrsOf(a).conc;
-    var B = attrsOf(b).conc;
-    if (!A || !B) return true;
-    return A === B;
+    var A = concVals(attrsOf(a).conc);
+    var B = concVals(attrsOf(b).conc);
+    if (!A.length || !B.length) return true;
+    for (var i = 0; i < A.length; i++) { if (B.indexOf(A[i]) < 0) return false; }
+    return true;
+  }
+
+  /* V.338: هيكل الحروف — بيشيل حروف العلة والتكرار عشان البحث يسامح «ابكسدون» و«ابيكسيدون» */
+  function skeletonOf(s) {
+    var t = normalize(s).replace(/[^\p{L}\s]/gu, ' ');
+    var out = [];
+    t.split(/\s+/).forEach(function (w) {
+      if (!w) return;
+      var k = w.replace(/[اأإآوىيئؤهةھ]/g, '').replace(/(.)\1+/g, '$1');
+      if (k) out.push(k);
+    });
+    return out.join(' ');
   }
 
   window.WHParse = {
+    splitFooterRows: splitFooterRows,
+    footerReason: footerReason,
     pickValue: pickValue,
     canonName: canonName,
     detectWhName: detectWhName,
@@ -1405,11 +1688,15 @@
     arKeyOf: arKeyOf,
     enKeyOf: enKeyOf,
     normalize: normalize,
+    skeletonOf: skeletonOf,
+    concVals: concVals,
     translitSkeleton: translitSkeleton,
     translitSoft: translitSoft,
     translitPhon: translitPhon,
     pdfRowsFromItems: pdfRowsFromItems,
     pdfGlyphPages: pdfGlyphPages,
+    renderCrops: renderCrops,
+    renderCells: renderCells,
     junkReason: junkReason,
     dropJunkItems: dropJunkItems,
     pdfGlyphRows: pdfGlyphRows,

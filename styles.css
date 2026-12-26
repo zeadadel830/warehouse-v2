@@ -406,6 +406,12 @@ table.ord .ord-nm { font-weight: 700; }
 .mx-no { display: block; font-size: 8.5px; color: #9aa49e; font-weight: 800; line-height: 1.2; }
 .mx-flag { display: inline-block; font-size: 8px; font-weight: 800; color: #8a5a00; background: #fdf3dc; border-radius: 6px; padding: 1px 3px; margin-top: 2px; }
 .mx-flag-size { color: #6b5a2a; background: #f2efe6; }
+.mx-flag-tier { color: #24506b; background: #e8f0f6; }   /* V.338: عدد العبوة / من التركيب */
+.footer-note { background: #f6f3ea; border: 1px solid #e3dcc9; border-radius: 8px; padding: 8px 10px; font-size: 12px; }
+.foot-line { font-size: 12px; color: #6b6b6b; padding: 2px 0; border-bottom: 1px dashed #eee; }
+.rv-split { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
+.chip-split { font-size: 11px; font-weight: 800; background: #f2efe6; color: #6b5a2a; border-radius: 999px; padding: 3px 9px; }
+.rv-crop { display: block; max-width: 100%; border: 1px solid #d8d2c4; border-radius: 6px; margin: 0 0 6px; background: #fff; }
 .mx-extra { display: block; font-size: 9px; font-weight: 800; color: #0f6b5a; line-height: 1.35; }
 .mx-extra-cell { min-width: 56px; }
 .mx thead th.mx-extra-th { color: #4c7a6f; font-weight: 800; }
