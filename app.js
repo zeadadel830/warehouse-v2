@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.20.125';
-  var APP_EDITS = 230;
+  var APP_VERSION = '2.20.126';
+  var APP_EDITS = 231;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -2614,6 +2614,9 @@
                 raw: it.name || '',
                 compact: nm.replace(/ /g, ''),
                 words: nm.split(' ').filter(function (x) { return x.length >= 3; }),
+                /* V.345: مرادفات كلمات الاسم جاهزة مرة واحدة لبحث الحروف المتقطعة */
+                al: nm.split(' ').filter(function (x) { return x.length >= 3; })
+                  .reduce(function (acc, x) { return acc.concat(P.aliasForms(x)); }, []),
                 sk: sk,
                 soft: P.translitSoft(nm),
                 phon: P.translitPhon(nm),
@@ -3106,6 +3109,7 @@
   function filterByNumbers(ids, rawQuery) {
     var qp = queryParts(rawQuery);
     var spec = querySpec(rawQuery);
+    var sq = spacedQuery(rawQuery);   /* V.345 */
     if (!ids || !ids.length) return Promise.resolve(ids || []);
     // بنقرا الأصناف نفسها من التخزين بدل ما نعتمد على الكاش
     return DB.getItems(ids).then(function (items) {
@@ -3113,8 +3117,11 @@
       (items || []).forEach(function (it) {
         /* V.342: صف محتاج مراجعة بيظهر معلَّم في النتايج */
         if (P.junkReason && P.junkReason(it.name, it.price, it.discount) === 'كلمة شكل بس') return;
-        /* V.295: القاعدة الصارمة (علامة + شكل + تركيز) بدل المقارنة المرنة */
-        if (!specMatch(spec, it.name)) {
+        /* V.345: بحث الحروف المتقطعة — القرب من الاسم هو المعيار بدل القاعدة الصارمة،
+           والتركيز والشكل والأرقام تحت لسه فلاتر زي ما هي */
+        if (sq.spaced) {
+          if (spacedNameScore(sq.letters, it.name) < 700) return;
+        } else if (!specMatch(spec, it.name)) {
           /* V.315: استثناء واحد ضيّق — نفس الاسم بغلطة حرف واحدة بالكتير */
           if (nearWordDist(rawQuery, it.name) > maxDistFor(P.normalize(rawQuery).replace(/ /g, '').length)) return;
         }
@@ -3156,6 +3163,95 @@
     }).catch(function () { return ids; });
   }
 
+  /* V.345: بحث بالحروف المتقطعة — فكرة زياد: المستخدم يكتب الاسم بحروف
+     متفرقة ويسيب مسافة مكان الحرف اللي مش واضح («ك ف لام» أو «ك ت ف ل ا م»)،
+     والبحث يطلّع أقرب الأسماء مرتبة من الأقرب. الكشف: حرفين مفردين على الأقل
+     بين كلمات الاسم (أو كلمات قصيرة متقطعة)، والأرقام والوحدات وكلمات الشكل
+     بتتفصل عن الحروف وبتفضل فلاتر زي ما هي. البحث العادي («كتافلام 50»،
+     «بروفين شراب»، «فيتامين ك») مش بيعتبر متقطع ومش بيتغير. */
+  function spacedQuery(rawQuery) {
+    var out = { spaced: false, letters: '', nums: [] };
+    var norm = P.normalize(rawQuery);
+    if (!norm) return out;
+    var SKIP = {
+      'مجم': 1, 'ملجم': 1, 'مج': 1, 'جم': 1, 'جرام': 1, 'مل': 1, 'mg': 1, 'ml': 1, 'g': 1, 'gm': 1, 'mcg': 1,
+      'شراب': 1, 'اقراص': 1, 'قرص': 1, 'كبسول': 1, 'امبول': 1, 'فيال': 1, 'لبوس': 1,
+      'نقط': 1, 'قطره': 1, 'فوار': 1, 'كريم': 1, 'مرهم': 1, 'محلول': 1, 'بخاخ': 1,
+      'tab': 1, 'tabs': 1, 'cap': 1, 'caps': 1, 'syrup': 1, 'amp': 1, 'vial': 1
+    };
+    var nameToks = [];
+    norm.split(' ').forEach(function (t) {
+      if (!t) return;
+      if (/^[0-9]+(?:[.][0-9]+)?$/.test(t)) { out.nums.push(Number(t)); return; }
+      var leadNum = t.match(/^([0-9]+(?:[.][0-9]+)?)(.*)$/);
+      if (leadNum && leadNum[2] && SKIP[leadNum[2]]) { out.nums.push(Number(leadNum[1])); return; }
+      if (SKIP[t]) return;
+      nameToks.push(t);
+    });
+    if (nameToks.length < 2) return out;
+    var singles = 0, letters = '';
+    nameToks.forEach(function (t) { if (t.length === 1) singles++; letters += t; });
+    /* مقاطع متقطعة بحرف مفرد واحد على الأقل («ك تا لام») — البحث العادي
+       أبو حرف مفرد بيبقى كلمتين بس («فيتامين ك») فمش بيتلخبط معاه */
+    var shortChunks = nameToks.length >= 3 && singles >= 1;
+    if ((singles >= 2 || shortChunks) && letters.length >= 3) {
+      out.spaced = true;
+      out.letters = letters;
+    }
+    return out;
+  }
+
+  /* درجة قرب الحروف المتقطعة من كلمة واحدة: تطابق كامل، بادئة، حروف متتابعة
+     مع فجوات (حرف ناقص/مش واضح)، أو غلطة حرف واحد. صفر = مش قريبة. */
+  function spacedWordScore(letters, word) {
+    var q = String(letters || ''), w = String(word || '');
+    if (!q || !w || q.length < 3) return 0;
+    if (q === w) return 1000;
+    if (w.indexOf(q) === 0) return 950 - Math.min(40, (w.length - q.length) * 5);
+    /* الحروف بالترتيب جوه الكلمة مع فجوات — كل فجوة وحرف زيادة بينقصوا الدرجة */
+    var qi = 0, first = -1, last = -1;
+    for (var i = 0; i < w.length && qi < q.length; i++) {
+      if (w.charAt(i) === q.charAt(qi)) {
+        if (first < 0) first = i;
+        last = i; qi++;
+      }
+    }
+    if (qi === q.length && first === 0) {
+      var gaps = (last - first + 1) - q.length;
+      var extra = w.length - q.length;
+      if (gaps <= 3) return 900 - gaps * 30 - extra * 10;
+    }
+    /* غلطة حرف واحد (استبدال/زيادة/نقصان) في اسم طويل كفاية */
+    if (q.length >= 4 && Math.abs(w.length - q.length) <= 1 && lev(q, w, 1) <= 1) return 760;
+    /* بادئة طويلة مشتركة: اللي اتكتب أطول من الكلمة بحرف أو اتنين */
+    if (w.length >= 4 && q.indexOf(w) === 0 && q.length - w.length <= 2) return 720;
+    return 0;
+  }
+
+  /* أقرب درجة لاسم صنف كامل: كلماته + مرادفاتها عربي/إنجليزي + قلب الاسم ملزوق.
+     المقارنة الصوتية (عربي↔لاتيني) درجتها أقل شوية من نفس اللغة. */
+  function spacedNameScore(letters, name) {
+    var nm = P.normalize(name);
+    if (!letters || !nm) return 0;
+    var cands = nm.split(' ').filter(function (w) { return w.length >= 3; });
+    var core = String((P.signatureOf(name) || {}).core || '').replace(/ /g, '');
+    if (core && core.length >= 3) cands.push(core);
+    var best = 0;
+    var qSoft = P.translitSoft(letters);
+    for (var i = 0; i < cands.length; i++) {
+      var forms = [cands[i]].concat(P.aliasForms(cands[i]));
+      for (var f = 0; f < forms.length; f++) {
+        var sc = spacedWordScore(letters, forms[f]);
+        if (sc > best) best = sc;
+        if (qSoft) {
+          var scSoft = spacedWordScore(qSoft, P.translitSoft(forms[f]));
+          if (scSoft > 0 && scSoft - 20 > best) best = scSoft - 20;
+        }
+      }
+    }
+    return best;
+  }
+
   /* بيرجّع ids مرتبة بالأقرب */
   function fuzzyIds(rawQuery) {
     var q = P.normalize(rawQuery);
@@ -3164,12 +3260,36 @@
     var compact = q.replace(/ /g, '');
     var qSoft = P.translitSoft(compact);
     var qCore = (P.signatureOf(rawQuery) || {}).core || '';
+    var sq = spacedQuery(rawQuery);   /* V.345: بحث بالحروف المتقطعة */
+    var sqSoft = sq.spaced ? P.translitSoft(sq.letters) : '';
     return loadSearchCorpus().then(function (corpus) {
       var scored = [];
       for (var i = 0; i < corpus.length; i++) {
         var it = corpus[i];
-        /* V.289: تركيز/شكل مختلف = ممنوع يدخل النتايج، ومسموح في «أقرب حاجة» بس */
-        var concOk = P.concSame(rawQuery, it.n) && P.formSame(rawQuery, it.n);
+        /* V.289: تركيز/شكل مختلف = ممنوع يدخل النتايج، ومسموح في «أقرب حاجة» بس.
+           V.345: في المتقطع بنحسبه بس للصنف القريب فعلًا — أسرع على الشيتات الكبيرة. */
+        var concOk = sq.spaced ? null : (P.concSame(rawQuery, it.n) && P.formSame(rawQuery, it.n));
+        if (sq.spaced) {
+          /* V.345: الدرجة من أقرب كلمة/مرادف، والتركيز المختلف ينزّلها «أقرب حاجة» */
+          var sBest = 0;
+          var sCands = it.words.concat(it.al || []);
+          for (var ci = 0; ci < sCands.length; ci++) {
+            var sSc = spacedWordScore(sq.letters, sCands[ci]);
+            if (sSc > sBest) sBest = sSc;
+          }
+          if (sqSoft) {
+            for (var wi2 = 0; wi2 < it.ws.length; wi2++) {
+              var sSoft = spacedWordScore(sqSoft, it.ws[wi2].soft);
+              if (sSoft > 0 && sSoft - 20 > sBest) sBest = sSoft - 20;
+            }
+          }
+          if (sBest >= 550) {
+            concOk = P.concSame(rawQuery, it.n) && P.formSame(rawQuery, it.n);
+            var sTier = (sBest >= 700 && concOk) ? 'match' : 'near';
+            scored.push({ id: it.id, sc: concOk ? sBest : Math.min(sBest, 290), len: it.n.length, tier: sTier });
+          }
+          continue;
+        }
         var sc = 0;
         if (it.n.indexOf(q) === 0) sc = 1000;
         else if ((' ' + it.n).indexOf(' ' + q) >= 0) sc = 900;
@@ -3232,6 +3352,11 @@
         return a.len - b.len;
       });
       var primary = scored.filter(function (x) { return x.tier === 'match' || x.tier === 'fuzzy'; });
+      /* V.345: في بحث الحروف المتقطعة، لو فيه نتيجة قوية منغرقش في الضعيفة اللي بعدها */
+      if (sq.spaced && primary.length) {
+        var topSc = primary[0].sc;
+        primary = primary.filter(function (x) { return x.sc >= Math.max(700, topSc - 120); });
+      }
       var rest = scored.filter(function (x) { return x.tier === 'near'; });
       return {
         ids: primary.slice(0, 400).map(function (x) { return x.id; }),
@@ -3365,6 +3490,9 @@
     if (parts.length > 1 && parts.every(function (p) { return p.length === 1; })) {
       return [parts.join('')]; // حروف متفرقة: "ب ر و"
     }
+    /* V.345: حروف متقطعة مع مقاطع («ك ف لام 50») — الحروف توكن واحد والأرقام زي ما هي */
+    var sq = spacedQuery(q);
+    if (sq.spaced) return [sq.letters].concat(sq.nums.map(String));
     return parts;
   }
 
