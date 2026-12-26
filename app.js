@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.20.123';
-  var APP_EDITS = 228;
+  var APP_VERSION = '2.20.124';
+  var APP_EDITS = 229;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -2420,7 +2420,9 @@
   /* مفتاح كارت الدواء: العلامة بس، من غير التركيز ولا الشكل */
   function cardKeyOf(g) {
     if (g.key && g.key.indexOf('s:') === 0) {
-      return 'c:' + g.key.slice(2).split('|')[0];
+      /* V.343: مفتاح المجموعة آخره «#رقم العنقود» — كان بيدخل في مفتاح الكارت
+         فكل تركيز/شكل يطلع كارت لوحده بدل ما يتجمعوا تحت اسم دواء واحد */
+      return 'c:' + g.key.slice(2).split('|')[0].split('#')[0];
     }
     return 'c:n:' + P.normalize(g.displayName || g.name).replace(/ /g, '');
   }
@@ -2430,7 +2432,19 @@
     var nm = String(g.displayName || g.name || '').trim();
     var brandWords = P.normalize(cardName).split(' ').filter(function (w) { return !!w; });
     var rest = nm.split(/\s+/).filter(function (w) {
-      return brandWords.indexOf(P.normalize(w)) === -1;
+      var nw = P.normalize(w);
+      if (brandWords.indexOf(nw) !== -1) return false;
+      /* V.343: العلامة ملزوقة في الرقم («كتافلام50») — شيل العلامة وسيب الرقم،
+         وإلا العنوان الفرعي بيكرر الاسم كله */
+      return true;
+    }).map(function (w) {
+      var nw = P.normalize(w);
+      for (var bi = 0; bi < brandWords.length; bi++) {
+        if (nw.indexOf(brandWords[bi]) === 0 && /[0-9]/.test(nw.charAt(brandWords[bi].length))) {
+          return nw.slice(brandWords[bi].length);
+        }
+      }
+      return w;
     }).join(' ').trim();
     /* V.333: «شراب150مل» → «شراب 150 مل» — لزق الحروف بالأرقام هو اللي كان بيخلي الاسم يبان مشوّه */
     rest = rest.replace(/([^\s\d])(\d)/g, '$1 $2').replace(/(\d)([^\s\d])/g, '$1 $2')
@@ -2746,6 +2760,50 @@
     return true;
   }
 
+  /* V.343: كلمات زيادة في قلب الاسم مش بتغيّر الصنف: اسم الشركة، وصف التغليف،
+     أو نفس العلامة مكررة باللغة التانية («كتافلام Cataflam» / «كتافلام نوفارتس» /
+     «كتافلام مغلف»). دي كانت بتفصل صف المقارنة صفين لنفس الصنف بالظبط.
+     كلمات الخط (فورت/اكسترا/بلس...) مش في القايمة عمدًا — دي صنف تاني. */
+  function groupCoreMatch(aName, bName) {
+    var GROUP_IGNORE_WORDS = {};
+    ('نوفارتس novartis سانوفي sanofi فايزر pfizer جلاكسو gsk استرازينيكا astrazeneca ' +
+     'ميرك merck باير bayer روش roche ابوت abbott ايفا eva فاركو pharco امون amoun ' +
+     'الحكمه hikma جلفار julphar سيديكو cid النيل ممفيس memphis القاهره الاسكندريه ' +
+     'العربيه المصريه شركه للادويه فارما pharma لاب lab مختبرات مغلف مغلفه فلم كوتد ' +
+     'film coated fct fc').split(' ').forEach(function (w) { GROUP_IGNORE_WORDS[w] = 1; });
+    var aCore = String((P.signatureOf(aName || '') || {}).core || '').trim();
+    var bCore = String((P.signatureOf(bName || '') || {}).core || '').trim();
+    if (!aCore || !bCore) return false;
+    function clean(words, other) {
+      return words.filter(function (w, i) {
+        if (GROUP_IGNORE_WORDS[w]) return false;
+        /* نفس العلامة مكررة باللغة التانية: الكلمة اللي مرادفها موجود في الاسم التاني زيادة */
+        var al = P.aliasForms(w);
+        for (var k = 0; k < al.length; k++) {
+          if (other.indexOf(al[k]) >= 0 && other.indexOf(w) === -1) return false;
+        }
+        return true;
+      });
+    }
+    var aw0 = aCore.split(' ').filter(function (w) { return !!w; });
+    var bw0 = bCore.split(' ').filter(function (w) { return !!w; });
+    var aw = clean(aw0, bw0);
+    var bw = clean(bw0, aw0);
+    if (!aw.length || !bw.length || aw.length !== bw.length) return false;
+    function mk(w) {
+      return { raw: w, sk: P.translitSkeleton(w), soft: P.translitSoft(w), phon: P.translitPhon(w) };
+    }
+    for (var i = 0; i < aw.length; i++) {
+      var forms = [aw[i]].concat(P.aliasForms(aw[i]));
+      var hit = false;
+      for (var f = 0; f < forms.length && !hit; f++) {
+        if (wordMatches(mk(forms[f]), mk(bw[i]))) hit = true;
+      }
+      if (!hit) return false;
+    }
+    return true;
+  }
+
   /* مطابقة اسم طلبية بصنف: نفس القلب، وشكل وتركيز متوافقين.
      الصنف الناقص التركيز يعدّي كمرشح (مش معروف)، والتركيز المختلف ممنوع. */
   function orderNameMatch(query, itemName) {
@@ -2770,7 +2828,7 @@
      تركيز متوافق في الاتجاهين، والأرقام تتطابق أو الفرق تركيز مذكور بوحدة.
      حجم الإزازة (مل زيادة عن تركيز مجم/مل) مش بيفرّق الصف، لكن عدد العبوة بيفرّق. */
   function groupSameName(aName, bName) {
-    if (!coreWordsMatch(aName, bName)) return false;
+    if (!groupCoreMatch(aName, bName)) return false;   /* V.343 */
     if (!P.formSame(aName, bName)) return false;
     if (!P.concSame(aName, bName) || !P.concSame(bName, aName)) return false;
     function stripBottle(name) {
@@ -3370,7 +3428,9 @@
 
   /* أرقام الاسم: القيم نفسها + هل الرقم ده مذكور بوحدة (تركيز) ولا لأ (عدد في العلبة) */
   function numsParts(name) {
-    var n = P.normalize(P.canonName(name));
+    /* V.343: النقطة العشرية في الاسم («50.0 مجم») كانت بتتمسح في normalize
+       فالرقم يتفكك اتنين (50 و0) ويفصل الصف — بنحفظها بعلامة مؤقتة */
+    var n = P.normalize(P.canonName(name).replace(/([0-9])\.([0-9])/g, '$1ع$2'));
     /* V.342: «2x10 ق» هي نفس عبوة «20 قرص» — حاصل الضرب هو عدد العبوة */
     n = n.replace(/([0-9]+)\s*[x×]\s*([0-9]+)/g, function (m, a, b) {
       a = parseInt(a, 10); b = parseInt(b, 10);
@@ -3379,10 +3439,10 @@
     var vals = [];
     var units = {};
     var unitOf = {};
-    var re = /([0-9]+(?:[.][0-9]+)?)\s*(mg|mcg|ml|gm|g|جم|مجم|مل|iu)?/g;
+    var re = /([0-9]+(?:[.ع][0-9]+)?)\s*(mg|mcg|ml|gm|g|جم|مجم|مل|iu)?/g;
     var m;
     while ((m = re.exec(n)) !== null) {
-      var num = parseFloat(m[1]);
+      var num = parseFloat(m[1].replace('ع', '.'));
       if (!isFinite(num)) continue;
       var u = m[2] || '';
       /* الجرام يتحوّل لمجم: «1 جم» و«1000 مجم» نفس الرقم */
@@ -3490,8 +3550,12 @@
       var sig = P.signatureOf(it.name);
       if (!sig.core) return;
       /* التجميع بالقلب الصوتي بس — الشكل الناقص في شيت ما يفصلش الصف،
-         والشكل المتعارض بيتمنع جوه groupSameName */
-      var base = 's:' + (P.translitPhon(canonBrand(sig.core)) || canonBrand(sig.core));
+         والشكل المتعارض بيتمنع جوه groupSameName.
+         V.343: السلة بأول كلمة في القلب بس — كلمة شركة/وصف زيادة
+         («كتافلام Cataflam») كانت بتحط الصنف في سلة تانية فمبيتقارنش أصلًا،
+         والحسم النهائي جوه groupSameName. */
+      var brandWord = String(sig.core).split(' ')[0] || sig.core;
+      var base = 's:' + (P.translitPhon(canonBrand(brandWord)) || canonBrand(brandWord));
       if (!byBase[base]) byBase[base] = [];
       byBase[base].push(it);
     });

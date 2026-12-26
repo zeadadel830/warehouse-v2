@@ -1591,7 +1591,9 @@
 
   function attrsOf(name) {
     var raw = canonName(name);
-    var norm = normalize(raw);
+    /* V.343: النقطة العشرية («50.0 مجم») كانت بتتمسح في normalize فيتقرا التركيز 0 */
+    var norm = normalize(raw.replace(/([0-9])\.([0-9])/g, '$1ع$2'))
+      .replace(/([0-9])ع([0-9])/g, '$1.$2');
     if (!norm) return { conc: '', concG: false, form: '', forms: [], pack: '' };
     var concs = [];
     var concG = false;

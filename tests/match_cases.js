@@ -21,7 +21,7 @@ function extractFn(name) {
   }
   return null;
 }
-const names = ['numsParts', 'queryParts', 'maxDistFor', 'lev', 'phonMatches', 'wordMatches', 'coreWordsMatch', 'orderNameMatch', 'groupSameName', 'strictSameName'];
+const names = ['numsParts', 'queryParts', 'maxDistFor', 'lev', 'phonMatches', 'wordMatches', 'coreWordsMatch', 'groupCoreMatch', 'orderNameMatch', 'groupSameName', 'strictSameName', 'cardKeyOf', 'variantLabelOf'];
 let src = '';
 for (const n of names) { const f = extractFn(n); if (f) src += f + '\n'; }
 const stubs = `
@@ -29,7 +29,7 @@ var state = { dict: { byAr: {}, byEn: {} } };
 function canonBrand(b){ return b; }
 `;
 const mod = new Function('P', 'console', stubs + src +
-  ';return {numsParts:numsParts,queryParts:queryParts,maxDistFor:maxDistFor,lev:lev,orderNameMatch:orderNameMatch,groupSameName:groupSameName,strictSameName:strictSameName};')(P, console);
+  ';return {numsParts:numsParts,queryParts:queryParts,maxDistFor:maxDistFor,lev:lev,orderNameMatch:orderNameMatch,groupSameName:groupSameName,strictSameName:strictSameName,cardKeyOf:cardKeyOf,variantLabelOf:variantLabelOf};')(P, console);
 
 // نفس منطق filterByNumbers (بدون التخزين)
 function searchKeep(query, itemName) {
@@ -136,7 +136,25 @@ const cases = [
   ['كريم/كر', 'تجميع', 'هيدروكورتيزون 1% كريم', 'هيدروكورتيزون 1% كر', true],
   ['فيتامين ك قرص/ق', 'تجميع', 'فيتامين ك 10 مجم 20 قرص', 'فيتامين ك 10 مجم 20 ق', true],
   ['فيتامين ك/د مش نفس الصنف', 'تجميع', 'فيتامين ك 10 مجم 20 قرص', 'فيتامين د 10 مجم 20 قرص', false],
-  ['شريط من غير عدد كلي يفرّق', 'تجميع', 'كتافلام 50 مجم 20 قرص', 'كتافلام 50 مجم 2 شريط', false]
+  ['شريط من غير عدد كلي يفرّق', 'تجميع', 'كتافلام 50 مجم 20 قرص', 'كتافلام 50 مجم 2 شريط', false],
+
+  // ===== V.343: كلمة زيادة في قلب الاسم كانت بتفصل الصف (سكرين شوت كتافلام 50) =====
+  ['كتافلام + اسم إنجليزي مكرر', 'تجميع', 'كتافلام 50 مجم 20 قرص', 'كتافلام Cataflam 50 مجم 20 ق', true],
+  ['كتافلام إنجليزي الأول', 'تجميع', 'كتافلام 50 مجم 20 قرص', 'Cataflam كتافلام 50 مجم 20 ق', true],
+  ['كتافلام + شركة عربي', 'تجميع', 'كتافلام 50 مجم 20 قرص', 'كتافلام نوفارتس 50 مجم 20 ق', true],
+  ['كتافلام + شركة إنجليزي', 'تجميع', 'كتافلام 50 مجم 20 قرص', 'كتافلام Novartis 50 مجم 20 ق', true],
+  ['كتافلام مغلف', 'تجميع', 'كتافلام 50 مجم 20 قرص', 'كتافلام مغلف 50 مجم 20 ق', true],
+  ['كتافلام فلم كوتد', 'تجميع', 'كتافلام 50 مجم 20 قرص', 'كتافلام فلم كوتد 50 مجم 20 ق', true],
+  ['كتافلام ملزوق في الرقم', 'تجميع', 'كتافلام 50 مجم 20 قرص', 'كتافلام50 مجم 20 ق', true],
+  ['كتافلام ملزوق + إنجليزي', 'تجميع', 'كتافلام 50 مجم 20 قرص', 'كتافلام50 Cataflam مجم 20 ق', true],
+  ['تركيز عشري 50.0', 'تجميع', 'كتافلام 50 مجم 20 قرص', 'كتافلام 50.0 مجم 20 ق', true],
+  ['عبوة عشرية 20.0', 'تجميع', 'كتافلام 50 مجم 20 قرص', 'كتافلام 50 مجم 20.0 ق', true],
+  // أمان: كلمات الخط والعبوة والتركيز والشكل يفضلوا يفرّقوا
+  ['بروفين فورت مش بروفين', 'تجميع', 'بروفين 400 مجم 20 قرص', 'بروفين فورت 400 مجم 20 قرص', false],
+  ['بانادول اكسترا مش بانادول', 'تجميع', 'بانادول 500 مجم 24 قرص', 'بانادول اكسترا 500 مجم 24 قرص', false],
+  ['شركة زيادة بس عبوة مختلفة', 'تجميع', 'كتافلام 50 مجم 20 قرص', 'كتافلام نوفارتس 50 مجم 30 ق', false],
+  ['شركة زيادة بس تركيز مختلف', 'تجميع', 'كتافلام 50 مجم 20 قرص', 'كتافلام نوفارتس 25 مجم 20 ق', false],
+  ['شركة زيادة بس شكل مختلف', 'تجميع', 'كتافلام 50 مجم 20 قرص', 'كتافلام نوفارتس 50 مجم 20 كبسول', false]
 ];
 
 const results = [];
@@ -146,6 +164,16 @@ for (const [desc, kind, q, item, expected] of cases) {
   else if (kind === 'تجميع') got = sameRow(q, item);
   else got = orderMatch(q, item);
   results.push({ desc, kind, q, item, expected, got, ok: got === expected });
+}
+
+// V.343: مفتاح الكارت من غير رقم العنقود، والعنوان الفرعي من غير تكرار العلامة الملزوقة
+const extra = [
+  ['كارت واحد لعنقودين', mod.cardKeyOf({ key: 's:ktflm#0' }) === mod.cardKeyOf({ key: 's:ktflm#3' })],
+  ['عنوان فرعي علامة ملزوقة', mod.variantLabelOf({ displayName: 'كتافلام50 مجم 20 ق' }, 'كتافلام') === '50 مجم 20 ق'],
+  ['عنوان فرعي عادي', mod.variantLabelOf({ displayName: 'كتافلام 50 مجم 20 قرص' }, 'كتافلام') === '50 مجم 20 قرص']
+];
+for (const [desc, ok] of extra) {
+  results.push({ desc, kind: 'تجميع', q: '', item: '', expected: true, got: ok, ok });
 }
 
 const byKind = {};
