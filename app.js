@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.20.127';
-  var APP_EDITS = 232;
+  var APP_VERSION = '2.20.128';
+  var APP_EDITS = 233;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -2427,9 +2427,24 @@
     return 'c:n:' + P.normalize(g.displayName || g.name).replace(/ /g, '');
   }
 
-  /* اسم التركيز/الشكل جوه الكارت: اسم الصنف من غير كلمة العلامة */
+  /* اسم التركيز/الشكل جوه الكارت: اسم الصنف من غير كلمة العلامة.
+     V.347: الصف المدمج عنوانه من اسم فيه الحجم/التركيز لو موجود في أي
+     مخزن («15 جم كريم»)، مش من أرخص صنف لو شيتُه مش كاتب الحجم («كريم») */
   function variantLabelOf(g, cardName) {
-    var nm = String(g.displayName || g.name || '').trim();
+    var label = variantLabelOfName(String(g.displayName || g.name || '').trim(), cardName);
+    if (!/[0-9]/.test(label) && g.byWh) {
+      var best = '';
+      Object.keys(g.byWh).forEach(function (wid) {
+        var it = g.byWh[wid];
+        if (!it || !it.name) return;
+        var l = variantLabelOfName(String(it.name).trim(), cardName);
+        if (/[0-9]/.test(l) && (!best || l.length < best.length)) best = l;
+      });
+      if (best) return best;
+    }
+    return label;
+  }
+  function variantLabelOfName(nm, cardName) {
     var brandWords = P.normalize(cardName).split(' ').filter(function (w) { return !!w; });
     var rest = nm.split(/\s+/).filter(function (w) {
       var nw = P.normalize(w);
@@ -2811,6 +2826,10 @@
      - حرف واحد بعد الاسم (فيتامين ك غير فيتامين د).
      - الشكل المتعارض لو الاتنين مذكورين (شراب غير اقراص، محلول غير مرهم).
      - التركيز: لازم يتساوى، ولو طرف مفيهوش تركيز خالص والتاني فيه يبقى صفين.
+     - V.347: حجم الأنبوبة/الزجاجة (15 جم كريم، 100 مل شراب، 15 مل نقط) ده
+       حجم عبوة مش تركيز: الناقص في طرف يتجمع («لاميفين كريم» = «لاميفين
+       15 جم كريم»)، والمختلف في الطرفين يفرّق (15 جم غير 30 جم). النسبة %
+       والتركيز الحقيقي (125/250 مجم) يفضلوا يفرّقوا زي ما هما.
      - عدد العبوة: بيفرّق بس لو الاتنين مذكورين ومختلفين (20 ق غير 30 ق)،
        ولو طرف مش ذاكر العدد يتجمع عادي. عدد الشرايط من غير عدد كلي يفرّق
        لو الطرف التاني ذاكر عدد عبوة («2 شريط» مجهولة العدد الكلي).
@@ -2830,6 +2849,8 @@
      'vial drop drops oint ointment cream gel eff spray sol solution').split(' ')
       .forEach(function (w) { FORM_WORDS[w] = 1; });
     var STRIP_WORDS = { 'شريط': 1, 'شرايط': 1, 'علبه': 1, 'باكت': 1, 'كرتونه': 1 };
+    /* V.347: أشكال الحجم فيها (جم/مل) حجم عبوة مش تركيز */
+    var SIZE_FORMS = { cream: 1, oint: 1, gel: 1, syr: 1, drop: 1, sol: 1, spray: 1, lotion: 1, shampoo: 1 };
 
     function tokensOf(name) {
       return P.normalize(P.canonName(name).replace(/([0-9])\.([0-9])/g, '$1ع$2'))
@@ -2850,19 +2871,65 @@
       /* حرف واحد بعد العلامة جزء من هوية الصنف (فيتامين ك/د) */
       var letters = {};
       coreWords.slice(1).forEach(function (w) { if (w.length === 1) letters[w] = 1; });
-      /* التركيز كمجموعة قيم بوحداتها (1 جم = 1000 مجم من attrsOf أصلًا) */
-      var conc = [];
-      if (attrs.conc) {
-        var parts = String(attrs.conc).split('/');
-        var unit = '';
-        for (var ci = parts.length - 1; ci >= 0; ci--) {
-          var cm = parts[ci].match(/^([0-9.]+)([a-z%]*)$/);
-          if (!cm) continue;
-          if (cm[2]) unit = cm[2];
-          conc.push(String(parseFloat(cm[1])) + unit);
+      /* V.347: الشكل من attrsOf، و«لوشن/شامبو» مش في خريطة الأشكال أصلًا
+         فبنلقطهم من الكلمات عشان حجمهم يتعامل كحجم عبوة */
+      var forms = (attrs.forms || []).slice();
+      toks.forEach(function (t) {
+        var w = t.replace(/[0-9ع\/]/g, '');
+        if ((w === 'لوشن' || w === 'لوسيون' || w === 'lotion') && forms.indexOf('lotion') < 0) forms.push('lotion');
+        if ((w === 'شامبو' || w === 'shampoo') && forms.indexOf('shampoo') < 0) forms.push('shampoo');
+      });
+      var sizeForm = forms.some(function (f) { return !!SIZE_FORMS[f]; });
+      /* V.347: أرقام بوحدة بوحدتها الأصلية — attrsOf بيحوّل «15 جم» لـ15000mg
+         فبيبان تركيز، وبيقص التركيز عند مكوّنين فحجم الزجاجة بيضيع أصلًا.
+         هنا بنقرا كل «رقم + وحدة» زي ما هي، والتصنيف تركيز/حجم وقت المقارنة. */
+      var concE = [];
+      (function () {
+        var raw = P.canonName(name);
+        var norm = P.normalize(raw.replace(/([0-9])\.([0-9])/g, '$1ع$2'))
+          .replace(/([0-9])ع([0-9])/g, '$1.$2');
+        if (!norm) return;
+        /* النسبة % تركيز حقيقي دايمًا (1% غير 2% كريم) */
+        var pm = String(raw).replace(/[٠-٩]/g, function (d) { return '٠١٢٣٤٥٦٧٨٩'.indexOf(d); })
+          .match(/([0-9]+(?:\.[0-9]+)?)\s*%/g) || [];
+        pm.forEach(function (x) {
+          var v = parseFloat(String(x).replace('%', '').trim());
+          if (isFinite(v)) concE.push({ v: v, u: '%' });
+        });
+        /* نفس قطع الشظية اللي في attrsOf: أرقام قبل أول كلمة اسم حقيقية مش تركيز */
+        var scan = norm;
+        var toks0 = norm.split(' ');
+        var cut = 0;
+        for (var ti0 = 0; ti0 < toks0.length; ti0++) {
+          var w0 = toks0[ti0].replace(/[^\p{L}]/gu, '');
+          if (w0.length >= 4 && !/^(مجم|ملجم|مج|جم|مل|قرص|اقراص|شريط|كيس|كبسول|امبول|فيال|لبوس|نقط|قطره|كريم|مرهم|شراب|فوار|محلول)$/.test(w0)) { cut = ti0; break; }
         }
-        conc = conc.filter(function (v, i) { return conc.indexOf(v) === i; }).sort();
-      }
+        if (cut > 0 && /[0-9]/.test(toks0.slice(0, cut).join(' '))) scan = toks0.slice(cut).join(' ');
+        var UNIT = {
+          'مجم': 'mg', 'ملجم': 'mg', 'مج': 'mg', 'mg': 'mg',
+          'ميكروجرام': 'mcg', 'mcg': 'mcg',
+          'جم': 'g', 'جرام': 'g', 'g': 'g', 'gm': 'g',
+          'مل': 'ml', 'ml': 'ml',
+          'iu': 'iu', 'وحده': 'iu', 'وحدة': 'iu', 'مليون': 'mu'
+        };
+        var re = /([0-9]+(?:\.[0-9]+)?)(?:\s*\/\s*([0-9]+(?:\.[0-9]+)?))?\s*(مجم|ملجم|مج|ميكروجرام|mcg|جرام|جم|gm|g|مل|ml|iu|وحده|وحدة|مليون|mg)/g;
+        var m;
+        while ((m = re.exec(scan)) !== null) {
+          var a = parseFloat(m[1]);
+          var b = (m[2] !== undefined && m[2] !== '') ? parseFloat(m[2]) : null;
+          var u = UNIT[m[3]] || '';
+          if (!u || !isFinite(a)) continue;
+          if (b !== null && isFinite(b)) {
+            /* تركيب 80/10 مجم، أو كسر 1/2 مجم — تركيز حقيقي */
+            if (a < b && a === 1) concE.push({ v: a / b, u: u });
+            else { concE.push({ v: a, u: u }); concE.push({ v: b, u: u }); }
+            continue;
+          }
+          /* «250 مجم/5 مل»: الـ5 مل مقام التركيز مش حجم الزجاجة */
+          var denom = /\/\s*$/.test(scan.slice(0, m.index));
+          concE.push({ v: a, u: u, denom: denom ? 1 : 0 });
+        }
+      })();
       /* أرقام من غير وحدة: عدد عبوة أو تركيز مكتوب من غير وحدة */
       var bare = np.vals.filter(function (v) { return !np.units[v]; });
       /* عدد الشرايط: يتجاهل لو العدد الكلي مكتوب وبيتقسم عليه (V.342)،
@@ -2896,7 +2963,7 @@
       });
       return {
         coreWords: coreWords, quals: quals, letters: letters,
-        forms: attrs.forms || [], conc: conc, bare: bare,
+        forms: forms, concE: concE, sizeForm: sizeForm, bare: bare,
         pack: pack, stripUnknown: stripUnknown.sort(),
         brandForms: coreWords.length
           ? [coreWords[0]].concat(P.aliasForms(coreWords[0])).map(function (w) {
@@ -2939,12 +3006,55 @@
       if (A.stripUnknown.join('+') !== B.stripUnknown.join('+')) return false;
     } else if (A.stripUnknown.length && Object.keys(B.pack).length) return false;
     else if (B.stripUnknown.length && Object.keys(A.pack).length) return false;
-    /* التركيز */
-    if (A.conc.length && B.conc.length) {
-      if (A.conc.join('+') !== B.conc.join('+')) return false;
+    /* V.347: فصل التركيز الحقيقي عن حجم العبوة. الحجم (جم/مل) في شكل
+       موضعي/شراب/نقط/محلول/بخاخ/لوشن حجم أنبوبة أو زجاجة، مش تركيز.
+       التصنيف بيبص على شكل الطرفين: شيت ممكن يكتب «لاميفين 15 جم» من غير
+       كلمة كريم والتاني «لاميفين كريم» — بس بحارس مقدار لو الشكل ناقص في
+       طرف الحجم، عشان «اوجمنتين 1 جم» ما يبقاش حجم قصاد «اوجمنتين شراب». */
+    var pairSizeForm = A.sizeForm || B.sizeForm;
+    function splitConc(side) {
+      var trueC = [], size = [];
+      var hasStrength = side.concE.some(function (e) {
+        return e.u === 'mg' || e.u === 'mcg' || e.u === '%';
+      });
+      var hasDenomMl = side.concE.some(function (e) { return e.u === 'ml' && e.denom; });
+      var syrSol = side.forms.indexOf('syr') >= 0 || side.forms.indexOf('sol') >= 0 ||
+        A.forms.indexOf('syr') >= 0 || A.forms.indexOf('sol') >= 0 ||
+        B.forms.indexOf('syr') >= 0 || B.forms.indexOf('sol') >= 0;
+      side.concE.forEach(function (e) {
+        var isSize = false;
+        if (pairSizeForm && !e.denom && (e.u === 'g' || e.u === 'ml')) {
+          /* «اموكسيل 250مجم 5مل شراب» من غير شرطة: الـ5 مل مقام تركيز
+             مش زجاجة 5 مل — مل صغير مع تركيز مجم في شراب/محلول يفضل تركيز.
+             النقط مستثناة: مل النقط حجم زجاجة دايمًا. */
+          var denomLike = e.u === 'ml' && e.v <= 10 && hasStrength && syrSol &&
+            side.forms.indexOf('drop') < 0;
+          /* «شراب 1 جم/5 مل»: الجرام الصغير مع مقام مل تركيز مش حجم */
+          var strengthG = e.u === 'g' && e.v <= 2 && hasDenomMl && syrSol;
+          if (!denomLike && !strengthG &&
+              (side.sizeForm || (e.u === 'g' ? e.v >= 5 : e.v >= 10))) isSize = true;
+        }
+        if (isSize) { size.push(String(e.v) + e.u); return; }
+        var v = e.v, u = e.u;
+        if (u === 'g') { v = v * 1000; u = 'mg'; }
+        else if (u === 'mu') { v = v * 1000000; u = 'iu'; }
+        trueC.push(String(Math.round(v * 1000) / 1000) + u);
+      });
+      function uniqSort(x) {
+        return x.filter(function (v, i) { return x.indexOf(v) === i; }).sort();
+      }
+      return { trueC: uniqSort(trueC), size: uniqSort(size) };
+    }
+    var ca = splitConc(A), cb = splitConc(B);
+    /* الحجم مذكور في الطرفين ومختلف = عبوتين مختلفتين السعر (15 جم غير 30 جم،
+       زجاجة 100 مل غير 200 مل). الناقص في طرف يتجمع زي عدد العبوة. */
+    if (ca.size.length && cb.size.length && ca.size.join('+') !== cb.size.join('+')) return false;
+    /* التركيز الحقيقي */
+    if (ca.trueC.length && cb.trueC.length) {
+      if (ca.trueC.join('+') !== cb.trueC.join('+')) return false;
       return bareOk(A.bare, B.bare);
     }
-    if (!A.conc.length && !B.conc.length) {
+    if (!ca.trueC.length && !cb.trueC.length) {
       /* مفيش تركيز بوحدة في الاتنين: الرقم الزيادة لازم يكون عدد عبوة،
          غير كده ده تركيز مكتوب من غير وحدة في طرف واحد بس فيفرّق */
       if (!bareOk(A.bare, B.bare)) return false;
@@ -2957,11 +3067,12 @@
     /* طرف فيه تركيز بوحدة والتاني لأ: التاني لازم يكون كاتب نفس التركيز
        من غير وحدة («بروفين 400 20 قرص» = «بروفين 400 مجم 20 قرص»)،
        ولو مش كاتبه خالص يبقى تركيز مجهول قصاد معروف = صفين */
-    var withConc = A.conc.length ? A : B;
-    var noConc = A.conc.length ? B : A;
+    var withConc = ca.trueC.length ? A : B;
+    var withTrue = ca.trueC.length ? ca.trueC : cb.trueC;
+    var noConc = ca.trueC.length ? B : A;
     var rest = noConc.bare.slice();
-    for (var i = 0; i < withConc.conc.length; i++) {
-      var cv = parseFloat(withConc.conc[i]);
+    for (var i = 0; i < withTrue.length; i++) {
+      var cv = parseFloat(withTrue[i]);
       var at = rest.indexOf(String(cv));
       if (at < 0 && cv >= 1000) at = rest.indexOf(String(cv / 1000));   /* 1 = 1 جم */
       if (at < 0) return false;
@@ -3798,18 +3909,37 @@
     var groups = {};
     Object.keys(byBase).forEach(function (base) {
       var arr = byBase[base].map(function (it) { return { it: it, np: numsParts(it.name) }; });
-      /* union-find على الأرقام */
+      /* union-find على الأرقام.
+         V.347: الدمج لازم يبقى متوافق مع كل أعضاء الصف، مش مع صنف واحد بس —
+         وإلا «كريم 15 جم» و«كريم 30 جم» يندمجوا عن طريق «كريم» من غير حجم
+         وسيط بينهم، رغم إن الحجمين المختلفين لازم يفضلوا صفين. */
       var parent = arr.map(function (_, i) { return i; });
+      var members = arr.map(function (_, i) { return [i]; });
       function find(x) { while (parent[x] !== x) { parent[x] = parent[parent[x]]; x = parent[x]; } return x; }
-      function union(x, y) { var rx = find(x), ry = find(y); if (rx !== ry) parent[ry] = rx; }
-      function subsetMerge(a, b) {
+      var pairCache = {};
+      function samePair(i, j) {
+        if (i > j) { var t = i; i = j; j = t; }
+        var k = i + ':' + j;
         /* V.289: تركيزين مختلفين = صفين منفصلين دايمًا — القاعدة كلها في groupSameName */
-        return groupSameName(a.it.name, b.it.name);
+        if (!(k in pairCache)) pairCache[k] = groupSameName(arr[i].it.name, arr[j].it.name);
+        return pairCache[k];
+      }
+      function tryUnion(x, y) {
+        var rx = find(x), ry = find(y);
+        if (rx === ry) return;
+        for (var a = 0; a < members[rx].length; a++) {
+          for (var b = 0; b < members[ry].length; b++) {
+            if (!samePair(members[rx][a], members[ry][b])) return;
+          }
+        }
+        parent[ry] = rx;
+        members[rx] = members[rx].concat(members[ry]);
+        members[ry] = [];
       }
       for (var i = 0; i < arr.length; i++) {
         for (var j = i + 1; j < arr.length; j++) {
           if (find(i) === find(j)) continue;
-          if (subsetMerge(arr[i], arr[j])) union(i, j);
+          if (samePair(i, j)) tryUnion(i, j);
         }
       }
       var clusters = {};
