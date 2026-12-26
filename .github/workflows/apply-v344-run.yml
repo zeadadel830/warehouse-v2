@@ -1,0 +1,15 @@
+name: apply-v344
+on:
+  push:
+    paths:
+      - '.github/workflows/apply-v344-run.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: apply
+        run: bash apply-v344.sh
