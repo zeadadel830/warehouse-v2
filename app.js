@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.20.124';
-  var APP_EDITS = 229;
+  var APP_VERSION = '2.20.125';
+  var APP_EDITS = 230;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -2760,50 +2760,6 @@
     return true;
   }
 
-  /* V.343: كلمات زيادة في قلب الاسم مش بتغيّر الصنف: اسم الشركة، وصف التغليف،
-     أو نفس العلامة مكررة باللغة التانية («كتافلام Cataflam» / «كتافلام نوفارتس» /
-     «كتافلام مغلف»). دي كانت بتفصل صف المقارنة صفين لنفس الصنف بالظبط.
-     كلمات الخط (فورت/اكسترا/بلس...) مش في القايمة عمدًا — دي صنف تاني. */
-  function groupCoreMatch(aName, bName) {
-    var GROUP_IGNORE_WORDS = {};
-    ('نوفارتس novartis سانوفي sanofi فايزر pfizer جلاكسو gsk استرازينيكا astrazeneca ' +
-     'ميرك merck باير bayer روش roche ابوت abbott ايفا eva فاركو pharco امون amoun ' +
-     'الحكمه hikma جلفار julphar سيديكو cid النيل ممفيس memphis القاهره الاسكندريه ' +
-     'العربيه المصريه شركه للادويه فارما pharma لاب lab مختبرات مغلف مغلفه فلم كوتد ' +
-     'film coated fct fc').split(' ').forEach(function (w) { GROUP_IGNORE_WORDS[w] = 1; });
-    var aCore = String((P.signatureOf(aName || '') || {}).core || '').trim();
-    var bCore = String((P.signatureOf(bName || '') || {}).core || '').trim();
-    if (!aCore || !bCore) return false;
-    function clean(words, other) {
-      return words.filter(function (w, i) {
-        if (GROUP_IGNORE_WORDS[w]) return false;
-        /* نفس العلامة مكررة باللغة التانية: الكلمة اللي مرادفها موجود في الاسم التاني زيادة */
-        var al = P.aliasForms(w);
-        for (var k = 0; k < al.length; k++) {
-          if (other.indexOf(al[k]) >= 0 && other.indexOf(w) === -1) return false;
-        }
-        return true;
-      });
-    }
-    var aw0 = aCore.split(' ').filter(function (w) { return !!w; });
-    var bw0 = bCore.split(' ').filter(function (w) { return !!w; });
-    var aw = clean(aw0, bw0);
-    var bw = clean(bw0, aw0);
-    if (!aw.length || !bw.length || aw.length !== bw.length) return false;
-    function mk(w) {
-      return { raw: w, sk: P.translitSkeleton(w), soft: P.translitSoft(w), phon: P.translitPhon(w) };
-    }
-    for (var i = 0; i < aw.length; i++) {
-      var forms = [aw[i]].concat(P.aliasForms(aw[i]));
-      var hit = false;
-      for (var f = 0; f < forms.length && !hit; f++) {
-        if (wordMatches(mk(forms[f]), mk(bw[i]))) hit = true;
-      }
-      if (!hit) return false;
-    }
-    return true;
-  }
-
   /* مطابقة اسم طلبية بصنف: نفس القلب، وشكل وتركيز متوافقين.
      الصنف الناقص التركيز يعدّي كمرشح (مش معروف)، والتركيز المختلف ممنوع. */
   function orderNameMatch(query, itemName) {
@@ -2824,43 +2780,170 @@
     return true;
   }
 
-  /* نفس الصنف في جدول المقارنة؟ نفس القلب، شكل مش متعارض (الناقص يعدّي)،
-     تركيز متوافق في الاتجاهين، والأرقام تتطابق أو الفرق تركيز مذكور بوحدة.
-     حجم الإزازة (مل زيادة عن تركيز مجم/مل) مش بيفرّق الصف، لكن عدد العبوة بيفرّق. */
+  /* V.344: قاعدة زياد للتجميع في جدول المقارنة — الاسم متشابه والتركيز واحد
+     يبقى صف واحد، مهما المخزن كتب كلمات زيادة في الاسم (شركة/وصف/أي كلمة).
+     اللي لسه بيفرّق الصف عشان أمان الفلوس:
+     - كلمات الخط (فورت/اكسترا/بلس/ادفانس/جونيور/اطفال): بروفين غير بروفين فورت.
+     - حرف واحد بعد الاسم (فيتامين ك غير فيتامين د).
+     - الشكل المتعارض لو الاتنين مذكورين (شراب غير اقراص، محلول غير مرهم).
+     - التركيز: لازم يتساوى، ولو طرف مفيهوش تركيز خالص والتاني فيه يبقى صفين.
+     - عدد العبوة: بيفرّق بس لو الاتنين مذكورين ومختلفين (20 ق غير 30 ق)،
+       ولو طرف مش ذاكر العدد يتجمع عادي. عدد الشرايط من غير عدد كلي يفرّق
+       لو الطرف التاني ذاكر عدد عبوة («2 شريط» مجهولة العدد الكلي).
+     البحث ومطابقة الطلبية زي ما هما (coreWordsMatch الصارمة) — دي للتجميع بس. */
   function groupSameName(aName, bName) {
-    if (!groupCoreMatch(aName, bName)) return false;   /* V.343 */
-    if (!P.formSame(aName, bName)) return false;
-    if (!P.concSame(aName, bName) || !P.concSame(bName, aName)) return false;
-    function stripBottle(name) {
+    var QUALIFIERS = {
+      'فورت': 'forte', 'forte': 'forte', 'fort': 'forte',
+      'اكسترا': 'extra', 'extra': 'extra',
+      'بلس': 'plus', 'plus': 'plus',
+      'ادفانس': 'advance', 'advance': 'advance', 'advanced': 'advance',
+      'جونيور': 'junior', 'junior': 'junior',
+      'اطفال': 'kids', 'children': 'kids', 'child': 'kids', 'kids': 'kids'
+    };
+    var FORM_WORDS = {};
+    ('قرص اقراص ق تاب كبسول كب شراب شر امبول امب فيال لبوس لب نقط قطره قط كريم كر مرهم مر ' +
+     'محلول فوار بخاخ جل tab tabs tablet tablets cap caps capsule syr syrup supp amp ampoule ' +
+     'vial drop drops oint ointment cream gel eff spray sol solution').split(' ')
+      .forEach(function (w) { FORM_WORDS[w] = 1; });
+    var STRIP_WORDS = { 'شريط': 1, 'شرايط': 1, 'علبه': 1, 'باكت': 1, 'كرتونه': 1 };
+
+    function tokensOf(name) {
+      return P.normalize(P.canonName(name).replace(/([0-9])\.([0-9])/g, '$1ع$2'))
+        .split(' ').filter(function (t) { return !!t; });
+    }
+    function sideOf(name) {
+      var core = String((P.signatureOf(name || '') || {}).core || '').trim();
+      var coreWords = core.split(' ').filter(function (w) { return !!w; });
+      var attrs = P.attrsOf(name);
       var np = numsParts(name);
-      var conc = P.concVals(P.attrsOf(name).conc);
-      var vals = np.vals.filter(function (v) {
-        if (np.unitOf && np.unitOf[v] === 'ml' && conc.indexOf(v) < 0) return false;
-        /* V.342: عدد الشرايط يتجاهل بس لو العدد الكلي مكتوب وبيتقسم عليه
-           («2 شريط 20 ق» = «20 قرص») — من غير عدد كلي يفضل يفرّق الصف */
-        if (np.unitOf && np.unitOf[v] === 'strip') {
-          var sv = parseFloat(v);
-          var total = np.vals.some(function (o) {
-            var ov = parseFloat(o);
-            return o !== v && !np.unitOf[o] && ov > sv && ov % sv === 0;
-          });
-          if (total) return false;
-        }
-        return true;
+      var toks = tokensOf(name);
+      /* كلمات الخط في الاسم كله، مش القلب بس («بانادول 500 اكسترا») */
+      var quals = {};
+      toks.forEach(function (t) {
+        var w = t.replace(/[0-9ع\/]/g, '');
+        if (QUALIFIERS[w]) quals[QUALIFIERS[w]] = 1;
       });
-      return { vals: vals, units: np.units };
+      /* حرف واحد بعد العلامة جزء من هوية الصنف (فيتامين ك/د) */
+      var letters = {};
+      coreWords.slice(1).forEach(function (w) { if (w.length === 1) letters[w] = 1; });
+      /* التركيز كمجموعة قيم بوحداتها (1 جم = 1000 مجم من attrsOf أصلًا) */
+      var conc = [];
+      if (attrs.conc) {
+        var parts = String(attrs.conc).split('/');
+        var unit = '';
+        for (var ci = parts.length - 1; ci >= 0; ci--) {
+          var cm = parts[ci].match(/^([0-9.]+)([a-z%]*)$/);
+          if (!cm) continue;
+          if (cm[2]) unit = cm[2];
+          conc.push(String(parseFloat(cm[1])) + unit);
+        }
+        conc = conc.filter(function (v, i) { return conc.indexOf(v) === i; }).sort();
+      }
+      /* أرقام من غير وحدة: عدد عبوة أو تركيز مكتوب من غير وحدة */
+      var bare = np.vals.filter(function (v) { return !np.units[v]; });
+      /* عدد الشرايط: يتجاهل لو العدد الكلي مكتوب وبيتقسم عليه (V.342)،
+         وغير كده عدد عبوة مجهول الكلي */
+      var stripUnknown = [];
+      bare = bare.filter(function (v) {
+        if (!np.unitOf || np.unitOf[v] !== 'strip') return true;
+        var sv = parseFloat(v);
+        var total = np.vals.some(function (o) {
+          var ov = parseFloat(o);
+          return o !== v && !np.unitOf[o] && ov > sv && ov % sv === 0;
+        });
+        if (!total) stripUnknown.push(v);
+        return false;
+      });
+      /* أرقام في مكان العبوة: قبل كلمة الشكل أو ملزوقة فيها أو بعدها */
+      var pack = {};
+      toks.forEach(function (t, ti) {
+        var xm = t.match(/^([0-9]+)x([0-9]+)$/);
+        if (xm) { pack[String(parseInt(xm[1], 10) * parseInt(xm[2], 10))] = 1; return; }
+        var m = t.match(/^([0-9]+(?:ع[0-9]+)?)(.*)$/);
+        if (!m) return;
+        var v = String(parseFloat(m[1].replace('ع', '.')));
+        var rest = m[2] || '';
+        if (rest && FORM_WORDS[rest]) { pack[v] = 1; return; }
+        if (!rest) {
+          var next = toks[ti + 1] || '';
+          var prev = toks[ti - 1] || '';
+          if (FORM_WORDS[next] || FORM_WORDS[prev]) pack[v] = 1;
+        }
+      });
+      return {
+        coreWords: coreWords, quals: quals, letters: letters,
+        forms: attrs.forms || [], conc: conc, bare: bare,
+        pack: pack, stripUnknown: stripUnknown.sort(),
+        brandForms: coreWords.length
+          ? [coreWords[0]].concat(P.aliasForms(coreWords[0])).map(function (w) {
+              return { raw: w, sk: P.translitSkeleton(w), soft: P.translitSoft(w), phon: P.translitPhon(w) };
+            })
+          : []
+      };
     }
-    var a = stripBottle(aName), b = stripBottle(bName);
-    var small = a.vals.length <= b.vals.length ? a : b;
-    var large = a.vals.length <= b.vals.length ? b : a;
-    for (var i = 0; i < small.vals.length; i++) {
-      if (large.vals.indexOf(small.vals[i]) === -1) return false;
+    function setEq(a, b) {
+      var ka = Object.keys(a), kb = Object.keys(b);
+      if (ka.length !== kb.length) return false;
+      return ka.every(function (k) { return !!b[k]; });
     }
-    for (var j = 0; j < large.vals.length; j++) {
-      if (small.vals.indexOf(large.vals[j]) !== -1) continue;
-      if (!large.units[large.vals[j]]) return false;
+    function subset(a, b) {
+      return a.every(function (v) { return b.indexOf(v) >= 0; });
     }
-    return true;
+    /* الأرقام من غير وحدة متوافقة لو واحدة جزء من التانية:
+       عدد عبوة ناقص في طرف يتجمع، و20 قصاد 30 لأ */
+    function bareOk(a, b) { return subset(a, b) || subset(b, a); }
+
+    /* بيانات الاسم دالة نقية وبتتكرر في مقارنات كتير جوه السلة — كاش محدود */
+    var cache = groupSameName._sideCache || (groupSameName._sideCache = {});
+    if (Object.keys(cache).length > 2000) cache = groupSameName._sideCache = {};
+    var A = cache[aName] || (cache[aName] = sideOf(aName));
+    var B = cache[bName] || (cache[bName] = sideOf(bName));
+    if (!A.coreWords.length || !B.coreWords.length) return false;
+    /* العلامة: أول كلمة في القلب، بتسامح الكتابة واللغة (كتافلام/كاتافلام/Cataflam) */
+    var brandHit = false;
+    A.brandForms.forEach(function (f) { if (wordMatches(f, B.brandForms[0])) brandHit = true; });
+    B.brandForms.forEach(function (f) { if (wordMatches(f, A.brandForms[0])) brandHit = true; });
+    if (!brandHit) return false;
+    if (!setEq(A.quals, B.quals)) return false;
+    if (!setEq(A.letters, B.letters)) return false;
+    /* الشكل المتعارض بيفرّق، والناقص يعدّي */
+    if (A.forms.length && B.forms.length &&
+        !A.forms.some(function (f) { return B.forms.indexOf(f) >= 0; })) return false;
+    /* عدد شرايط من غير عدد كلي: يفرّق لو الطرف التاني ذاكر عدد عبوة،
+       ولو الاتنين كده لازم عدد الشرايط نفسه */
+    if (A.stripUnknown.length && B.stripUnknown.length) {
+      if (A.stripUnknown.join('+') !== B.stripUnknown.join('+')) return false;
+    } else if (A.stripUnknown.length && Object.keys(B.pack).length) return false;
+    else if (B.stripUnknown.length && Object.keys(A.pack).length) return false;
+    /* التركيز */
+    if (A.conc.length && B.conc.length) {
+      if (A.conc.join('+') !== B.conc.join('+')) return false;
+      return bareOk(A.bare, B.bare);
+    }
+    if (!A.conc.length && !B.conc.length) {
+      /* مفيش تركيز بوحدة في الاتنين: الرقم الزيادة لازم يكون عدد عبوة،
+         غير كده ده تركيز مكتوب من غير وحدة في طرف واحد بس فيفرّق */
+      if (!bareOk(A.bare, B.bare)) return false;
+      var big = A.bare.length >= B.bare.length ? A : B;
+      var small = big === A ? B : A;
+      return big.bare.every(function (v) {
+        return small.bare.indexOf(v) >= 0 || !!big.pack[v];
+      });
+    }
+    /* طرف فيه تركيز بوحدة والتاني لأ: التاني لازم يكون كاتب نفس التركيز
+       من غير وحدة («بروفين 400 20 قرص» = «بروفين 400 مجم 20 قرص»)،
+       ولو مش كاتبه خالص يبقى تركيز مجهول قصاد معروف = صفين */
+    var withConc = A.conc.length ? A : B;
+    var noConc = A.conc.length ? B : A;
+    var rest = noConc.bare.slice();
+    for (var i = 0; i < withConc.conc.length; i++) {
+      var cv = parseFloat(withConc.conc[i]);
+      var at = rest.indexOf(String(cv));
+      if (at < 0 && cv >= 1000) at = rest.indexOf(String(cv / 1000));   /* 1 = 1 جم */
+      if (at < 0) return false;
+      rest.splice(at, 1);
+    }
+    return bareOk(rest, withConc.bare);
   }
 
   /* ===== V.295: قاعدة زياد — التخصيص بيضيّق النتيجة وميوسّعهاش ===== */
@@ -3553,7 +3636,10 @@
          والشكل المتعارض بيتمنع جوه groupSameName.
          V.343: السلة بأول كلمة في القلب بس — كلمة شركة/وصف زيادة
          («كتافلام Cataflam») كانت بتحط الصنف في سلة تانية فمبيتقارنش أصلًا،
-         والحسم النهائي جوه groupSameName. */
+         والحسم النهائي جوه groupSameName.
+         V.344: المفتاح الصوتي لأول كلمة بيجمع اختلافات الكتابة واللغة في سلة
+         واحدة (كتافلام/كاتافلام/Cataflam = ktflm)، فالسلة مش بتفصل اللي
+         قاعدة التجميع الجديدة هتجمعه. السلة على نتايج البحث بس، مش الشيت كله. */
       var brandWord = String(sig.core).split(' ')[0] || sig.core;
       var base = 's:' + (P.translitPhon(canonBrand(brandWord)) || canonBrand(brandWord));
       if (!byBase[base]) byBase[base] = [];
