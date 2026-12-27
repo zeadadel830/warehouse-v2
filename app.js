@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.20.139';
-  var APP_EDITS = 244;  /* V.358 */
+  var APP_VERSION = '2.20.140';
+  var APP_EDITS = 245;  /* V.359 */
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -3443,7 +3443,7 @@
     ('نوفارتس novartis سانوفي sanofi فايزر pfizer ايفا eva فاركو pharco امون amoun ' +
      'الحكمه hikma جلاكسو gsk استرازينيكا astrazeneca ميرك merck باير bayer روش roche ' +
      'ابوت abbott ليلي lilly سيديكو cidico النيل ميديزن medizen فارم pharma ' +
-     'قرص اقراص تاب كبسول شراب امبول فيال لبوس نقط قطره كريم مرهم محلول فوار بخاخ بخاخه ' +
+     'قرص اقراص تاب كبسول كبسوله كبسولة معلق شراب امبول فيال لبوس نقط قطره كريم مرهم محلول فوار بخاخ بخاخه ' +
      'جل جيل لوشن لوسيون شامبو غسول مضمضه تحاميل ساشيت بودره مسحوق حقن اكياس كيس سبراي اسبراي صابون معجون ' +
      'tab tabs tablet tablets cap caps capsule syr syrup supp amp ampoule vial drop drops ' +
      'oint ointment cream gel eff spray sol solution lotion shampoo wash mouthwash powder sachet ' +
@@ -3523,7 +3523,8 @@
       coreWords.slice(1).forEach(function (w) { if (w.length === 1) letters[w] = 1; });
       /* V.347: الشكل من attrsOf، و«لوشن/شامبو» مش في خريطة الأشكال أصلًا
          فبنلقطهم من الكلمات عشان حجمهم يتعامل كحجم عبوة */
-      var forms = (attrs.forms || []).slice();
+      /* V.359: معلق وشراب نفس عيلة الشكل (كيورام 457 معلق = 457 شراب) */
+      var forms = (attrs.forms || []).map(function (f) { return f === 'susp' ? 'syr' : f; });
       toks.forEach(function (t) {
         var w = t.replace(/[0-9ع\/]/g, '');
         if ((w === 'لوشن' || w === 'لوسيون' || w === 'lotion') && forms.indexOf('lotion') < 0) forms.push('lotion');
@@ -3584,6 +3585,12 @@
           concE.push({ v: a, u: u, denom: denom ? 1 : 0 });
         }
       })();
+      /* V.359: تركيز مقلوب في الاسم نفسه («كيورام 5.312 شراب» = 312.5) —
+         رقم صغير وثلاث خانات بعد الفاصلة في شيت بيقلب الأرقام */
+      if (!concE.some(function (e) { return e.u === 'mg'; })) {
+        var rm = P.canonName(name).match(/(?:^|\s)([0-9])\s*\.\s*([0-9]{3})(?:\s|-|$)/);
+        if (rm) concE.push({ v: parseFloat(rm[2] + '.' + rm[1]), u: 'mg' });
+      }
       /* أرقام من غير وحدة: عدد عبوة أو تركيز مكتوب من غير وحدة */
       var bare = np.vals.filter(function (v) { return !np.units[v]; });
       /* عدد الشرايط: يتجاهل لو العدد الكلي مكتوب وبيتقسم عليه (V.342)،
@@ -3612,7 +3619,12 @@
         if (!rest) {
           var next = toks[ti + 1] || '';
           var prev = toks[ti - 1] || '';
-          if (FORM_WORDS[next] || FORM_WORDS[prev]) pack[v] = 1;
+          /* V.359: العبوة عدد قبل شكل معدود («12 قرص») — رقم قبل كريم/شراب
+             تركيز («1% كريم»)، ورقم بعد الشكل بونص/سعر («12 ق - 18»،
+             «12 قرص 180 ج») إلا لو مفيش عبوة تانية مذكورة */
+          var COUNTABLE = { 'قرص':1,'اقراص':1,'ق':1,'تاب':1,'كبسول':1,'كب':1,'كبسوله':1,'امبول':1,'امب':1,'فيال':1,'لبوس':1,'ساشيت':1,'اكياس':1,'كيس':1,'تحاميل':1 };
+          if (COUNTABLE[next]) pack[v] = 1;
+          else if (COUNTABLE[prev] && !Object.keys(pack).length && parseFloat(v) <= 60) pack[v] = 1;
         }
       });
       /* V.349: العلامة من brandWordOf (شركة/شكل/رقم في الأول ما يفصلوش) */
@@ -3726,10 +3738,22 @@
     /* الحجم مذكور في الطرفين ومختلف = عبوتين مختلفتين السعر (15 جم غير 30 جم،
        زجاجة 100 مل غير 200 مل). الناقص في طرف يتجمع زي عدد العبوة. */
     if (ca.size.length && cb.size.length && ca.size.join('+') !== cb.size.join('+')) return false;
-    /* التركيز الحقيقي */
+    /* التركيز الحقيقي — V.359: تقريب الشيتات للتركيز (312 قصاد 312.5،
+       457 قصاد 456.25) نفس الصنف، بسماحية نسبية صغيرة 0.5% */
     if (ca.trueC.length && cb.trueC.length) {
-      if (ca.trueC.join('+') !== cb.trueC.join('+')) return false;
-      return bareOk(A.bare, B.bare);
+      if (ca.trueC.length !== cb.trueC.length) return false;
+      for (var ci = 0; ci < ca.trueC.length; ci++) {
+        var ma = ca.trueC[ci].match(/^([0-9.]+)(.*)$/), mb = cb.trueC[ci].match(/^([0-9.]+)(.*)$/);
+        if (!ma || !mb || ma[2] !== mb[2]) return false;
+        var va = parseFloat(ma[1]), vb = parseFloat(mb[1]);
+        if (Math.abs(va - vb) > Math.max(0.5, Math.max(va, vb) * 0.005)) return false;
+      }
+      /* V.359: أرقام زيادة من غير وحدة (بونص «-18»، سعر في الاسم «180 ج»،
+         «س ج») ما تفصلش مدام التركيز واحد — اللي يفرّق عدد عبوة مذكور
+         في الطرفين ومختلف بس */
+      var pa = Object.keys(A.pack), pb = Object.keys(B.pack);
+      if (pa.length && pb.length && pa.join('+') !== pb.join('+')) return false;
+      return true;
     }
     if (!ca.trueC.length && !cb.trueC.length) {
       /* V.349: بخاخ/كريم/شراب... حجم بوحدة في طرف ورقم عاري في التاني
@@ -3764,10 +3788,20 @@
       var cv = parseFloat(withTrue[i]);
       var at = rest.indexOf(String(cv));
       if (at < 0 && cv >= 1000) at = rest.indexOf(String(cv / 1000));   /* 1 = 1 جم */
+      /* V.359: تقريب تركيز من غير وحدة (312 قصاد 312.5 مجم) */
+      if (at < 0) {
+        for (var ri = 0; ri < rest.length; ri++) {
+          var rv = parseFloat(rest[ri]);
+          if (isFinite(rv) && Math.abs(rv - cv) <= Math.max(0.5, cv * 0.005)) { at = ri; break; }
+        }
+      }
       if (at < 0) return false;
       rest.splice(at, 1);
     }
-    return bareOk(rest, withConc.bare);
+    /* V.359: أرقام زيادة (بونص/سعر) ما تفصلش، عدد عبوة مختلف مذكور يفرّق */
+    var pnc = Object.keys(noConc.pack), pwc = Object.keys(withConc.pack);
+    if (pnc.length && pwc.length && pnc.join('+') !== pwc.join('+')) return false;
+    return true;
   }
 
   /* V.351: التركيز الحقيقي المذكور بوحدة في الاسم (مجم/ميكروجرام/%/وحدة) —
