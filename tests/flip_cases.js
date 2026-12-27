@@ -23,7 +23,8 @@ function extractFn(name) {
 }
 const names = ['numsParts', 'lev', 'phonMatches', 'wordMatches', 'brandWordOf',
   'groupSameName', 'statedConcOf', 'clusterItems', 'numSuspect', 'discSwapOf',
-  'discSuspectOf', 'discWeakSwapOf', 'refreshNumFlags', 'flippedSheetStats', 'applySheetFlip',
+  'discSuspectOf', 'discWeakSwapOf', 'refreshNumFlags', 'flippedSheetStats', 'flipPreviewItems',
+  'autoCorrectFlippedSheet', 'applySheetFlip',
   'undoSheetFlip', 'rowDiscFlags', 'finalPriceOf', 'auditSheets'];
 let src = '';
 for (const n of names) { const f = extractFn(n); if (!f) throw new Error('missing ' + n); src += f + '\n'; }
@@ -32,7 +33,7 @@ var state = { dict: { byAr: {}, byEn: {} } };
 function canonBrand(b){ return b; }
 `;
 const M = new Function('P', 'console', stubs + src +
-  ';return {flippedSheetStats:flippedSheetStats,applySheetFlip:applySheetFlip,undoSheetFlip:undoSheetFlip,auditSheets:auditSheets,finalPriceOf:finalPriceOf};')(P, console);
+  ';return {flippedSheetStats:flippedSheetStats,flipPreviewItems:flipPreviewItems,autoCorrectFlippedSheet:autoCorrectFlippedSheet,applySheetFlip:applySheetFlip,undoSheetFlip:undoSheetFlip,auditSheets:auditSheets,finalPriceOf:finalPriceOf};')(P, console);
 
 let pass = 0, fail = 0;
 function c(label, got, want) {
@@ -101,6 +102,37 @@ const wh = [{ id: 'dalla', name: 'دلة' }, { id: 'asia', name: 'اسيا فا�
 const audit = M.auditSheets(wh, flippedSheet(50, 'dalla').concat(normal));
 c('فحص: شيت مقلوب واحد', audit.flipSheets.length, 1);
 c('فحص: بطاقة دلة ٤٤ مشكوك قوي', [audit.flipSheets[0].whName, audit.flipSheets[0].suspect], ['دلة', 44]);
+
+/* V.355: الاستيراد الحاسم بيتصلح بصمت — من غير بوابة سؤال، والعدّادات
+   اللي هتظهر في ملحوظة المراجعة جاية من نتيجة الإصلاح نفسها */
+const autoSheet = flippedSheet(50, 'dalla');
+autoSheet[0].price = 5.22; autoSheet[0].priceSwap = 22.5;
+const preview = M.flipPreviewItems(autoSheet);
+c('اعرضهم عليّ: ٥٠ خصم وسعر واحد', preview.length, 51);
+c('اعرضهم عليّ: أول خصم قبل وبعد', [preview[0].name, preview[0].kind, preview[0].from, preview[0].to],
+  ['صنف0 20 قرص', 'discount', 5.2, 20.5]);
+c('اعرضهم عليّ: السعر قبل وبعد', [preview[1].kind, preview[1].from, preview[1].to], ['price', 5.22, 22.5]);
+const auto = M.autoCorrectFlippedSheet(autoSheet);
+c('إصلاح صامت: اتعمل من غير سؤال', !!auto, true);
+c('إصلاح صامت: عدّادات الملحوظة', [auto.fixedDisc, auto.fixedPrice], [50, 1]);
+c('إصلاح صامت: مفيش مراجعة متبقية', autoSheet.every(x => !x.needsReview), true);
+c('إصلاح صامت: النسخة الاحتياطية فيها قبل وبعد',
+  [auto.backup[0].discount, auto.backup[0].fixedDiscount, auto.backup[0].price, auto.backup[0].fixedPrice],
+  [5.2, 20.5, 5.22, 22.5]);
+const autoRestored = M.undoSheetFlip(autoSheet, auto.backup);
+c('إصلاح صامت: التراجع بيرجع الكل', [autoRestored, autoSheet[0].discount, autoSheet[0].price], [50, 5.2, 5.22]);
+
+/* V.355: تحت العتبة ما فيش إصلاح صامت والقيم والعلامات زي ما هي */
+const below = normal.map(x => Object.assign({}, x, { wid: 'cloud' }));
+for (let i = 0; i < 12; i++)
+  below.push({ id: 'b' + i, wid: 'cloud', name: 'غريب' + i + ' 20 قرص', price: 100, discount: 5.22, needsReview: 1, flag: 'خصم مشكوك' });
+c('تحت العتبة: مفيش إصلاح صامت', M.autoCorrectFlippedSheet(below), null);
+c('تحت العتبة: المشكوك فضل معلّم', below.filter(x => x.discount === 5.22 && x.needsReview).length, 12);
+
+/* V.355: بطاقة الفحص شايلة قائمة العرض للشيت المحفوظ */
+c('فحص: قائمة العرض في البطاقة', audit.flipSheets[0].preview.length, 50);
+c('فحص: أول قيمة في قائمة العرض',
+  [audit.flipSheets[0].preview[0].from, audit.flipSheets[0].preview[0].to], [5.2, 20.5]);
 
 console.log('TOTAL ' + pass + '/' + (pass + fail) + ' = ' + Math.round(pass / (pass + fail) * 100) + '%');
 process.exit(fail ? 1 : 0);
