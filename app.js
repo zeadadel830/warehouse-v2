@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.20.137';
-  var APP_EDITS = 242;
+  var APP_VERSION = '2.20.138';
+  var APP_EDITS = 243;  /* V.357 */
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -1593,6 +1593,21 @@
     } catch (e) { return Promise.resolve(0); }
   }
 
+  /* V.357: صف من غير سعر وخصم معًا مش صنف يتباع ولا يطلب — شظايا اسم
+     ملفوفة على سطرين وعناوين أقسام («# قرص»، «والرقبه ٥٠ مل»، «للقشره»
+     في شيت آسيا الحقيقي: ٦ من ١٠ مراجعة). قاعدة زياد من V.306: من غير
+     سعر وخصم = مش صنف. بيتحذف قبل الحفظ ويتعدّ في المرفوض، والصف اللي
+     فيه فلوس واسم ناقص يفضل مراجعة زي ما هو (الفلوس ممكن تبقى غلط). */
+  function dropNoMoneyItems(items) {
+    var out = [], dropped = 0;
+    (items || []).forEach(function (it) {
+      if ((it.price === null || it.price === undefined) &&
+          (it.discount === null || it.discount === undefined)) { dropped++; return; }
+      out.push(it);
+    });
+    return { items: out, dropped: dropped };
+  }
+
   function saveDraft(whName, file, built, hash, readMs, dates) {
     /* V.299: نشيل سطور الرأس/التذييل من أي مسار قبل الحفظ */
     try {
@@ -1628,8 +1643,11 @@
         });
       } catch (e) { void 0; }
       try { fixCompositeSwaps(built.items); } catch (e) { void 0; }
-      var cleaned = P.dropJunkItems(built.items);
-      built.rejectedRows = 0;   /* V.336: مفيش حذف — كله بيروح المراجعة */
+      /* V.357: حذف الصفوف اللي من غير سعر وخصم بس (مش أصناف) — اللي فيه
+         فلوس ما بيتحذفش مهما كان اسمه ناقص، بيروح المراجعة (V.336) */
+      var noMoney = dropNoMoneyItems(built.items);
+      built.items = noMoney.items;
+      built.rejectedRows = noMoney.dropped;
       built.flagged = built.items.filter(function (x) { return x.needsReview; }).length;
     } catch (e) {}
     var wh = {
@@ -3328,7 +3346,7 @@
      'الحكمه hikma جلاكسو gsk استرازينيكا astrazeneca ميرك merck باير bayer روش roche ' +
      'ابوت abbott ليلي lilly سيديكو cidico النيل ميديزن medizen فارم pharma ' +
      'قرص اقراص تاب كبسول شراب امبول فيال لبوس نقط قطره كريم مرهم محلول فوار بخاخ بخاخه ' +
-     'جل لوشن لوسيون شامبو غسول مضمضه تحاميل ساشيت بودره مسحوق حقن اكياس كيس ' +
+     'جل جيل لوشن لوسيون شامبو غسول مضمضه تحاميل ساشيت بودره مسحوق حقن اكياس كيس سبراي اسبراي صابون معجون ' +
      'tab tabs tablet tablets cap caps capsule syr syrup supp amp ampoule vial drop drops ' +
      'oint ointment cream gel eff spray sol solution lotion shampoo wash mouthwash powder sachet ' +
      'مجم ملجم مج جم جرام غم غرام مل ملي مللي ميكروجرام وحده مليون شريط شرايط علبه باكت كرتونه عبوه ' +
@@ -3366,21 +3384,25 @@
     var QUALIFIERS = {
       'فورت': 'forte', 'forte': 'forte', 'fort': 'forte',
       'اكسترا': 'extra', 'extra': 'extra',
-      'بلس': 'plus', 'plus': 'plus',
+      'بلس': 'plus', 'بلاس': 'plus', 'plus': 'plus',  /* V.357: آسيا بتكتب «بلاس» */
       'ادفانس': 'advance', 'advance': 'advance', 'advanced': 'advance',
       'جونيور': 'junior', 'junior': 'junior',
-      'اطفال': 'kids', 'children': 'kids', 'child': 'kids', 'kids': 'kids'
+      'اطفال': 'kids', 'children': 'kids', 'child': 'kids', 'kids': 'kids',
+      /* V.357: خطوط مركبة حقيقية من الشيتات — «تريتاس» غير «تريتاس كومب»،
+         «ايزابريل» غير «ايزابريل كو»، «جليبتوباك» غير «جليبتوباك مت» (ميتفورمين) */
+      'كومب': 'comb', 'comb': 'comb', 'كو': 'co', 'co': 'co',
+      'مت': 'met', 'met': 'met'
     };
     var FORM_WORDS = {};
     ('قرص اقراص ق تاب كبسول كب شراب شر امبول امب امبوله فيال لبوس لب نقط قطره قط كريم كر مرهم مر ' +
-     'محلول فوار بخاخ بخاخه جل لوشن لوسيون شامبو غسول مضمضه تحاميل ساشيت بودره مسحوق حقن اكياس كيس ' +
+     'محلول فوار بخاخ بخاخه جل جيل لوشن لوسيون شامبو غسول مضمضه تحاميل ساشيت بودره مسحوق حقن اكياس كيس سبراي اسبراي صابون معجون معلق كبسوله ' +
      'tab tabs tablet tablets cap caps capsule syr syrup supp amp ampoule ' +
      'vial drop drops oint ointment cream gel eff spray sol solution lotion shampoo wash mouthwash powder sachet').split(' ')
       .forEach(function (w) { FORM_WORDS[w] = 1; });
     var STRIP_WORDS = { 'شريط': 1, 'شرايط': 1, 'علبه': 1, 'باكت': 1, 'كرتونه': 1 };
     /* V.347: أشكال الحجم فيها (جم/مل) حجم عبوة مش تركيز */
     /* V.349: حجم الامبول/الفيال بالمل وغسول/مضمضة/بودرة حجم عبوة برضه */
-    var SIZE_FORMS = { cream: 1, oint: 1, gel: 1, syr: 1, drop: 1, sol: 1, spray: 1, lotion: 1, shampoo: 1, amp: 1, vial: 1, wash: 1, mouthwash: 1, powder: 1 };
+    var SIZE_FORMS = { cream: 1, oint: 1, gel: 1, syr: 1, drop: 1, sol: 1, spray: 1, lotion: 1, shampoo: 1, amp: 1, vial: 1, wash: 1, mouthwash: 1, powder: 1, soap: 1, eff: 1, paste: 1 };  /* V.357: صابون/فوار/معجون حجمهم بالجرام حجم عبوة */
 
     function tokensOf(name) {
       return P.normalize(P.canonName(name).replace(/([0-9])\.([0-9])/g, '$1ع$2'))
@@ -3564,7 +3586,16 @@
         B.forms.indexOf('syr') >= 0 || B.forms.indexOf('sol') >= 0;
       side.concE.forEach(function (e) {
         var isSize = false;
-        if (pairSizeForm && !e.denom && (e.u === 'g' || e.u === 'ml')) {
+        /* V.357: جرام كبير (١٠٠+) حجم عبوة دايمًا — لبن أطفال 400 جم و
+           كال بريج «640 جم» قرص مكتوبة بغلط وحدة، مش تركيز 400 ألف مجم.
+           و«40 مجم كريم» قصاد «40 جم كريم» غلط وحدة في شيت: مجم كبير في
+           شكل موضعي حجم أنبوبة، تركيز الكريم الحقيقي نسبة % أو مجم صغير. */
+        if (!e.denom && e.u === 'g' && e.v >= 100) isSize = true;
+        else if (!e.denom && e.u === 'mg' && e.v >= 10 && pairSizeForm &&
+            ['cream', 'oint', 'gel', 'soap', 'paste', 'eff', 'shampoo', 'lotion', 'spray', 'wash', 'mouthwash'].some(function (f) {
+              return A.forms.indexOf(f) >= 0 || B.forms.indexOf(f) >= 0;
+            })) { size.push(String(e.v) + 'g'); return; }
+        if (!isSize && pairSizeForm && !e.denom && (e.u === 'g' || e.u === 'ml')) {
           /* «اموكسيل 250مجم 5مل شراب» من غير شرطة: الـ5 مل مقام تركيز
              مش زجاجة 5 مل — مل صغير مع تركيز مجم في شراب/محلول يفضل تركيز.
              النقط مستثناة: مل النقط حجم زجاجة دايمًا. */
@@ -3574,7 +3605,7 @@
           var strengthG = e.u === 'g' && e.v <= 2 && hasDenomMl && syrSol;
           /* V.349: الجرام حجم أنبوبة في كريم/مرهم/جل/بودرة بس — في فيال/امبول
              «1 جم» كمية الدوا نفسها (تركيز)، وحجمهم بالمل بس */
-          var gSizeForm = ['cream', 'oint', 'gel', 'powder'].some(function (f) {
+          var gSizeForm = ['cream', 'oint', 'gel', 'powder', 'soap', 'eff', 'shampoo', 'lotion', 'spray', 'wash', 'mouthwash', 'paste'].some(function (f) {  /* V.357 */
             return A.forms.indexOf(f) >= 0 || B.forms.indexOf(f) >= 0;
           });
           if (!denomLike && !strengthG) {
@@ -3647,7 +3678,7 @@
     var a = P.attrsOf(name);
     if (!a.conc) return '';
     var sizeForm = (a.forms || []).some(function (f) {
-      return ['cream', 'oint', 'gel', 'syr', 'drop', 'sol', 'spray', 'lotion', 'shampoo', 'amp', 'vial', 'wash', 'mouthwash', 'powder'].indexOf(f) >= 0;
+      return ['cream', 'oint', 'gel', 'syr', 'drop', 'sol', 'spray', 'lotion', 'shampoo', 'amp', 'vial', 'wash', 'mouthwash', 'powder', 'soap', 'eff', 'paste'].indexOf(f) >= 0;  /* V.357 */
     });
     var parts = String(a.conc).split('/').map(function (x) {
       var m = String(x).match(/^([0-9]+(?:\.[0-9]+)?)(mg|mcg|g|ml|iu|%)$/);
@@ -3655,6 +3686,10 @@
       var v = parseFloat(m[1]), u = m[2];
       if (u === 'ml') return '';
       if (u === 'g') { if (sizeForm) return ''; v = v * 1000; u = 'mg'; }
+      /* V.357: attrsOf بيحوّل الجرام لمجم أصلًا («15 جم كريم» = 15000mg)
+         فحجم الأنبوبة كان بيبان تركيز مذكور ويمنع دمج التركيز الناقص.
+         في شكل موضعي، مجم كبير جاي من جرام (concG) = حجم عبوة مش تركيز. */
+      if (u === 'mg' && sizeForm && a.concG && v >= 5000) return '';
       return String(Math.round(v * 1000) / 1000) + u;
     }).filter(function (x) { return !!x; });
     return parts.sort().join('+');
@@ -3831,9 +3866,26 @@
       var flags = rowDiscFlags(row.map(function (it) {
         return { discount: typeof it.discount === 'number' ? it.discount : null, suspect: discSuspectOf(it) };
       }));
+      /* V.357: على الشيتات الحقيقية أغلب «خصم بعيد» حقيقي: خصم صفر في
+         شيت آسيا وباقي المخازن ~٢٥٪، أو عرض خاص عند مخزن. اللي كان كاذب
+         صف أسعاره بعيدة أصلًا (دمج غلط/عبوة مختلفة) — ده ما نعلّموش هنا.
+         والصفر يتقال بصياغته الحقيقية بدل «بعيد» العامة. */
+      var rowPrices = row.map(function (it) { return it.price; })
+        .filter(function (v) { return typeof v === 'number' && v > 0; });
+      var priceRatio = rowPrices.length > 1
+        ? Math.max.apply(null, rowPrices) / Math.min.apply(null, rowPrices) : 1;
+      if (priceRatio > 1.5) return;
+      var rowDiscs = row.map(function (it) { return it.discount; })
+        .filter(function (v) { return typeof v === 'number'; })
+        .sort(function (x, y) { return x - y; });
+      var medDisc = rowDiscs.length
+        ? rowDiscs[Math.floor(rowDiscs.length / 2)] : null;
       row.forEach(function (it, i) {
-        if (flags[i] === 'anomaly')
-          add('far', it, 'خصم ' + it.discount + '% بعيد عن باقي المخازن لنفس الصنف');
+        if (flags[i] !== 'anomaly') return;
+        if (it.discount === 0 && medDisc !== null)
+          add('far', it, 'خصم صفر في الشيت ده — باقي المخازن حوالي ' + medDisc + '%');
+        else
+          add('far', it, 'خصم ' + it.discount + '% بعيد عن باقي المخازن لنفس الصنف (حوالي ' + medDisc + '%)');
       });
     });
     /* صفين شبه بعض: نفس العلامة وشكل متوافق ومتوافقين بقاعدة التركيز
@@ -3865,6 +3917,36 @@
           cb.items.forEach(function (x) { var k = statedConcOf(x.name); if (k) concB[k] = 1; });
           var ksA = Object.keys(concA), ksB = Object.keys(concB);
           if (ksA.length && ksB.length && !ksA.some(function (k) { return concB[k]; })) continue;
+          /* V.357: على شيتات دلة/آسيا الحقيقية أغلب «صفين شبه بعض» كانت
+             إنذارات كاذبة: صنفين مختلفين من نفس العلامة (بي اي ايه 300 قصاد
+             بي اي ايه بیشنت كير) الشيت نفسه كاتبهم صفين، أو أسعارهم بعيدة
+             فمش نفس الصنف أصلًا. الفحص ما يعلّمش إلا اللي شكله انفصال حقيقي:
+             - مش الصفين من نفس المخزن لوحده (الشيت فاصلهم قصدًا)
+             - وأسعار القائمة قريبة (نفس حد دمج التركيز الناقص ١٫٣) أو فيه
+               سعر مشترك بالحرف بين الصفين */
+          var whA = {}, whB = {};
+          ca.items.forEach(function (x) { whA[x.wid] = 1; });
+          cb.items.forEach(function (x) { whB[x.wid] = 1; });
+          var ksWA = Object.keys(whA), ksWB = Object.keys(whB);
+          if (ksWA.length === 1 && ksWB.length === 1 && ksWA[0] === ksWB[0]) continue;
+          function medPrice(cl) {
+            var p = cl.items.map(function (x) { return x.price; })
+              .filter(function (v) { return typeof v === 'number' && v > 0; })
+              .sort(function (x, y) { return x - y; });
+            return p.length ? p[Math.floor(p.length / 2)] : null;
+          }
+          /* V.357: كلمة وصف تانية مختلفة في القلب («فور كراك» قصاد «فور
+             لايت») = منتجين مختلفين من نفس العلامة، مش انفصال */
+          var coreA = String((P.signatureOf(ca.items[0].name) || {}).core || '').split(' ').filter(Boolean);
+          var coreB = String((P.signatureOf(cb.items[0].name) || {}).core || '').split(' ').filter(Boolean);
+          if (coreA.length > 1 && coreB.length > 1 && coreA[1] !== coreB[1] &&
+              lev(coreA[1], coreB[1]) > 1 &&
+              coreA[1].indexOf(coreB[1]) !== 0 && coreB[1].indexOf(coreA[1]) !== 0) continue;
+          var ma = medPrice(ca), mb = medPrice(cb);
+          var sharedPrice = ca.items.some(function (x) {
+            return x.price && cb.items.some(function (y) { return y.price === x.price; });
+          });
+          if (ma && mb && Math.max(ma, mb) / Math.min(ma, mb) > 1.3 && !sharedPrice) continue;
           var rep = ca.items[0], other = cb.items[0];
           findings.push({
             kind: 'split', wid: rep.wid, whName: whName[rep.wid] || '',
