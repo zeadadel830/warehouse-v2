@@ -1,0 +1,20 @@
+name: wipe-check
+on:
+  push:
+    branches: [ci-wipe-check]
+  workflow_dispatch:
+jobs:
+  wipe:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Show Chrome
+        run: google-chrome --version || chromium-browser --version || chromium --version
+      - name: Run wipe_regression
+        run: |
+          export WH_CHROME="$(command -v google-chrome || command -v chromium-browser || command -v chromium)"
+          echo "WH_CHROME=$WH_CHROME"
+          node tests/wipe_regression.js

@@ -6,3 +6,7 @@
 - التخزين: IndexedDB على جهاز المستخدم
 - قراءة Excel: xlsx.full.min.js (SheetJS)
 - فحص التحديث: version.json
+
+## بوابة النشر
+
+قبل أي رفع نسخة: `node tests/run_all.js` — أي فشل يعني ممنوع النشر. التفاصيل وقرار المجموعات في `tests/README.md`.

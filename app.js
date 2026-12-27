@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.20.138';
-  var APP_EDITS = 243;  /* V.357 */
+  var APP_VERSION = '2.20.139';
+  var APP_EDITS = 244;  /* V.358 */
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -1013,21 +1013,13 @@
              بالـOCR، كل الصفوف العشرية كانت بتفضل في المراجعة للأبد */
           try { resolveDecimalDoubts(built.items); } catch (e) { void 0; }
           refreshNumFlags(built.items);
-          /* V.355: لو ثبت إن الشيت كله بيقلب الأرقام العشرية، الإصلاح
-             حتمي وبيتعمل بصمت أثناء القراءة من غير رسالة تحذير معطلة.
-             الملحوظة والتراجع بيظهروا بعد الحفظ في المراجعة والفحص. */
-          try {
-            var autoFlip = autoCorrectFlippedSheet(built.items);
-            if (autoFlip) {
-              built.flipBackup = autoFlip.backup;
-              built.flipFixed = autoFlip.fixedDisc + autoFlip.fixedPrice;
-              built.flipFixedDisc = autoFlip.fixedDisc;
-              built.flipFixedPrice = autoFlip.fixedPrice;
-              built.flipAuto = 1;
-              try { resolveDecimalDoubts(built.items); } catch (e) { void 0; }
-              refreshNumFlags(built.items);
-            }
-          } catch (e) { void 0; }
+          /* V.358: عمود ثبت قلبه (سعر و/أو خصم) — عينة خام←مصحح
+             واختيار بضغطة قبل التطبيق، وبعدها الغامض اللي ما اتقلبش
+             يتعلم «راجع» بدل ما يعدي ساكت. */
+          return confirmSheetFlip(built).then(function () {
+          try { resolveDecimalDoubts(built.items); } catch (e) { void 0; }
+          refreshNumFlags(built.items);
+          try { markAmbiguousNumbers(built.items); } catch (e) { void 0; }
           return Promise.resolve().then(function () {
           /* V.344: عدّ السطور اللي اتشالت كفوتر/هيدر */
           try {
@@ -1065,6 +1057,7 @@
               } catch (e) { void 0; }
               return saved;
             });
+          });
           });
           });
           });
@@ -1144,6 +1137,10 @@
         if (f === 'فاصلة الخصم مش متأكدة') return !dSure;
         if (f.indexOf('خصم مشكوك') === 0) return !dSure;   /* V.350 */
         if (f === 'فاصلة السعر مش متأكدة') return !pSure;
+        if (f.indexOf('سعر مشكوك') === 0) return !pSure;   /* V.358 */
+        /* V.358: علامة الغموض بتتشال بس لما الخلية تتحسم بدليل */
+        if (f.indexOf('راجع: السعر العشري غامض') === 0) return !pSure;
+        if (f.indexOf('راجع: الخصم العشري غامض') === 0) return !dSure;
         if (f === 'رقم عشري من PDF — غير مؤكد') {
           var pDec = it.price !== null && it.price !== undefined && String(it.price).indexOf('.') >= 0;
           var dDec = it.discount !== null && it.discount !== undefined && String(it.discount).indexOf('.') >= 0;
@@ -1219,39 +1216,43 @@
     return fixed;
   }
 
-  /* V.339: رقم مشكوك = «5.» + رقمين أو أكتر (علامة إن الفاصلة اتقلبت في طبقة النص) */
+  /* V.358: رقم مشكوك = خانتين عشريتين أو أكتر مهما كان عدد أرقام
+     الصحيح — «75.39» (المطبوع 39.75) مشكوك زي «5.22» بالظبط؛ شرط
+     الرقم الواحد قبل الفاصلة كان بيعدّي 39.75 ساكتة. */
   function numSuspect(v) {
     if (v === null || v === undefined) return false;
-    return /^[0-9]\.[0-9]{2,}$/.test(String(v));
+    return /^[0-9]+\.[0-9]{2,}$/.test(String(v));
   }
 
   /* V.350: قلب الخصم المشكوك («5.37» ← «37.5») لو القراءة المقلوبة خصم معقول */
   function discSwapOf(v) {
     if (!numSuspect(v)) return null;
     var t = String(v);
-    var cand = parseFloat(t.slice(2) + '.' + t.charAt(0));
+    var i = t.indexOf('.');
+    var cand = parseFloat(t.slice(i + 1) + '.' + t.slice(0, i));
     return (isFinite(cand) && cand >= 10 && cand <= 90) ? cand : null;
   }
 
-  /* V.350: خصم مشكوك غير مؤكد — شكله مقلوب ولسه ما اتأكدش (OCR/مكرر/مراجعة).
-     ده ما يدخلش «الأرخص» ولا «الأعلى خصم» وبيتعلم في جدول المقارنة،
-     حتى لو الشيت اتحفظ قبل كده من غير ما المستخدم يراجع الصف. */
+  /* V.350/V.358: خصم غامض غير مؤكد — ليه مرشّح قلب (بالخام لو موجود)
+     ولسه ما اتأكدش. ما يدخلش «الأرخص» ولا «الأعلى خصم» وبيتعلم في
+     جدول المقارنة، حتى لو الشيت اتحفظ قبل كده من غير مراجعة الصف. */
   function discSuspectOf(it) {
-    if (!it || discSwapOf(it.discount) === null) return false;
-    if (it.discountOk || it.discountFixed) return false;
-    return !!(it.needsReview || it.discountDoubt ||
-      /فاصلة الخصم|خصم مشكوك/.test(String(it.flag || '')));
+    return !!(it && P.ambiguousCandidateOf(it, 'discount'));
   }
 
-  /* V.352: قلب الفاصلة عيب في ملف الشيت كله، مش في خلية واحدة — شيت دلة
-     طلع فيه ٣٢٨ خصم مشكوك (5.22 والمقصود 22.5) ومراجعتها صف صف مستحيلة
-     على العميل. فبنحكم على الشيت كله: لو الخصومات المشكوك شكلها كتير
-     ونسبتها عالية من الخصومات العشرية، الشيت ده بيقلب وبيتصلح كله بضغطة.
-     العتبة: ١٠ مشكوك على الأقل و٢٥٪ على الأقل من الخصومات العشرية،
-     ووسيط القراءات المقلوبة في مدى خصم معقول (١٠–٦٥٪). */
+  /* V.358: نفس الحكم على السعر — الغامض يتعلم «راجع» ويخرج من الأرخص */
+  function priceSuspectOf(it) {
+    return !!(it && P.ambiguousCandidateOf(it, 'price'));
+  }
+
+  function numAmbiguousOf(it) {
+    return discSuspectOf(it) || priceSuspectOf(it);
+  }
+
   /* V.352: شكل ضعيف للقلب — «20.5» بتقلب «5.20» وبتتخزن رقم 5.2 فالخانة
-     التانية بتضيع. لوحدها مش دليل (خصم 5.2٪ حقيقي ممكن)، بس في شيت ثبت
-     قلبه بالشكل القوي، «5.2» جاية من «20.5» مطبوعة وبتتصلح مع الكل. */
+     التانية بتضيع. V.358: الزرع ده للشيتات القديمة المحفوظة من غير خام
+     بس؛ مسار PDF الجديد عنده النص الخام («5.20» قصاد «5.2») فبيقلب
+     بالنص ومفيش زرع صفر أبدًا — خصم 3.5 الحقيقي ما يبقاش 30.5. */
   function discWeakSwapOf(v) {
     if (v === null || v === undefined) return null;
     var t = String(v);
@@ -1260,50 +1261,41 @@
     return (isFinite(cand) && cand >= 10 && cand <= 90) ? cand : null;
   }
 
+  /* V.358: كشف القلب لكل عمود لوحده (سعر/خصم) — آسيا خصوماتها صحيحة
+     وأسعارها مقلوبة، ودلة الاتنين مقلوبين. الحقول القديمة موجودة زي
+     ما هي عشان شاشة الفحص والاختبارات، والجديد priceFlipped/discFlipped. */
   function flippedSheetStats(items) {
-    var suspect = 0, weakSuspect = 0, decDisc = 0, suspectPrice = 0, swaps = [];
-    (items || []).forEach(function (it) {
-      if (!it) return;
-      var d = it.discount;
-      if (d !== null && d !== undefined && String(d).indexOf('.') >= 0) {
-        decDisc++;
-        var sw = discSwapOf(d);
-        if (sw !== null && !it.discountOk && !it.discountFixed) { suspect++; swaps.push(sw); }
-        else if (discWeakSwapOf(d) !== null && !it.discountOk && !it.discountFixed) weakSuspect++;
-      }
-      if (numSuspect(it.price) && !it.priceOk && !it.priceFixed) suspectPrice++;
-    });
-    swaps.sort(function (a, b) { return a - b; });
-    var median = swaps.length ? swaps[Math.floor(swaps.length / 2)] : null;
-    var flipped = suspect >= 10 && decDisc > 0 && suspect / decDisc >= 0.25 &&
-      median !== null && median >= 10 && median <= 65;
+    var cols = P.columnFlipStats(items);
     return {
-      suspect: suspect, weakSuspect: weakSuspect, decDisc: decDisc,
-      suspectPrice: suspectPrice, medianSwap: median, flipped: flipped
+      suspect: cols.discount.suspect, weakSuspect: cols.discount.weak,
+      decDisc: cols.discount.dec, suspectPrice: cols.price.suspect,
+      weakPrice: cols.price.weak, decPrice: cols.price.dec,
+      medianSwap: cols.discount.medianSwap, medianPriceSwap: cols.price.medianSwap,
+      discFlipped: cols.discount.flipped, priceFlipped: cols.price.flipped,
+      columns: cols, flipped: cols.flipped
     };
   }
 
-  /* V.355: القيم اللي إصلاح الشيت هيغيّرها فعلًا — لزرار «اعرضهم عليّ»
-     قبل ما المستخدم يقرر في شيت محفوظ لسه ما اتصلحش. */
+  /* V.355/V.358: القيم اللي إصلاح الشيت هيغيّرها فعلًا — لعينة
+     «خام ← مصحح» قبل القرار ولزرار «اعرضهم عليّ» في الفحص. */
   function flipPreviewItems(items) {
     var out = [];
-    (items || []).forEach(function (it) {
-      if (!it) return;
-      var sw = discSwapOf(it.discount);
-      if (sw === null) sw = discWeakSwapOf(it.discount);
-      if (sw !== null && !it.discountOk && !it.discountFixed) {
-        out.push({ name: it.name || '', kind: 'discount', from: it.discount, to: sw });
-      }
-      if (numSuspect(it.price) && !it.priceOk && !it.priceFixed &&
-          it.priceSwap != null && it.priceSwap > 0 && it.priceSwap < 100000) {
-        out.push({ name: it.name || '', kind: 'price', from: it.price, to: it.priceSwap });
-      }
+    var plan = P.flipPlanOf(items).plan;
+    plan.forEach(function (e) {
+      ['discount', 'price'].forEach(function (kind) {
+        var cand = e[kind];
+        if (!cand) return;
+        out.push({
+          name: e.it.name || '', kind: kind, from: e.it[kind], to: cand.to,
+          raw: cand.raw || null, evidence: cand.evidence
+        });
+      });
     });
     return out;
   }
 
-  /* V.355: إصلاح صامت وقت الاستيراد لما كشف الشيت يكون حاسمًا بالعتبة
-     الحالية. تحت العتبة ما بنلمسش القيم وبتفضل علامات الشك صف صف. */
+  /* V.355: إصلاح وقت الاستيراد لما كشف عمود يكون حاسمًا بالعتبة.
+     تحت العتبة ما بنلمسش القيم وبتفضل علامات الشك صف صف. */
   function autoCorrectFlippedSheet(items) {
     var st = flippedSheetStats(items);
     if (!st.flipped) return null;
@@ -1312,44 +1304,107 @@
     return fr;
   }
 
-  /* V.352: إصلاح الشيت المقلوب كله مرة واحدة — بنقلب الخصم المشكوك شكله
-     بس، والسعر المشكوك شكله كمان: في شيت ثبت إنه بيقلب، السعر «5.22»
-     جاي من «22.5» مطبوعة، والسعر الحقيقي 5.22 كان هيتخزن «22.5» أصلًا.
-     القيم الأصلية بتتحفظ في نسخة احتياطية عشان التراجع ممكن. */
+  /* V.352/V.358: إصلاح الشيت المقلوب مرة واحدة حسب خطة الأعمدة —
+     القلب بالنص الخام لو موجود («5.220» ← 220.5، «5.3» ← 3.5) ومن
+     غير زرع صفر في مسار PDF. القيم الأصلية في نسخة احتياطية للتراجع. */
   function applySheetFlip(items) {
     var backup = [];
     var fixedDisc = 0, fixedPrice = 0;
-    (items || []).forEach(function (it, idx) {
-      if (!it) return;
-      var sw = discSwapOf(it.discount);
-      if (sw === null) sw = discWeakSwapOf(it.discount);   /* V.352: الشكل الضعيف */
-      var flipD = sw !== null && !it.discountOk && !it.discountFixed;
-      var flipP = numSuspect(it.price) && !it.priceOk && !it.priceFixed &&
-        it.priceSwap != null && it.priceSwap > 0 && it.priceSwap < 100000;
-      if (!flipD && !flipP) return;
+    var plan = P.flipPlanOf(items).plan;
+    var idxOf = new Map();
+    (items || []).forEach(function (it, idx) { idxOf.set(it, idx); });
+    plan.forEach(function (e) {
+      var it = e.it;
       backup.push({
-        id: it.id != null ? it.id : null, idx: idx, name: it.name || '',
+        id: it.id != null ? it.id : null, idx: idxOf.get(it), name: it.name || '',
         discount: it.discount, price: it.price,
         /* V.355: القيم بعد الإصلاح عشان «اعرضهم عليّ» يعرض قبل ← بعد */
-        fixedDiscount: flipD ? sw : null,
-        fixedPrice: flipP ? it.priceSwap : null,
+        fixedDiscount: e.discount ? e.discount.to : null,
+        fixedPrice: e.price ? e.price.to : null,
         flag: it.flag || '', needsReview: it.needsReview ? 1 : 0
       });
-      if (flipD) {
-        it.discount = sw;
+      if (e.discount) {
+        it.discount = e.discount.to;
         it.discountFixed = 1;
         it.discountDoubt = 0;
         fixedDisc++;
       }
-      if (flipP) {
-        it.price = it.priceSwap;
+      if (e.price) {
+        it.price = e.price.to;
         it.priceFixed = 1;
         it.priceDoubt = 0;
         fixedPrice++;
+        /* V.358: ترتيب التركيز اقتراح مراجعة بس لو ما حسمش المزروع */
+        if (e.price.suggestion) {
+          it.flag = [it.flag, 'راجع: ترتيب التركيز يقترح ' + e.price.suggestion + '؟']
+            .filter(Boolean).join(' · ');
+          it.needsReview = 1;
+        }
       }
     });
     try { refreshNumFlags(items); } catch (e) { void 0; }
     return { fixedDisc: fixedDisc, fixedPrice: fixedPrice, backup: backup };
+  }
+
+  /* V.358: تعليم القيم الغامضة اللي ما اتقلبتش (عمود ما ثبتش أو
+     المستخدم ساب القلب) — «راجع» صريحة بدل اختيار صامت. */
+  function markAmbiguousNumbers(items) {
+    var n = 0;
+    (items || []).forEach(function (it) {
+      if (!it) return;
+      ['price', 'discount'].forEach(function (kind) {
+        var cand = P.ambiguousCandidateOf(it, kind);
+        if (!cand) return;
+        var label = kind === 'price' ? 'السعر' : 'الخصم';
+        var mark = 'راجع: ' + label + ' العشري غامض — المقصود غالباً ' + cand.to + '؟';
+        if (String(it.flag || '').indexOf(mark) < 0) {
+          it.flag = [it.flag, mark].filter(Boolean).join(' · ');
+          n++;
+        }
+        it.needsReview = 1;
+      });
+    });
+    return n;
+  }
+
+  /* V.358: قبل تطبيق قلب عمود ثبت قلبه، عينة صغيرة «خام ← مصحح»
+     والمستخدم يختار بضغطة: صلّحهم أو سيبهم. لو سابهم، القيم الغامضة
+     تتعلم «راجع» وتخرج من الأرخص/الأعلى خصم بدل اختيار صامت. */
+  function confirmSheetFlip(built) {
+    var st;
+    try { st = flippedSheetStats(built.items); } catch (e) { return Promise.resolve(null); }
+    if (!st.flipped) return Promise.resolve(null);
+    var preview = flipPreviewItems(built.items);
+    var sample = preview.slice(0, 5).map(function (x) {
+      return (x.kind === 'price' ? 'سعر ' : 'خصم ') + x.name + ': ' +
+        (x.raw || x.from) + ' ← ' + x.to;
+    }).join(' | ');
+    var colsTxt = [st.priceFlipped ? 'عمود السعر' : null,
+      st.discFlipped ? 'عمود الخصم' : null].filter(Boolean).join(' و');
+    hideBusy();
+    return chooseDialog(
+      'الشيت ده بيقلب الأرقام العشرية',
+      colsTxt + ' شكله مقلوب في طبقة نص الملف (' + fmtInt(preview.length) +
+        ' قيمة). عينة من الخام للمصحح: ' + sample +
+        '. نصلحهم زي ما هم مطبوعين على الصفحة؟',
+      [
+        { key: 'apply', label: 'صلّحهم', primary: true },
+        { key: 'leave', label: 'سيبهم زي ما هم' }
+      ]
+    ).then(function (k) {
+      showBusy('بنحفظ الشيت…');
+      if (k === 'apply') {
+        var fr = applySheetFlip(built.items);
+        built.flipBackup = fr.backup;
+        built.flipFixed = fr.fixedDisc + fr.fixedPrice;
+        built.flipFixedDisc = fr.fixedDisc;
+        built.flipFixedPrice = fr.fixedPrice;
+        built.flipAuto = 0;
+      } else {
+        built.flipLeft = 1;
+      }
+      return null;
+    });
   }
 
   /* V.352: التراجع عن إصلاح الشيت — بيرجع القيم الأصلية من النسخة الاحتياطية */
@@ -1427,7 +1482,11 @@
       ['price', 'discount'].forEach(function (kind) {
         var v = it[kind];
         if (!numSuspect(v) || sure(it, kind)) return;
-        var swap = kind === 'price' ? it.priceSwap : it.discountSwap;
+        /* V.358: مرشّحات القلب كلها (خام/مبادَل/مزروع) — المكرر الواضح
+           لازم يطابق واحد منها بالحرف عشان يحسم */
+        var cand0 = P.flipCandidateOf(it, kind);
+        var swap = cand0 ? cand0.to : (kind === 'price' ? it.priceSwap : it.discountSwap);
+        var planted0 = cand0 ? cand0.planted : null;
         var clear = {};
         group.forEach(function (o) {
           if (o === it) return;
@@ -1439,9 +1498,10 @@
         if (Math.abs(vals[0] - v) < 0.001) {
           if (kind === 'price') it.priceOk = 1; else it.discountOk = 1;
           resolved++;
-        } else if (swap != null && Math.abs(vals[0] - swap) < 0.001 &&
-                   (kind !== 'discount' || (swap >= 0 && swap <= 100))) {
-          it[kind] = swap;
+        } else if (swap != null && (Math.abs(vals[0] - swap) < 0.001 ||
+                   (planted0 != null && Math.abs(vals[0] - planted0) < 0.001)) &&
+                   (kind !== 'discount' || (vals[0] >= 0 && vals[0] <= 100))) {
+          it[kind] = vals[0];
           if (kind === 'price') it.priceFixed = 1; else it.discountFixed = 1;
           resolved++;
         }
@@ -1455,22 +1515,37 @@
         resolved++;
       }
     });
-    /* ٣) ثقة العمود: أرقام عشرية طبيعية كتير + صفر مشكوك غير محسوم = الملف مش بيقلب */
+    /* ٣) ثقة العمود: V.358 الشكل المشكوك بقى أي خانتين عشريتين
+       («90.25» سعر حقيقي شكله مشكوك)، فالحكم بقى على العمود كله:
+       عشريات طبيعية الشكل (22.5/134.5) قدّ المشكوك أو أكتر وعدد
+       العشريات كافي = العمود مش بيقلب والقيم تتأكد زي ما هي. عمود
+       مقلوب فعلًا عشرياته الطبيعية قليلة جدًا قصاد المشكوك. */
     ['price', 'discount'].forEach(function (kind) {
-      var normal = 0, unresolved = 0;
+      var normal = 0, unresolved = 0, dec = 0, okEvidence = 0;
       list.forEach(function (it) {
         if (!it.pg) return;
         var v = it[kind];
-        if (numSuspect(v)) { if (!sure(it, kind)) unresolved++; }
-        else if (isDec(v)) normal++;
+        if (!isDec(v)) return;
+        dec++;
+        if (numSuspect(v)) {
+          if (!sure(it, kind)) unresolved++;
+          /* V.358: مشكوك الشكل اتأكد بالـOCR/المكرر زي ما هو مكتوب =
+             العمود ده مش بيقلب أصلًا (لو بيقلب كان المطبوع غير المخزن) */
+          else if (kind === 'price' ? it.priceOk : it.discountOk) okEvidence++;
+        }
+        else normal++;
       });
-      var trusted = normal >= 5 && unresolved === 0;
+      var trusted = dec >= 5 && ((normal >= 3 && normal >= unresolved) ||
+        (okEvidence > 0 && normal >= 2));
       list.forEach(function (it) {
         var v = it[kind];
         if (!isDec(v) || sure(it, kind)) return;
         /* V.350: خصم شكله مقلوب («5.37») ما يتأكدش لمجرد إن الملف مش PDF —
-           خصم حقيقي برقم واحد وخانتين عشريتين نادر، والمقلوب «37.5» أرجح */
-        if ((!it.pg && !(kind === 'discount' && numSuspect(v))) || trusted) {
+           خصم حقيقي برقم واحد وخانتين عشريتين نادر، والمقلوب «37.5» أرجح.
+           V.358: الاستثناء للشكل ده بس؛ «22.25» من Excel قيمة حقيقية. */
+        var discOldSuspect = kind === 'discount' && /^[0-9]\.[0-9]{2,}$/.test(String(v)) &&
+          !!P.flipCandidateOf(it, 'discount');
+        if ((!it.pg && !discOldSuspect) || trusted) {
           if (kind === 'price') it.priceOk = 1; else it.discountOk = 1;
           resolved++;
         }
@@ -1508,8 +1583,7 @@
       if (!file || P.detectFormat(file.name) !== 'pdf' || !P.renderCells) return Promise.resolve(0);
       var need = (items || []).filter(function (x) {
         return x.pg && x.cellX &&
-          ((numSuspect(x.price) && !x.priceOk && !x.priceFixed) ||
-           (numSuspect(x.discount) && !x.discountOk && !x.discountFixed));
+          (!!P.ambiguousCandidateOf(x, 'price') || !!P.ambiguousCandidateOf(x, 'discount'));
       });
       if (!need.length) return Promise.resolve(0);
       /* V.353: كشف القلب قبل الـOCR — إصلاح الشيت الكلي أسرع وأدق من ٤٠٠ قراءة */
@@ -1551,21 +1625,33 @@
                 return readOne(c.disc).then(function (dv) {
                   /* V.339: القيمة من الصفحة بتتستخدم للتحقق بس — مفيش تصليح تلقائي.
                      لو الاتنين متفقين نشيل علامة الشك، ولو مختلفين الصف يفضل «محتاج مراجعة». */
-                  /* V.340: الحكم بين مرشّحين — المخزّن و«القلب». OCR بيحكم بس، ومفيش تصليح من غير اتفاق. */
-                  if (pv !== null) {
-                    var p = parseFloat(pv);
-                    if (isFinite(p) && it.price !== null && Math.abs(p - it.price) < 0.001) { it.priceOk = 1; fixed++; }
-                    else if (isFinite(p) && it.priceSwap != null && Math.abs(p - it.priceSwap) < 0.001 && it.priceSwap > 0 && it.priceSwap < 100000) {
-                      it.price = it.priceSwap; it.priceFixed = 1; fixed++;
-                    } else it.priceDoubt = 1;
+                  /* V.358: OCR بيحكم بس بمطابقة حرفية لمرشّح واحد من
+                     المرشّحين (المخزن/قلب الخام/المزروع) — أي قراءة تانية
+                     ما تحسمش والقيمة تفضل «راجع» من غير اختيار صامت. */
+                  function ocrJudge(kind, txt) {
+                    if (txt === null) return;
+                    var val = parseFloat(txt);
+                    var cur = it[kind];
+                    var cand = P.flipCandidateOf(it, kind);
+                    var cands = cand ? [cand.to, cand.planted, cand.alt]
+                      .filter(function (x) { return x !== null && x !== undefined; }) : [];
+                    if (isFinite(val) && cur !== null && Math.abs(val - cur) < 0.001) {
+                      if (kind === 'price') it.priceOk = 1; else it.discountOk = 1;
+                      fixed++;
+                      return;
+                    }
+                    for (var ci = 0; ci < cands.length; ci++) {
+                      if (isFinite(val) && Math.abs(val - cands[ci]) < 0.001) {
+                        it[kind] = cands[ci];
+                        if (kind === 'price') it.priceFixed = 1; else it.discountFixed = 1;
+                        fixed++;
+                        return;
+                      }
+                    }
+                    if (kind === 'price') it.priceDoubt = 1; else it.discountDoubt = 1;
                   }
-                  if (dv !== null) {
-                    var d = parseFloat(dv);
-                    if (isFinite(d) && it.discount !== null && Math.abs(d - it.discount) < 0.001) { it.discountOk = 1; fixed++; }
-                    else if (isFinite(d) && it.discountSwap != null && Math.abs(d - it.discountSwap) < 0.001 && it.discountSwap >= 0 && it.discountSwap <= 100) {
-                      it.discount = it.discountSwap; it.discountFixed = 1; fixed++;
-                    } else it.discountDoubt = 1;
-                  }
+                  ocrJudge('price', pv);
+                  ocrJudge('discount', dv);
                   return null;
                 });
               });
@@ -1674,6 +1760,10 @@
       flipFixedDisc: built.flipFixedDisc || 0,
       flipFixedPrice: built.flipFixedPrice || 0,
       flipAuto: built.flipAuto || 0,
+      flipLeft: built.flipLeft || 0,
+      /* V.358: ختم نسخة القارئ — شيت من غير ختم أو بختم أقدم يتعلم
+         «أعد الرفع» في قائمة المخازن لأن أرقامه العشرية ممكن تكون غلط */
+      readerVer: P.READER_VER || 2,
       readMs: readMs,
       headerFound: built.headerFound
     };
@@ -2471,11 +2561,11 @@
         return '<div id="' + esc(id) + '" hidden style="max-height:320px;overflow:auto;margin-top:10px">' +
           '<div class="rows">' + (entries || []).map(function (x) {
             var label = x.kind === 'discount' ? 'خصم' : 'سعر';
-            var from = x.kind === 'discount' ? fmtPct(x.from) : fmtPrice(x.from);
+            var from = x.raw ? x.raw : (x.kind === 'discount' ? fmtPct(x.from) : fmtPrice(x.from));
             var to = x.kind === 'discount' ? fmtPct(x.to) : fmtPrice(x.to);
             return '<div class="row"><div class="row-main">' +
               '<span class="row-store">' + esc(x.name) + '</span>' +
-              '<span class="row-file">' + label + ': المخزن ' + esc(from) + ' ← الصح ' + esc(to) + '</span>' +
+              '<span class="row-file">' + label + ': الخام ' + esc(from) + ' ← الصح ' + esc(to) + '</span>' +
               '</div></div>';
           }).join('') + '</div></div>';
       }
@@ -2487,10 +2577,15 @@
         if (state.flipDismissed && state.flipDismissed[fs.wid]) return;
         flipWids[fs.wid] = 1;
         var listId = 'flip-list-' + fs.wid;
+        var colsTxt = [fs.priceFlipped ? 'عمود السعر (' + fmtInt(fs.suspectPrice + (fs.weakPrice || 0)) + ' قيمة)' : null,
+          fs.discFlipped ? 'عمود الخصم (' + fmtInt(fs.suspect + (fs.weakSuspect || 0)) + ' قيمة)' : null]
+          .filter(Boolean).join(' و');
+        var sampleTxt = (fs.preview || []).slice(0, 5).map(function (x) {
+          return (x.kind === 'price' ? 'سعر ' : 'خصم ') + x.name + ': ' + (x.raw || x.from) + ' ← ' + x.to;
+        }).join(' | ');
         html += '<div class="card"><h2 style="margin:0 0 6px">شيت «' + esc(fs.whName) + '» بيقلب الأرقام العشرية</h2>' +
-          '<p class="sub small">لقينا ' + fmtInt(fs.suspect + (fs.weakSuspect || 0)) + ' خصم مكتوب مقلوب (زي 5.22 والمقصود 22.5)' +
-          (fs.suspectPrice ? ' و' + fmtInt(fs.suspectPrice) + ' سعر بنفس الشكل' : '') +
-          '. نصلحهم كلهم مرة واحدة؟ القيم الأصلية هتتحفظ وتقدر تتراجع.</p>' +
+          '<p class="sub small">' + esc(colsTxt) + ' شكله مقلوب في طبقة نص الملف. عينة خام ← مصحح: ' +
+          esc(sampleTxt) + '. نصلحهم كلهم مرة واحدة؟ القيم الأصلية هتتحفظ وتقدر تتراجع.</p>' +
           '<div style="display:flex;gap:8px;flex-wrap:wrap">' +
           '<button class="btn" data-flip-fix="' + esc(fs.wid) + '">صلّح الكل مرة واحدة</button>' +
           '<button class="btn soft" data-flip-show="' + esc(listId) + '">اعرضهم عليّ</button>' +
@@ -2714,6 +2809,9 @@
             '<span class="row-file">' + fmtInt(w.rowCount) + ' صنف · آخر رفع ' + fmtDate(w.savedAt || w.createdAt) +
             (w.reviewCount ? ' · ' + fmtInt(w.reviewCount) + ' محتاج مراجعة' : '') + '</span>' +
             diffTxt + offerChip(w) + (offerStatus(w).kind === 'none' ? staleChip(w) : '') +
+            /* V.358: شيت اتقرا بقارئ قديم (قبل حفظ النص الخام) */
+            (!(w.readerVer >= (P.READER_VER || 2))
+              ? '<span class="diff-chip">أعد الرفع — اتقرا بقارئ قديم</span>' : '') +
             '</div><div class="row-side">' +
             (w.diff ? '<button class="btn soft small" data-diff="' + esc(w.id) + '">التغييرات</button>' : '') +
             '<button class="btn soft small" data-dates="' + esc(w.id) + '">التواريخ</button>' +
@@ -3864,7 +3962,7 @@
       });
       var row = Object.keys(byWh).map(function (wid) { return byWh[wid]; });
       var flags = rowDiscFlags(row.map(function (it) {
-        return { discount: typeof it.discount === 'number' ? it.discount : null, suspect: discSuspectOf(it) };
+        return { discount: typeof it.discount === 'number' ? it.discount : null, suspect: !!(P.ambiguousCandidateOf(it, 'discount') || P.ambiguousCandidateOf(it, 'price')) };
       }));
       /* V.357: على الشيتات الحقيقية أغلب «خصم بعيد» حقيقي: خصم صفر في
          شيت آسيا وباقي المخازن ~٢٥٪، أو عرض خاص عند مخزن. اللي كان كاذب
@@ -3968,6 +4066,9 @@
       if (st.flipped) flipSheets.push({
         wid: wid, whName: whName[wid] || '', suspect: st.suspect,
         suspectPrice: st.suspectPrice, weakSuspect: st.weakSuspect, decDisc: st.decDisc,
+        /* V.358: أي عمود مقلوب بالظبط */
+        priceFlipped: st.priceFlipped, discFlipped: st.discFlipped,
+        weakPrice: st.weakPrice, decPrice: st.decPrice,
         /* V.355: بيانات «اعرضهم عليّ» — الاسم والقيمة المخزنة والمصححة */
         preview: flipPreviewItems(byWid[wid])
       });
@@ -4831,7 +4932,7 @@
       var nameFrom = null;
       var bestF = null;
       Object.keys(g.byWh).forEach(function (wid) {
-        if (discSuspectOf(g.byWh[wid])) return;   /* V.350: المشكوك مش «الأرخص» */
+        if (numAmbiguousOf(g.byWh[wid])) return;   /* V.350/V.358: الغامض مش «الأرخص» */
         var f = finalPriceOf(g.byWh[wid]);
         if (f !== null && (bestF === null || f < bestF)) { bestF = f; nameFrom = g.byWh[wid]; }
       });
@@ -4845,7 +4946,7 @@
       g.bestFinal = null;
       g.bestWh = null;
       Object.keys(g.byWh).forEach(function (wid) {
-        if (discSuspectOf(g.byWh[wid])) return;   /* V.350 */
+        if (numAmbiguousOf(g.byWh[wid])) return;   /* V.350/V.358 */
         var f = finalPriceOf(g.byWh[wid]);
         if (f !== null && (g.bestFinal === null || f < g.bestFinal)) { g.bestFinal = f; g.bestWh = wid; }
       });
@@ -4886,7 +4987,7 @@
       Object.keys(g.byWh).forEach(function (wid) {
         var it = g.byWh[wid];
         if (!sizeKnown(it)) return;
-        if (it.needsReview || discSuspectOf(it)) return;   /* V.339/V.350: الرقم غير المؤكد مايدخلش «الأعلى خصم» */
+        if (it.needsReview || numAmbiguousOf(it)) return;   /* V.339/V.358: الغامض مايدخلش «الأعلى خصم» */
         var d = typeof it.discount === 'number' ? it.discount : null;
         if (d === null) return;
         if (!(wid in topDiscount) || d > topDiscount[wid]) topDiscount[wid] = d;
@@ -5203,11 +5304,16 @@
       var rev = !!it.needsReview || (d !== null && d >= 90);
       /* V.317: اسم من غير حجم/تركيز = الخانة مش مؤكدة */
       var noSize = !sizeKnown(it);
-      /* V.350: خصم مشكوك بالقراءة المرجحة، أو خصم بعيد عن باقي المخازن */
+      /* V.350/V.358: قيمة غامضة بالقراءة المرجحة (خصم و/أو سعر)، أو
+         خصم بعيد عن باقي المخازن — الصافي بيظهر مع علامة «راجع» */
       var discMark = '';
       if (discFlag === 'suspect') {
-        discMark = '<div class="mx-flag mx-flag-disc" title="الخصم شكله مقلوب — راجعه من الشيت">مشكوك؟ ' +
-          esc(fmtPct(discSwapOf(it.discount))) + '</div>';
+        var ambD = P.ambiguousCandidateOf(it, 'discount');
+        var ambP = P.ambiguousCandidateOf(it, 'price');
+        discMark = '<div class="mx-flag mx-flag-disc" title="رقم عشري غامض — راجعه من الشيت">راجع: ' +
+          esc([ambD ? 'خصم ' + fmtPct(ambD.to) + '؟' : null,
+               ambP ? 'سعر ' + fmtPrice(ambP.to) + '؟' : null].filter(Boolean).join(' · ') || 'مشكوك؟') +
+          '</div>';
       } else if (discFlag === 'anomaly') {
         discMark = '<div class="mx-flag mx-flag-disc" title="الخصم بعيد عن باقي المخازن لنفس الصنف — راجعه">⚠ خصم مختلف</div>';
       }
@@ -5251,14 +5357,14 @@
         var allCols = mainCols.concat(extraCols);
         var rowFlags = rowDiscFlags(allCols.map(function (wid) {
           var it0 = g.byWh[wid];
-          return it0 ? { discount: typeof it0.discount === 'number' ? it0.discount : null, suspect: discSuspectOf(it0) }
+          return it0 ? { discount: typeof it0.discount === 'number' ? it0.discount : null, suspect: numAmbiguousOf(it0) }
             : { discount: null, suspect: false };
         }));
         var flagsByWid = {};
         allCols.forEach(function (wid, ci) { flagsByWid[wid] = rowFlags[ci]; });
         allCols.forEach(function (wid) {
           var it0 = g.byWh[wid];
-          if (!it0 || typeof it0.discount !== 'number' || discSuspectOf(it0)) return;
+          if (!it0 || typeof it0.discount !== 'number' || numAmbiguousOf(it0)) return;
           if (rowMax === null || it0.discount > rowMax) rowMax = it0.discount;
         });
         rowNo++;
