@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.20.134';
-  var APP_EDITS = 239;
+  var APP_VERSION = '2.20.135';
+  var APP_EDITS = 240;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -1162,27 +1162,37 @@
   }
 
   /* V.342: كشف قلب التركيب (80/10 ← 10/80) بقاعدة العيلة:
-     لو أكتر من صنف من نفس العلامة ليهم نفس المقام، وأي صنف بسطه = المقام ده ومقامه مختلف → مقلوب. */
+     لو أكتر من صنف من نفس العلامة ليهم نفس المقام، وأي صنف بسطه = المقام ده ومقامه مختلف → مقلوب.
+     V.354: القاعدة كانت بتعلّم أصناف سليمة في شيت دلة الحقيقي (كوفيرام 5/10
+     و10/5 الاتنين موجودين فعلًا، وزيروفازيت 10/40 تركيز حقيقي، وشارتوريج
+     تريو تركيب ثلاثي) — والسعر والخصم سليمين والتجميع بمجموعة التركيزات
+     فترتيبها مش بيغيّر فلوس. المراجعة بس بدليل قوي: مقام مشترك في ٣ أصناف
+     على الأقل، والتركيب مش ثلاثي، والصورة المعكوسة مش موجودة كصنف تاني. */
   function fixCompositeSwaps(items) {
     var fam = {};
     (items || []).forEach(function (it) {
-      var m = String(it.name || '').match(/(\d+(?:\.\d+)?)\s*\/\s*(\d+(?:\.\d+)?)/);
+      var nm = String(it.name || '');
+      var m = nm.match(/(\d+(?:\.\d+)?)\s*\/\s*(\d+(?:\.\d+)?)/);
       if (!m) return;
-      var brand = P.skeletonOf(String(it.name).split(/\s+/)[0] || '') || String(it.name).slice(0, 6);
-      (fam[brand] = fam[brand] || []).push({ it: it, a: parseFloat(m[1]), b: parseFloat(m[2]), raw: m[0] });
+      /* V.354: تركيب ثلاثي («80 / 12.5 / 5») مش بيتحكم عليه بقاعدة الزوج */
+      var triple = /\/\s*\d/.test(nm.slice(m.index + m[0].length));
+      var brand = P.skeletonOf(nm.split(/\s+/)[0] || '') || nm.slice(0, 6);
+      (fam[brand] = fam[brand] || []).push({ it: it, a: parseFloat(m[1]), b: parseFloat(m[2]), raw: m[0], triple: triple });
     });
     var fixed = 0;
     Object.keys(fam).forEach(function (k) {
       var list = fam[k];
       if (list.length < 2) return;
       var dens = {};
-      list.forEach(function (x) { dens[x.b] = (dens[x.b] || 0) + 1; });
+      list.forEach(function (x) { if (!x.triple) dens[x.b] = (dens[x.b] || 0) + 1; });
       var common = null;
-      Object.keys(dens).forEach(function (d) { if (dens[d] >= 2) common = parseFloat(d); });
+      Object.keys(dens).forEach(function (d) { if (dens[d] >= 3) common = parseFloat(d); });
       if (common === null) return;
       list.forEach(function (x) {
+        /* V.354: الصورة المعكوسة موجودة كصنف مستقل = الاتنين حقيقيين */
+        var swappedExists = list.some(function (o) { return o !== x && !o.triple && o.a === x.b && o.b === x.a; });
         /* V.342: مفيش تصليح تلقائي — بنعلّم بس عشان ما نغيّرش اسم دوا بغلط */
-        if (x.a === common && x.b !== common) {
+        if (!x.triple && !swappedExists && x.a === common && x.b !== common) {
           x.it.flag = [x.it.flag, 'تركيب مقلوب؟'].filter(Boolean).join(' · ');
           x.it.needsReview = 1;
           fixed++;
