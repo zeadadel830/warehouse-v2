@@ -29,4 +29,5 @@ jobs:
             echo '```'
             echo "wipe exit code: $code"
           } >> "$GITHUB_STEP_SUMMARY"
+          grep -E "^(FAIL|ALL PASS|FAILED|WH_CHROME|Google Chrome|Chromium|v[0-9])" wipe.log | head -30 | while IFS= read -r line; do echo "::error::$line"; done
           exit $code
