@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.20.130';
-  var APP_EDITS = 235;
+  var APP_VERSION = '2.20.131';
+  var APP_EDITS = 236;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -1093,6 +1093,7 @@
         /* V.341: علامة الفاصلة بتتشال بس بدليل حسم (OCR/مكرر/ثقة عمود/غير PDF) —
            الشكل الطبيعي لوحده مش دليل لو العمود فيه مشكوك غير محسوم */
         if (f === 'فاصلة الخصم مش متأكدة') return !dSure;
+        if (f.indexOf('خصم مشكوك') === 0) return !dSure;   /* V.350 */
         if (f === 'فاصلة السعر مش متأكدة') return !pSure;
         if (f === 'رقم عشري من PDF — غير مؤكد') {
           var pDec = it.price !== null && it.price !== undefined && String(it.price).indexOf('.') >= 0;
@@ -1165,6 +1166,44 @@
     return /^[0-9]\.[0-9]{2,}$/.test(String(v));
   }
 
+  /* V.350: قلب الخصم المشكوك («5.37» ← «37.5») لو القراءة المقلوبة خصم معقول */
+  function discSwapOf(v) {
+    if (!numSuspect(v)) return null;
+    var t = String(v);
+    var cand = parseFloat(t.slice(2) + '.' + t.charAt(0));
+    return (isFinite(cand) && cand >= 10 && cand <= 90) ? cand : null;
+  }
+
+  /* V.350: خصم مشكوك غير مؤكد — شكله مقلوب ولسه ما اتأكدش (OCR/مكرر/مراجعة).
+     ده ما يدخلش «الأرخص» ولا «الأعلى خصم» وبيتعلم في جدول المقارنة،
+     حتى لو الشيت اتحفظ قبل كده من غير ما المستخدم يراجع الصف. */
+  function discSuspectOf(it) {
+    if (!it || discSwapOf(it.discount) === null) return false;
+    if (it.discountOk || it.discountFixed) return false;
+    return !!(it.needsReview || it.discountDoubt ||
+      /فاصلة الخصم|خصم مشكوك/.test(String(it.flag || '')));
+  }
+
+  /* V.350: تنبيهات خصم الصف الواحد في المقارنة — مشكوك، أو بعيد عن باقي
+     المخازن بأكتر من ١٥ نقطة عن الوسيط (٣ مخازن على الأقل) فيتعلم «⚠»
+     من غير ما نغيّر قيمته. المدخل [{discount, suspect}] والمخرج بنفس الترتيب. */
+  function rowDiscFlags(list) {
+    var vals = (list || []).map(function (x) {
+      return x && typeof x.discount === 'number' ? x.discount : null;
+    });
+    var nums = vals.filter(function (v) { return v !== null; }).sort(function (a, b) { return a - b; });
+    var median = null;
+    if (nums.length >= 3) {
+      var mid = Math.floor(nums.length / 2);
+      median = nums.length % 2 ? nums[mid] : (nums[mid - 1] + nums[mid]) / 2;
+    }
+    return (list || []).map(function (x, i) {
+      if (x && x.suspect) return 'suspect';
+      if (median !== null && vals[i] !== null && Math.abs(vals[i] - median) > 15) return 'anomaly';
+      return '';
+    });
+  }
+
   /* V.341: حسم شك الفاصلة بأدلة من الشيت نفسه — من غير قلب أي قيمة تلقائيًا.
      قلب الفاصلة عيب في طبقة نص الملف كله، مش في خلية واحدة: لو عمود فيه أرقام
      عشرية طبيعية الشكل كتير ومفيش ولا رقم مشكوك غير محسوم، يبقى الملف ده مش
@@ -1232,7 +1271,9 @@
       list.forEach(function (it) {
         var v = it[kind];
         if (!isDec(v) || sure(it, kind)) return;
-        if (!it.pg || trusted) {
+        /* V.350: خصم شكله مقلوب («5.37») ما يتأكدش لمجرد إن الملف مش PDF —
+           خصم حقيقي برقم واحد وخانتين عشريتين نادر، والمقلوب «37.5» أرجح */
+        if ((!it.pg && !(kind === 'discount' && numSuspect(v))) || trusted) {
           if (kind === 'price') it.priceOk = 1; else it.discountOk = 1;
           resolved++;
         }
@@ -4049,6 +4090,7 @@
       var nameFrom = null;
       var bestF = null;
       Object.keys(g.byWh).forEach(function (wid) {
+        if (discSuspectOf(g.byWh[wid])) return;   /* V.350: المشكوك مش «الأرخص» */
         var f = finalPriceOf(g.byWh[wid]);
         if (f !== null && (bestF === null || f < bestF)) { bestF = f; nameFrom = g.byWh[wid]; }
       });
@@ -4062,6 +4104,7 @@
       g.bestFinal = null;
       g.bestWh = null;
       Object.keys(g.byWh).forEach(function (wid) {
+        if (discSuspectOf(g.byWh[wid])) return;   /* V.350 */
         var f = finalPriceOf(g.byWh[wid]);
         if (f !== null && (g.bestFinal === null || f < g.bestFinal)) { g.bestFinal = f; g.bestWh = wid; }
       });
@@ -4102,7 +4145,7 @@
       Object.keys(g.byWh).forEach(function (wid) {
         var it = g.byWh[wid];
         if (!sizeKnown(it)) return;
-        if (it.needsReview) return;   /* V.339: الرقم غير المؤكد مايدخلش «الأعلى خصم» */
+        if (it.needsReview || discSuspectOf(it)) return;   /* V.339/V.350: الرقم غير المؤكد مايدخلش «الأعلى خصم» */
         var d = typeof it.discount === 'number' ? it.discount : null;
         if (d === null) return;
         if (!(wid in topDiscount) || d > topDiscount[wid]) topDiscount[wid] = d;
@@ -4407,7 +4450,7 @@
     var whName = function (wid) { return (state.compare.whNames && state.compare.whNames[wid]) || 'مخزن'; };
 
     /* V.316: خانة المخزن = نسبة الخصم كبيرة والسعر الصغير تحتها، أو «مش موجود» */
-    function cellHtml(g, wid, rowMax) {
+    function cellHtml(g, wid, rowMax, discFlag) {
       var it = g.byWh[wid];
       /* V.317: الصياغة المؤكدة الوحيدة = الصنف مش في الشيت اللي اترفع للمخزن ده.
          إحنا مش بنعرف إذا المخزن عنده الصنف ولا لأ. */
@@ -4415,13 +4458,23 @@
       var d = typeof it.discount === 'number' ? it.discount : null;
       var f = finalPriceOf(it);
       var isTop = d !== null && rowMax !== null && Math.abs(d - rowMax) < 0.005;
-      var rev = (it.needsReview === true) || (d !== null && d >= 90);
+      /* V.350: needsReview بتتخزن ١ مش true — العلامة ما كانتش بتظهر أصلًا */
+      var rev = !!it.needsReview || (d !== null && d >= 90);
       /* V.317: اسم من غير حجم/تركيز = الخانة مش مؤكدة */
       var noSize = !sizeKnown(it);
+      /* V.350: خصم مشكوك بالقراءة المرجحة، أو خصم بعيد عن باقي المخازن */
+      var discMark = '';
+      if (discFlag === 'suspect') {
+        discMark = '<div class="mx-flag mx-flag-disc" title="الخصم شكله مقلوب — راجعه من الشيت">مشكوك؟ ' +
+          esc(fmtPct(discSwapOf(it.discount))) + '</div>';
+      } else if (discFlag === 'anomaly') {
+        discMark = '<div class="mx-flag mx-flag-disc" title="الخصم بعيد عن باقي المخازن لنفس الصنف — راجعه">⚠ خصم مختلف</div>';
+      }
       return '<td class="mx-cell' + (isTop ? ' mx-top' : '') + '">' +
         '<div class="mx-disc">' + esc(fmtPct(it.discount)) + '</div>' +
         '<div class="mx-psm">' + esc(f === null ? fmtPrice(it.price) : fmtPrice(f)) + '</div>' +
-        (rev ? '<div class="mx-flag">راجع</div>' : '') +
+        discMark +
+        (rev && discFlag !== 'suspect' ? '<div class="mx-flag">راجع</div>' : '') +
         (noSize ? '<div class="mx-flag mx-flag-size">حجم؟</div>' : '') +
         (function () {
           /* V.338: وضوح إن الرقم اللي طابق هو عدد العبوة أو جزء تاني من التركيب */
@@ -4432,12 +4485,13 @@
           return '';
         })() + '</td>';
     }
-    function extraCellHtml(g, rowMax) {
+    function extraCellHtml(g, rowMax, flagsByWid) {
       var parts = [];
       extraCols.forEach(function (wid) {
         var it = g.byWh[wid];
         if (!it) return;
-        parts.push('<span class="mx-extra">' + esc(whName(wid)) + ' ' + esc(fmtPct(it.discount)) + '</span>');
+        var mark = flagsByWid && flagsByWid[wid] ? ' ⚠' : '';
+        parts.push('<span class="mx-extra">' + esc(whName(wid)) + ' ' + esc(fmtPct(it.discount)) + mark + '</span>');
       });
       return '<td class="mx-cell mx-extra-cell">' + (parts.length ? parts.join('') : '') + '</td>';
     }
@@ -4452,16 +4506,25 @@
       for (var vi = 0; vi < vars.length; vi++) {
         var g = vars[vi];
         var rowMax = null;
-        mainCols.concat(extraCols).forEach(function (wid) {
+        /* V.350: تنبيهات الخصم للصف كله، والمشكوك ما يدخلش «الأعلى خصم» */
+        var allCols = mainCols.concat(extraCols);
+        var rowFlags = rowDiscFlags(allCols.map(function (wid) {
           var it0 = g.byWh[wid];
-          if (!it0 || typeof it0.discount !== 'number') return;
+          return it0 ? { discount: typeof it0.discount === 'number' ? it0.discount : null, suspect: discSuspectOf(it0) }
+            : { discount: null, suspect: false };
+        }));
+        var flagsByWid = {};
+        allCols.forEach(function (wid, ci) { flagsByWid[wid] = rowFlags[ci]; });
+        allCols.forEach(function (wid) {
+          var it0 = g.byWh[wid];
+          if (!it0 || typeof it0.discount !== 'number' || discSuspectOf(it0)) return;
           if (rowMax === null || it0.discount > rowMax) rowMax = it0.discount;
         });
         rowNo++;
         var label = compareRowLabelHtml(card.name, g.variantLabel, rowNo);
         html += '<tr><td class="mx-label">' + label + '</td>';
-        mainCols.forEach(function (wid) { html += cellHtml(g, wid, rowMax); });
-        html += extraCellHtml(g, rowMax);
+        mainCols.forEach(function (wid) { html += cellHtml(g, wid, rowMax, flagsByWid[wid]); });
+        html += extraCellHtml(g, rowMax, flagsByWid);
         html += '</tr>';
       }
     }

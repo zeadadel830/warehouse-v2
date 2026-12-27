@@ -415,6 +415,7 @@ table.ord .ord-nm { font-weight: 700; }
 .mx-flag { display: inline-block; font-size: 8px; font-weight: 800; color: #8a5a00; background: #fdf3dc; border-radius: 6px; padding: 1px 3px; margin-top: 2px; }
 .mx-flag-size { color: #6b5a2a; background: #f2efe6; }
 .mx-flag-tier { color: #24506b; background: #e8f0f6; }   /* V.338: عدد العبوة / من التركيب */
+.mx-flag-disc { color: #8a1f1f; background: #fbe3e3; }   /* V.350: خصم مشكوك/مختلف عن الباقي */
 .footer-note { background: #f6f3ea; border: 1px solid #e3dcc9; border-radius: 8px; padding: 8px 10px; font-size: 12px; }
 .foot-line { font-size: 12px; color: #6b6b6b; padding: 2px 0; border-bottom: 1px dashed #eee; }
 .rv-split { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }

@@ -124,8 +124,33 @@
     return neg ? -n : n;
   }
 
+  /* V.350: خصم مركب مكتوب في خلية الخصم («37/5» أو «37+5» أو «37 5») —
+     الخصم الفعّال = ١ − (١−أ٪)(١−ب٪)، وهو متماثل فترتيب الجزأين مش بيفرق
+     (قلب التركيب في طبقة نص PDF «5/37» بيطلع نفس النتيجة). قبل كده الشرطة
+     كانت بتتشال في toNumber فالخلية تبقى 375 والخصم يضيع خالص. */
+  function compoundDiscount(v) {
+    if (v === null || v === undefined || typeof v === 'number') return null;
+    var s = String(v)
+      .replace(/[\u0660-\u0669]/g, function (d) { return String(AR_DIGITS.indexOf(d)); })
+      .replace(/[\u06F0-\u06F9]/g, function (d) { return String(FA_DIGITS.indexOf(d)); })
+      .replace(/[%٪]/g, ' ').trim();
+    var m = s.match(/^(\d+(?:[.,]\d+)?)\s*[/+]\s*(\d+(?:[.,]\d+)?)(?:\s*[/+]\s*(\d+(?:[.,]\d+)?))?$/)
+      || s.match(/^(\d+(?:[.,]\d+)?)\s+(\d+(?:[.,]\d+)?)$/);
+    if (!m) return null;
+    var parts = [m[1], m[2], m[3]].filter(function (x) { return x !== undefined; })
+      .map(function (x) { return parseFloat(x.replace(',', '.')); });
+    for (var i = 0; i < parts.length; i++) {
+      if (!isFinite(parts[i]) || parts[i] <= 0 || parts[i] >= 100) return null;
+    }
+    var keep = 1;
+    parts.forEach(function (p) { keep *= (1 - p / 100); });
+    return Math.round((1 - keep) * 10000) / 100;
+  }
+
   /* الخصم بيرجع كنسبة مئوية (35 يعني 35%). لو القيمة كسر صغير (0.35) بتتحول. */
   function toDiscount(v) {
+    var comp = compoundDiscount(v);
+    if (comp !== null) return comp;
     var n = toNumber(v);
     if (n === null) return null;
     if (n > 0 && n <= 1 && String(v).replace(/[^\d.]/g, '') !== '' && /[.٫]/.test(String(v))) n = n * 100;
@@ -327,7 +352,8 @@
       /* V.309: أرقام مش منطقية — بتتعلّم «محتاج مراجعة» وبتظهر في تاب المراجعة قبل الحفظ */
       if (price !== null && price <= 0) flags.push('سعر صفر أو سالب');
       var rawDiscNum = toNumber(discountRaw);
-      if (rawDiscNum !== null && rawDiscNum > 100) flags.push('خصم أكبر من ١٠٠٪');
+      var discCompound = compoundDiscount(discountRaw);
+      if (discCompound === null && rawDiscNum !== null && rawDiscNum > 100) flags.push('خصم أكبر من ١٠٠٪');
       else if (discount !== null && discount >= 90) flags.push('خصم عالي جدًا (٩٠٪ أو أكتر)');
 
       /* V.338: الفاصلة العشرية بتتقلب في طبقة نص بعض الملفات (22.5 → 5.22) —
@@ -337,7 +363,17 @@
         var i = t.indexOf('.');
         return i < 0 ? 0 : t.length - i - 1;
       };
-      if (decOf(discount) >= 2) flags.push('فاصلة الخصم مش متأكدة');
+      /* V.350: خصم شكله مقلوب («5.37» والمقصود غالبًا «37.5») — علامة صريحة
+         بالقراءة المرجحة بدل العلامة العامة، ومش بيعدّي ساكت لأي مصدر.
+         الخصم المركب المحسوب («37/5» = 40.15) نتيجته مؤكدة فمفيش علامة فاصلة. */
+      var discSuspectSwap = null;
+      if (discCompound === null && discount !== null && /^[0-9]\.[0-9]{2,}$/.test(String(discount))) {
+        var swp = parseFloat(String(discount).slice(2) + '.' + String(discount).charAt(0));
+        if (isFinite(swp) && swp >= 10 && swp <= 90) discSuspectSwap = swp;
+      }
+      if (discSuspectSwap !== null) {
+        flags.push('خصم مشكوك: ' + discount + ' — المقصود غالباً ' + discSuspectSwap + '؟');
+      } else if (discCompound === null && decOf(discount) >= 2) flags.push('فاصلة الخصم مش متأكدة');
       if (decOf(price) >= 2) flags.push('فاصلة السعر مش متأكدة');
       /* V.339 (حماية فورية): أي رقم عشري جاي من PDF = غير مؤكد لحد ما يتأكد من الصفحة */
       /* V.340: مرشّح «القلب» — نبدّل الجزءين حوالين الفاصلة (22.5 → 5.22 → 22.5) */
@@ -349,9 +385,9 @@
         var cand = parseFloat(t.slice(i + 1) + '.' + t.slice(0, i));
         return isFinite(cand) ? cand : null;
       };
-      var priceSwap = swapOf(price), discSwap = swapOf(discount);
+      var priceSwap = swapOf(price), discSwap = discCompound === null ? swapOf(discount) : null;
       var fromPdf = !!(row && row.page);
-      if (fromPdf && (decOf(price) > 0 || decOf(discount) > 0)) {
+      if (fromPdf && (decOf(price) > 0 || (discCompound === null && decOf(discount) > 0))) {
         flags.push('رقم عشري من PDF — غير مؤكد');
       }
       /* V.338: «تخمين الأعمدة مش مؤكد» كان بيعلّم كل صفوف الشيتات ٣ أعمدة (٩٨٪)
@@ -1756,6 +1792,7 @@
     toNumber: toNumber,
     isBadNumberText: isBadNumberText,
     toDiscount: toDiscount,
+    compoundDiscount: compoundDiscount,
     buildItems: buildItems,
     parseCSV: parseCSV,
     parseJSON: parseJSON,
