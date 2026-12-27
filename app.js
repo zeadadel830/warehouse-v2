@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.20.136';
-  var APP_EDITS = 241;
+  var APP_VERSION = '2.20.137';
+  var APP_EDITS = 242;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -413,6 +413,32 @@
     });
   }
 
+  /* V.356: حالة الفراغ — «لسه ما رفعتش مخازن» غير «مفيش نتيجة للبحث» */
+  function savedWarehouseStats(list) {
+    var saved = (list || []).filter(function (w) { return w && w.status !== 'draft' && !w.__broken; });
+    var items = saved.reduce(function (sum, w) {
+      return sum + (typeof w.rowCount === 'number' ? w.rowCount : 0);
+    }, 0);
+    return { warehouses: saved.length, items: items };
+  }
+  function emptyStateKind(list) {
+    var st = savedWarehouseStats(list);
+    return (st.warehouses > 0 && st.items > 0) ? 'has-data' : 'no-warehouses';
+  }
+  function noWarehousesHtml() {
+    return '<div class="empty">لسه ما رفعتش مخازن.<br/>ارفع شيتات المخازن الأول عشان تقدر تبحث وتقارن.</div>' +
+      '<button class="btn" type="button" data-go-warehouses>ارفع شيتات المخازن</button>';
+  }
+  function paintSearchEmpty(body, summary) {
+    return DB.listWarehouses().then(function (list) {
+      state.warehouses = list;
+      if (summary) summary.textContent = '';
+      body.innerHTML = emptyStateKind(list) === 'no-warehouses'
+        ? noWarehousesHtml()
+        : '<div class="empty">مفيش صنف بالاسم ده في الشيتات المحفوظة.<br/>جرب كلمة أقصر، أو اسم تاني للصنف.</div>';
+    });
+  }
+
   /* ---------- التنقل ---------- */
   function go(view, opts) {
     opts = opts || {};
@@ -449,6 +475,10 @@
     }
   }
   homeBtn.addEventListener('click', function () { go('home'); });
+  main.addEventListener('click', function (e) {
+    var b = e.target.closest ? e.target.closest('[data-go-warehouses]') : null;
+    if (b) go('warehouses');
+  });
   /* V.311: زرار الإعدادات (المظهر + عملائي) — الإعدادات مالهاش علاقة بالنسخ الاحتياطي */
   var setBtn = document.getElementById('set-btn');
   if (setBtn) {
@@ -2399,6 +2429,10 @@
     setTopChip('');
     main.innerHTML = '<h1>فحص الشيتات</h1><p class="muted">بيفحص الشيتات المحفوظة…</p>';
     runAudit().then(function (res) {
+      if (!res.items) {
+        main.innerHTML = '<h1>فحص الشيتات</h1>' + noWarehousesHtml();
+        return;
+      }
       var c = res.counts;
       var kinds = [
         ['suspect', 'خصم مشكوك مقلوب'],
@@ -2993,6 +3027,11 @@
     input.focus();
     var body = document.getElementById('cmp-body');
     body.innerHTML = '<div class="empty">اكتب حرفين على الأقل من اسم الصنف.</div>';
+    /* V.356: لو مفيش مخازن أصلًا نقولها من الأول، مش بعد البحث */
+    DB.listWarehouses().then(function (list) {
+      state.warehouses = list;
+      if (!input.value.trim() && emptyStateKind(list) === 'no-warehouses') body.innerHTML = noWarehousesHtml();
+    }).catch(function () {});
     body.addEventListener('click', function (e) {
       var btn = e.target.closest ? e.target.closest('[data-copy]') : null;
       if (!btn) return;
@@ -4418,9 +4457,7 @@
       summary.textContent = 'بيدور…';
       DB.findByCode(digits).then(function (items) {
         if (!items.length) {
-          summary.textContent = '';
-          body.innerHTML = '<div class="empty">مفيش صنف بالاسم ده في الشيتات المحفوظة.<br/>جرب كلمة أقصر، أو اسم تاني للصنف.</div>';
-          return;
+          return paintSearchEmpty(body, summary);
         }
         return DB.listWarehouses().then(function (l) {
           state.warehouses = l;
@@ -4476,9 +4513,7 @@
           : fuzzyIds(searchQ).then(function (res) { return (res && res.nearest) || []; });
         return nearP.then(function (nearIds) {
           if (!nearIds || !nearIds.length) {
-            summary.textContent = '';
-            body.innerHTML = '<div class="empty">مفيش صنف بالاسم ده في الشيتات المحفوظة.<br/>جرب كلمة أقصر، أو اسم تاني للصنف.</div>';
-            return;
+            return paintSearchEmpty(body, summary);
           }
           return DB.getItems(nearIds).then(function (items) {
             return DB.listWarehouses().then(function (l) {
@@ -5396,9 +5431,16 @@
     setTopChip('');
     main.innerHTML = '<h1>السلة</h1><p class="muted">بيحسب الأرخص في كل صنف…</p>';
     if (!state.cart.length) {
-      main.innerHTML = '<h1>السلة</h1><div class="empty">السلة فاضية.<br/>من شاشة المقارنة اضغط «+ للسلة» جنب أي سعر.</div>' +
-        '<button class="btn" id="to-cmp">روح للمقارنة</button>';
-      document.getElementById('to-cmp').addEventListener('click', function () { go('compare'); });
+      DB.listWarehouses().then(function (list) {
+        state.warehouses = list;
+        if (emptyStateKind(list) === 'no-warehouses') {
+          main.innerHTML = '<h1>السلة</h1>' + noWarehousesHtml();
+          return;
+        }
+        main.innerHTML = '<h1>السلة</h1><div class="empty">السلة فاضية.<br/>من شاشة المقارنة اضغط «+ للسلة» جنب أي سعر.</div>' +
+          '<button class="btn" id="to-cmp">روح للمقارنة</button>';
+        document.getElementById('to-cmp').addEventListener('click', function () { go('compare'); });
+      }).catch(function (e) { reportFailure('قراءة قائمة المخازن', e); });
       return;
     }
     var ids = state.cart.map(function (l) { return l.id; });
