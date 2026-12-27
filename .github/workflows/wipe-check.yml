@@ -11,10 +11,22 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
-      - name: Show Chrome
-        run: google-chrome --version || chromium-browser --version || chromium --version
       - name: Run wipe_regression
         run: |
           export WH_CHROME="$(command -v google-chrome || command -v chromium-browser || command -v chromium)"
-          echo "WH_CHROME=$WH_CHROME"
-          node tests/wipe_regression.js
+          {
+            echo "WH_CHROME=$WH_CHROME"
+            "$WH_CHROME" --version || true
+            node --version
+          } | tee wipe.log
+          set +e
+          node tests/wipe_regression.js 2>&1 | tee -a wipe.log
+          code=${PIPESTATUS[0]}
+          set -e
+          {
+            echo '```'
+            cat wipe.log
+            echo '```'
+            echo "wipe exit code: $code"
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit $code
