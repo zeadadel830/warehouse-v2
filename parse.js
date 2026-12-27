@@ -1193,7 +1193,7 @@
             var idxOf = new Map();
             (items || []).forEach(function (it, i) { idxOf.set(it, i); });
             var pi = 0;
-            var SCALE = 1.7;
+            var SCALE = 1.4;   /* V.353: قصاصات المراجعة أخف وأسرع */
             function next() {
               if (pi >= pages.length) return Promise.resolve();
               var pno = pages[pi++];
@@ -1250,7 +1250,7 @@
             var out = new Array((items || []).length);
             var idxOf = new Map();
             (items || []).forEach(function (it, i) { idxOf.set(it, i); });
-            var pi = 0, SCALE = 3;
+            var pi = 0, SCALE = 2;   /* V.353: كان 3 — رسم الصفحة أسرع بكتير والأرقام لسه واضحة للـOCR */
             function next() {
               if (pi >= pages.length) return Promise.resolve();
               var pno = pages[pi++];

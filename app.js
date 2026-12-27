@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.20.133';
-  var APP_EDITS = 238;
+  var APP_VERSION = '2.20.134';
+  var APP_EDITS = 239;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -1420,6 +1420,19 @@
     return resolved;
   }
 
+  /* V.353: خطة قراءة الأرقام بالـOCR — شيت دلة (٣٤ صفحة) وقف دقيقتين عند
+     «بيقرا أرقام صفحة 34» لأن الـOCR كان بيشتغل على ٤١٨ صف مشكوك (خانتين
+     لكل صف) بالتسلسل ومن غير تقدم ولا مهلة، وقبل كشف قلب الشيت أصلًا.
+     القاعدة: شيت ثبت قلبه ما يتعملوش OCR (سؤال الإصلاح الكلي بيحسم)،
+     وعدد كبير من المشكوك معناه عيب ملف مش خلايا — بنسيبهم للمراجعة/الفحص
+     بدل ما نعلّق العميل دقايق. الـOCR للعدد الصغير بس. */
+  function ocrPlan(needCount, flipped) {
+    if (!needCount) return { run: false, why: 'none' };
+    if (flipped) return { run: false, why: 'flipped' };
+    if (needCount > 80) return { run: false, why: 'too-many' };
+    return { run: true, why: 'ok' };
+  }
+
   /* V.339: نقرا الرقم من الصفحة المرسومة نفسها (OCR محلي) بدل طبقة النص */
   function fixNumbersFromPage(file, items) {
     try {
@@ -1440,20 +1453,36 @@
            (numSuspect(x.discount) && !x.discountOk && !x.discountFixed));
       });
       if (!need.length) return Promise.resolve(0);
+      /* V.353: كشف القلب قبل الـOCR — إصلاح الشيت الكلي أسرع وأدق من ٤٠٠ قراءة */
+      var plan = ocrPlan(need.length, flippedSheetStats(items).flipped);
+      if (!plan.run) return Promise.resolve(0);
       setBusyStage('بيقرا أرقام ' + fmtInt(need.length) + ' صف من الصفحة…', 38);
       return P.renderCells(file, need, function (m) { setBusyStage(m, 38); }).then(function (cells) {
         return loadTesseract().then(function (T) {
           var fixed = 0;
           var chain = Promise.resolve();
+          /* V.353: تقدم لكل صف + مهلة لكل قراءة وميزانية كلية — مفيش تعليق صامت */
+          var ocrStart = Date.now();
+          var doneRows = 0;
           need.forEach(function (it, i) {
             var c = (cells || [])[i];
             if (!c) return;
             chain = chain.then(function () {
+              if (Date.now() - ocrStart > 45000) return null;   /* V.353: الباقي يفضل مراجعة */
+              doneRows++;
+              setBusyStage('بيتحقق من أرقام صف ' + fmtInt(doneRows) + ' من ' + fmtInt(need.length) + '…',
+                38 + (doneRows / need.length) * 4);
               function readOne(url) {
                 if (!url) return Promise.resolve(null);
-                return T.recognize(url, 'eng', {
+                var rec = T.recognize(url, 'eng', {
                   tessedit_char_whitelist: '0123456789.'
-                }).then(function (r) {
+                });
+                /* V.353: مهلة ٨ ثواني للخانة — قراءة معلقة ما توقفش الرفع كله */
+                var timed = Promise.race([rec, new Promise(function (res) {
+                  setTimeout(function () { res(null); }, 8000);
+                })]);
+                return timed.then(function (r) {
+                  if (!r) return null;
                   var txt = String((r && r.data && r.data.text) || '').replace(/[^0-9.]/g, '');
                   var m = txt.match(/[0-9]+(?:\.[0-9]+)?/);
                   return m ? m[0] : null;
@@ -1493,7 +1522,8 @@
   function makeCrops(file, items) {
     try {
       if (!file || P.detectFormat(file.name) !== 'pdf' || !P.renderCrops) return Promise.resolve(0);
-      var need = (items || []).filter(function (x) { return x.needsReview && x.pg && x.bbox; });
+      /* V.353: سقف للقصاصات — ٥٥٤ قصاصة في شيت واحد كانت بتعلّق الحفظ */
+      var need = (items || []).filter(function (x) { return x.needsReview && x.pg && x.bbox; }).slice(0, 300);
       if (!need.length) return Promise.resolve(0);
       setBusyStage('بيقص صور الصفوف اللي محتاجة مراجعة…', 42);
       return P.renderCrops(file, need, function (msg) { setBusyStage(msg, 42); }).then(function (arr) {
