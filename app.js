@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.20.131';
-  var APP_EDITS = 236;
+  var APP_VERSION = '2.20.132';
+  var APP_EDITS = 237;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -425,6 +425,7 @@
     else if (view === 'compare') renderCompare();
     else if (view === 'warehouses') renderWarehouses();
     else if (view === 'settings') renderSettings();
+    else if (view === 'audit') renderAudit();
     else if (view === 'shortages') renderShortages();
     else if (view === 'order') renderOrder();
     else if (view === 'order-upload') renderOrderUpload();
@@ -1547,6 +1548,22 @@
       var cf = document.getElementById('clean-foot');
       if (cf) cf.addEventListener('click', function () { cleanSavedFooter(); });
     }
+    /* V.351: بعد رفع الشيت التطبيق يفحص نفسه ويعرض الملحوظات على طول */
+    var auditNote = document.createElement('div');
+    auditNote.className = 'note';
+    auditNote.innerHTML = 'بيفحص الشيتات…';
+    var rvList0 = document.getElementById('rv-list');
+    if (rvList0 && rvList0.parentNode) rvList0.parentNode.insertBefore(auditNote, rvList0);
+    runAudit().then(function (res) {
+      if (!auditNote.parentNode) return;
+      auditNote.innerHTML = res.counts.total
+        ? 'فحص الشيتات: ' + fmtInt(res.counts.total) + ' ملحوظة (' +
+          fmtInt(res.counts.suspect) + ' خصم مشكوك · ' + fmtInt(res.counts.split) + ' صفين شبه بعض · ' +
+          fmtInt(res.counts.far) + ' خصم مختلف) · <button class="link" id="rv-audit">اعرض الفحص</button>'
+        : 'فحص الشيتات: مفيش ملحوظات.';
+      var rb = document.getElementById('rv-audit');
+      if (rb) rb.addEventListener('click', function () { go('audit'); });
+    }).catch(function () { if (auditNote.parentNode) auditNote.textContent = ''; });
     var note = document.getElementById('read-note');
     if (state.lastImport) {
       note.textContent = 'اتقري في ' + fmtMs(state.lastImport.readMs) + ' · اتحفظ في ' + fmtMs(state.lastImport.writeMs) +
@@ -2147,6 +2164,61 @@
     return '<span class="stale-chip">الشيت قديم: بقاله ' + fmtInt(days) + ' يوم</span>';
   }
 
+  /* V.351: شاشة «فحص الشيتات» — التطبيق يراجع نفسه على كل الشيتات
+     المحفوظة ويعرض الملحوظات ببساطة، والدوس على أي ملحوظة يفتح شيتها */
+  function runAudit() {
+    return DB.listWarehouses().then(function (list) {
+      var saved = list.filter(function (w) { return w.status !== 'draft' && !w.__broken; });
+      return Promise.all(saved.map(function (w) { return allItemsOf(w.id); })).then(function (perWh) {
+        var items = [];
+        perWh.forEach(function (rows) { rows.forEach(function (it) { items.push(it); }); });
+        var res = auditSheets(saved, items);
+        state.auditCache = { at: Date.now(), res: res };
+        return res;
+      });
+    });
+  }
+
+  function renderAudit() {
+    setTopChip('');
+    main.innerHTML = '<h1>فحص الشيتات</h1><p class="muted">بيفحص الشيتات المحفوظة…</p>';
+    runAudit().then(function (res) {
+      var c = res.counts;
+      var kinds = [
+        ['suspect', 'خصم مشكوك مقلوب'],
+        ['far', 'خصم بعيد عن باقي المخازن'],
+        ['split', 'صفين شبه بعض ما اتجمعوش'],
+        ['missing', 'سعر أو خصم ناقص'],
+        ['review', 'محتاج مراجعة']
+      ];
+      var html = '<h1>فحص الشيتات</h1>' +
+        '<p class="sub">فحصنا ' + fmtInt(res.items) + ' صنف على الجهاز نفسه. ' +
+        (c.total ? 'لقينا ' + fmtInt(c.total) + ' ملحوظة، دوس على أي ملحوظة تفتح شيتها.' : 'مفيش ملحوظات — الشيتات نضيفة.') + '</p>' +
+        '<div class="facts">' + kinds.map(function (k) {
+          return '<div class="fact' + (c[k[0]] ? ' hi' : '') + '"><span class="k">' + k[1] + '</span>' +
+            '<span class="v">' + fmtInt(c[k[0]]) + '</span></div>';
+        }).join('') + '</div>';
+      kinds.forEach(function (k) {
+        var rows = res.findings.filter(function (f) { return f.kind === k[0]; });
+        if (!rows.length) return;
+        html += '<div class="rows-head"><span>' + k[1] + ' (' + fmtInt(rows.length) + ')</span></div><div class="rows">';
+        rows.slice(0, 100).forEach(function (f) {
+          html += '<div class="row"><div class="row-main">' +
+            '<span class="row-store">' + esc(f.name) + '</span>' +
+            '<span class="row-file">' + esc(f.whName) + ' · ' + esc(f.reason) + '</span></div>' +
+            '<div class="row-side"><button class="btn soft small" data-audit-open="' + esc(f.wid) + '">افتح الشيت</button></div></div>';
+        });
+        if (rows.length > 100)
+          html += '<p class="muted small">و' + fmtInt(rows.length - 100) + ' ملحوظة تانية من نفس النوع.</p>';
+        html += '</div>';
+      });
+      main.innerHTML = html;
+      main.querySelectorAll('[data-audit-open]').forEach(function (b) {
+        b.addEventListener('click', function () { go('review', { wid: b.getAttribute('data-audit-open') }); });
+      });
+    }).catch(function (e) { reportFailure('فحص الشيتات', e); });
+  }
+
   /* ================= الإعدادات ================= */
   function renderSettings() {
     setTopChip('');
@@ -2167,6 +2239,12 @@
       '<button class="btn' + (th === 'dark' ? '' : ' soft') + '" id="th-dark">ليلي</button>' +
       '</div>' +
       '</div>' +
+      '<div class="card">' +
+      '<h2 style="margin:0 0 6px">فحص الشيتات</h2>' +
+      '<p class="sub small">التطبيق يراجع الشيتات المحفوظة ويقولك على أي خصم مشكوك أو صفين شبه بعض.</p>' +
+      '<div class="scan-actions" style="display:flex;gap:10px;flex-wrap:wrap;margin-top:12px">' +
+      '<button class="btn" id="go-audit">افحص الشيتات</button>' +
+      '</div></div>' +
       (owner ? '<div class="card">' +
         '<h2 style="margin:0 0 6px">عملائي</h2>' +
         '<p class="sub small">التراخيص والأكواد ومين مفعّل ومين لأ.</p>' +
@@ -2177,6 +2255,8 @@
     if (tl) tl.addEventListener('click', function () { setTheme('light'); renderSettings(); });
     var td = document.getElementById('th-dark');
     if (td) td.addEventListener('click', function () { setTheme('dark'); renderSettings(); });
+    var gau = document.getElementById('go-audit');
+    if (gau) gau.addEventListener('click', function () { go('audit'); });
     var ga = document.getElementById('go-admin');
     if (ga) ga.addEventListener('click', function () {
       if (window.WHSync && window.WHSync.openAdmin) window.WHSync.openAdmin();
@@ -2213,6 +2293,7 @@
       '<input type="checkbox" id="blk-double" /> دقة عالية: كل صفحة تتقري مرتين (أبطأ، أدق)</label>' +
       '<div class="facts"><div class="fact hi"><span class="k">مخازن محفوظة</span><span class="v">' + fmtInt(saved.length) + '</span></div>' +
       '<div class="fact"><span class="k">أصناف</span><span class="v">' + fmtInt(items) + '</span></div></div>' +
+      (saved.length ? '<button class="btn soft" id="wh-audit" style="margin:10px 0">افحص الشيتات</button>' : '') +
       '';
 
       if (!list.length) {
@@ -2266,6 +2347,8 @@
       }
       html += '<div class="note" id="storage-note"></div>';
       main.innerHTML = html;
+      var wa = document.getElementById('wh-audit');
+      if (wa) wa.addEventListener('click', function () { go('audit'); });
 
       main.querySelectorAll('[data-diff]').forEach(function (b) {
         b.addEventListener('click', function () {
@@ -2902,7 +2985,10 @@
        ولو طرف مش ذاكر العدد يتجمع عادي. عدد الشرايط من غير عدد كلي يفرّق
        لو الطرف التاني ذاكر عدد عبوة («2 شريط» مجهولة العدد الكلي).
      البحث ومطابقة الطلبية زي ما هما (coreWordsMatch الصارمة) — دي للتجميع بس. */
-  function groupSameName(aName, bName) {
+  function groupSameName(aName, bName, allowMissingConc) {
+    /* V.351: allowMissingConc للمقارنة بس — تركيز مذكور في شيت وناقص في
+       التاني («ميجاليز 3000 مجم 30 قرص» قصاد «ميجاليز 30 قرص») يتجمعوا
+       لو الشكل والعبوة متطابقين، والحسم بالسعر والغموض في clusterItems */
     var QUALIFIERS = {
       'فورت': 'forte', 'forte': 'forte', 'fort': 'forte',
       'اكسترا': 'extra', 'extra': 'extra',
@@ -3073,7 +3159,11 @@
     B.brandForms.forEach(function (f) { if (wordMatches(f, A.brandForms[0])) brandHit = true; });
     if (!brandHit) return false;
     if (!setEq(A.quals, B.quals)) return false;
-    if (!setEq(A.letters, B.letters)) return false;
+    /* V.351: حرف واحد ناقص في طرف ما يفصلش («ميجاليز ش شراب» قصاد
+       «ميجاليز شراب») — الحرف بيفرّق بس لو موجود في الطرفين ومختلف
+       (فيتامين ك غير فيتامين د) */
+    if (Object.keys(A.letters).length && Object.keys(B.letters).length &&
+        !setEq(A.letters, B.letters)) return false;
     /* الشكل المتعارض بيفرّق، والناقص يعدّي */
     if (A.forms.length && B.forms.length &&
         !A.forms.some(function (f) { return B.forms.indexOf(f) >= 0; })) return false;
@@ -3166,6 +3256,7 @@
     var withTrue = ca.trueC.length ? ca.trueC : cb.trueC;
     var noConc = ca.trueC.length ? B : A;
     var rest = noConc.bare.slice();
+    if (allowMissingConc) return bareOk(rest, withConc.bare);
     for (var i = 0; i < withTrue.length; i++) {
       var cv = parseFloat(withTrue[i]);
       var at = rest.indexOf(String(cv));
@@ -3174,6 +3265,237 @@
       rest.splice(at, 1);
     }
     return bareOk(rest, withConc.bare);
+  }
+
+  /* V.351: التركيز الحقيقي المذكور بوحدة في الاسم (مجم/ميكروجرام/%/وحدة) —
+     حجم الزجاجة والأنبوبة (مل/جم في شكل موضعي) مش تركيز */
+  function statedConcOf(name) {
+    var a = P.attrsOf(name);
+    if (!a.conc) return '';
+    var sizeForm = (a.forms || []).some(function (f) {
+      return ['cream', 'oint', 'gel', 'syr', 'drop', 'sol', 'spray', 'lotion', 'shampoo', 'amp', 'vial', 'wash', 'mouthwash', 'powder'].indexOf(f) >= 0;
+    });
+    var parts = String(a.conc).split('/').map(function (x) {
+      var m = String(x).match(/^([0-9]+(?:\.[0-9]+)?)(mg|mcg|g|ml|iu|%)$/);
+      if (!m) return '';
+      var v = parseFloat(m[1]), u = m[2];
+      if (u === 'ml') return '';
+      if (u === 'g') { if (sizeForm) return ''; v = v * 1000; u = 'mg'; }
+      return String(Math.round(v * 1000) / 1000) + u;
+    }).filter(function (x) { return !!x; });
+    return parts.sort().join('+');
+  }
+
+  /* V.351: تجميع أصناف المقارنة في صفوف — نفس منطق paintCompare بالحرف،
+     مستخرج عشان فحص الشيتات يستخدمه على كل الأصناف المحفوظة.
+     مرحلتين: تجميع صارم (groupSameName)، وبعدين دمج التركيز الناقص:
+     صف من غير تركيز مذكور يندمج في صف التركيز المذكور بس لو هو المرشح
+     الوحيد (مفيش تركيزين مختلفين يتنازعوا عليه) وأسعار القائمة قريبة
+     (نسبة ≤1.3) — الغامض يفضل صف لوحده وفحص الشيتات يعلمه. */
+  function clusterItems(items) {
+    var byBase = {};
+    (items || []).forEach(function (it) {
+      if (!it || !it.name) return;
+      var sig = P.signatureOf(it.name);
+      if (!sig.core && !brandWordOf(it.name)) return;
+      var brandWord = brandWordOf(it.name) || String(sig.core).split(' ')[0] || sig.core;
+      var base = 's:' + (P.translitPhon(canonBrand(brandWord)) || canonBrand(brandWord));
+      if (!byBase[base]) byBase[base] = [];
+      byBase[base].push(it);
+    });
+    var out = [];
+    /* V.351: سلة علامة ضخمة (فحص ٢٠ ألف صنف) تتقسم بالشكل والعبوة والحجم
+       قبل المقارنات الزوجية، وإلا الفحص يعلّق على موبايل العميل */
+    function subKeyOf(name) {
+      var a = P.attrsOf(name);
+      var size = String(a.conc || '').split('/').filter(function (x) { return /ml$/.test(x); }).join('+');
+      return (a.forms || []).join('+') + '|' + (a.pack || '') + '|' + size;
+    }
+    Object.keys(byBase).forEach(function (base) {
+      var bucket = byBase[base];
+      var parts = [bucket];
+      if (bucket.length > 250) {
+        var bySub = {};
+        bucket.forEach(function (it) {
+          var k = subKeyOf(it.name);
+          if (!bySub[k]) bySub[k] = [];
+          bySub[k].push(it);
+        });
+        parts = Object.keys(bySub).map(function (k) { return bySub[k]; });
+      }
+      parts.forEach(function (arr) {
+      if (arr.length > 250) {
+        /* سلة لسه ضخمة بعد التقسيم: تجميع بالتوقيع الحرفي بس، من غير
+           مقارنات زوجية — الفحص لازم يخلص على موبايل ضعيف */
+        var bySig = {};
+        arr.forEach(function (it) {
+          var sig = P.signatureOf(it.name);
+          var k = String(sig.core || '') + '|' + (sig.form || '') + '|' + (sig.nums || '');
+          if (!bySig[k]) bySig[k] = { base: base, items: [] };
+          bySig[k].items.push(it);
+        });
+        Object.keys(bySig).forEach(function (k) { out.push(bySig[k]); });
+        return;
+      }
+      var parent = arr.map(function (_, i) { return i; });
+      var members = arr.map(function (_, i) { return [i]; });
+      function find(x) { while (parent[x] !== x) { parent[x] = parent[parent[x]]; x = parent[x]; } return x; }
+      var pairCache = {};
+      function samePair(i, j, loose) {
+        var a = arr[i].name, b = arr[j].name;
+        var k = (loose ? 'L' : 'S') + '|' + (a < b ? a + '||' + b : b + '||' + a);
+        if (!(k in pairCache)) pairCache[k] = groupSameName(a, b, !!loose);
+        return pairCache[k];
+      }
+      function tryUnion(x, y) {
+        var rx = find(x), ry = find(y);
+        if (rx === ry) return false;
+        for (var a = 0; a < members[rx].length; a++)
+          for (var b = 0; b < members[ry].length; b++)
+            if (!samePair(members[rx][a], members[ry][b], false)) return false;
+        parent[ry] = rx;
+        members[rx] = members[rx].concat(members[ry]);
+        members[ry] = [];
+        return true;
+      }
+      for (var i = 0; i < arr.length; i++)
+        for (var j = i + 1; j < arr.length; j++)
+          if (find(i) !== find(j) && samePair(i, j, false)) tryUnion(i, j);
+      var clusters = [];
+      var seenRoot = {};
+      arr.forEach(function (it, idx) {
+        var r = find(idx);
+        if (!seenRoot[r]) { seenRoot[r] = { base: base, items: [] }; clusters.push(seenRoot[r]); }
+        seenRoot[r].items.push(it);
+      });
+      /* دمج التركيز الناقص */
+      function concKeyOf(cluster) {
+        var keys = {};
+        cluster.items.forEach(function (it) {
+          var k = statedConcOf(it.name);
+          if (k) keys[k] = 1;
+        });
+        var ks = Object.keys(keys);
+        return ks.length === 1 ? ks[0] : (ks.length ? '*' : '');
+      }
+      function priceClose(a, b) {
+        var pa = a.items.map(function (it) { return it.price; }).filter(function (v) { return typeof v === 'number' && v > 0; });
+        var pb = b.items.map(function (it) { return it.price; }).filter(function (v) { return typeof v === 'number' && v > 0; });
+        if (!pa.length || !pb.length) return true;
+        var ma = pa.sort(function (x, y) { return x - y; })[Math.floor(pa.length / 2)];
+        var mb = pb.sort(function (x, y) { return x - y; })[Math.floor(pb.length / 2)];
+        return Math.max(ma, mb) / Math.min(ma, mb) <= 1.3;
+      }
+      function looseCompat(a, b) {
+        for (var x = 0; x < a.items.length; x++)
+          for (var y = 0; y < b.items.length; y++) {
+            var ia = a.items[x], ib = b.items[y];
+            var ok = groupSameName(ia.name, ib.name, true);
+            if (!ok) return false;
+          }
+        return priceClose(a, b);
+      }
+      var changed = true;
+      while (changed) {
+        changed = false;
+        for (var c = 0; c < clusters.length && !changed; c++) {
+          if (concKeyOf(clusters[c]) !== '') continue;
+          var cands = [];
+          for (var d = 0; d < clusters.length; d++) {
+            if (d === c || !concKeyOf(clusters[d]) || concKeyOf(clusters[d]) === '*') continue;
+            if (looseCompat(clusters[c], clusters[d])) cands.push(d);
+          }
+          if (cands.length === 1) {
+            clusters[cands[0]].items = clusters[cands[0]].items.concat(clusters[c].items);
+            clusters.splice(c, 1);
+            changed = true;
+          }
+        }
+      }
+      clusters.forEach(function (cl) { out.push(cl); });
+      });
+    });
+    return out;
+  }
+
+  /* V.351: فحص الشيتات الذاتي — التطبيق يراجع نفسه بعد رفع الشيتات ويوري
+     المستخدم ملحوظات بسيطة بدل ما يكتشف الغلط صنف صنف في البحث:
+     خصم مشكوك مقلوب، خصم بعيد عن باقي المخازن، صفين شبه بعض ما اتجمعوش،
+     سعر/خصم ناقص، وصفوف محتاجة مراجعة. دالة نقية على البيانات المحفوظة،
+     من غير سيرفر. المدخل: مخازن [{id,name}] وأصناف [{wid,name,price,discount,...}] */
+  function auditSheets(warehouses, items) {
+    var whName = {};
+    (warehouses || []).forEach(function (w) { whName[w.id] = w.name || ''; });
+    var findings = [];
+    var list = (items || []).filter(function (it) { return it && it.name; });
+    function add(kind, it, reason) {
+      findings.push({
+        kind: kind, wid: it.wid, whName: whName[it.wid] || '',
+        name: it.name, itemId: it.id, reason: reason
+      });
+    }
+    list.forEach(function (it) {
+      var swap = discSwapOf(it.discount);
+      if (swap !== null && !it.discountOk && !it.discountFixed)
+        add('suspect', it, 'خصم مشكوك: ' + it.discount + '% — المقصود غالباً ' + swap + '%؟');
+      if (it.price === null || it.price === undefined ||
+          it.discount === null || it.discount === undefined)
+        add('missing', it, 'ناقص ' + ((it.price === null || it.price === undefined) ? 'سعر' : 'خصم'));
+      if (it.needsReview)
+        add('review', it, 'محتاج مراجعة' + (it.flag ? ': ' + it.flag : ''));
+    });
+    var clusters = clusterItems(list);
+    clusters.forEach(function (cl) {
+      /* أحسن صنف من كل مخزن في الصف (زي جدول المقارنة) */
+      var byWh = {};
+      cl.items.forEach(function (it) {
+        var cur = byWh[it.wid];
+        var f = finalPriceOf(it), cf = cur ? finalPriceOf(cur) : null;
+        if (!cur || (f !== null && (cf === null || f < cf))) byWh[it.wid] = it;
+      });
+      var row = Object.keys(byWh).map(function (wid) { return byWh[wid]; });
+      var flags = rowDiscFlags(row.map(function (it) {
+        return { discount: typeof it.discount === 'number' ? it.discount : null, suspect: discSuspectOf(it) };
+      }));
+      row.forEach(function (it, i) {
+        if (flags[i] === 'anomaly')
+          add('far', it, 'خصم ' + it.discount + '% بعيد عن باقي المخازن لنفس الصنف');
+      });
+    });
+    /* صفين شبه بعض: نفس العلامة وشكل متوافق ومتوافقين بقاعدة التركيز
+       الناقص، بس ما اتجمعوش (غموض تركيز أو سعر بعيد) */
+    var byBase = {};
+    clusters.forEach(function (cl, idx) {
+      /* نفس الشكل والعبوة والحجم بس — وإلا مقارنة كل الصفوف ببعض تعلّق الفحص */
+      var rep0 = cl.items[0];
+      var a0 = P.attrsOf(rep0.name);
+      var size0 = String(a0.conc || '').split('/').filter(function (x) { return /ml$/.test(x); }).join('+');
+      var k = cl.base + '|' + (a0.forms || []).join('+') + '|' + (a0.pack || '') + '|' + size0;
+      if (!byBase[k]) byBase[k] = [];
+      byBase[k].push(idx);
+    });
+    Object.keys(byBase).forEach(function (base) {
+      var idxs = byBase[base];
+      if (idxs.length > 60) return;   /* سلة شاذة ضخمة: الفحص ما يعلّقش */
+      for (var a = 0; a < idxs.length; a++) {
+        for (var b = a + 1; b < idxs.length; b++) {
+          var ca = clusters[idxs[a]], cb = clusters[idxs[b]];
+          var compat = ca.items.every(function (ia) {
+            return cb.items.every(function (ib) { return groupSameName(ia.name, ib.name, true); });
+          });
+          if (!compat) continue;
+          var rep = ca.items[0], other = cb.items[0];
+          findings.push({
+            kind: 'split', wid: rep.wid, whName: whName[rep.wid] || '',
+            name: rep.name, itemId: rep.id,
+            reason: 'صفين شبه بعض ما اتجمعوش: «' + rep.name + '» و«' + other.name + '»'
+          });
+        }
+      }
+    });
+    var counts = { suspect: 0, far: 0, split: 0, missing: 0, review: 0, total: findings.length };
+    findings.forEach(function (f) { counts[f.kind]++; });
+    return { counts: counts, findings: findings, clusters: clusters.length, items: list.length };
   }
 
   /* ===== V.295: قاعدة زياد — التخصيص بيضيّق النتيجة وميوسّعهاش ===== */
@@ -3982,80 +4304,23 @@
        القاعدة: صف واحد لنفس (العلامة + الشكل)، والأرقام تتطابق أو الفرق يكون تركيز
        مذكور بوحدة (مجم/جم/مل) في شركة واحدة بس. تركيزين مختلفين مذكورين => صفين. */
     var itemsById = {};
-    var byBase = {};
+    var compareItems = [];
     items.forEach(function (it) {
       if (!whById[it.wid]) return; // مسودة أو مخزن مكسور: مش داخل المقارنة
       itemsById[it.id] = it;
-      var sig = P.signatureOf(it.name);
-      /* V.349: اسم بيبدأ برقم/شكل قلبه فاضي — كان بيقع من المقارنة خالص */
-      if (!sig.core && !brandWordOf(it.name)) return;
-      /* التجميع بالقلب الصوتي بس — الشكل الناقص في شيت ما يفصلش الصف،
-         والشكل المتعارض بيتمنع جوه groupSameName.
-         V.343: السلة بأول كلمة في القلب بس — كلمة شركة/وصف زيادة
-         («كتافلام Cataflam») كانت بتحط الصنف في سلة تانية فمبيتقارنش أصلًا،
-         والحسم النهائي جوه groupSameName.
-         V.344: المفتاح الصوتي لأول كلمة بيجمع اختلافات الكتابة واللغة في سلة
-         واحدة (كتافلام/كاتافلام/Cataflam = ktflm)، فالسلة مش بتفصل اللي
-         قاعدة التجميع الجديدة هتجمعه. السلة على نتايج البحث بس، مش الشيت كله. */
-      /* V.349: العلامة متخطية الشركة/الشكل/الرقم في الأول، زي groupSameName */
-      var brandWord = brandWordOf(it.name) || String(sig.core).split(' ')[0] || sig.core;
-      var base = 's:' + (P.translitPhon(canonBrand(brandWord)) || canonBrand(brandWord));
-      if (!byBase[base]) byBase[base] = [];
-      byBase[base].push(it);
+      compareItems.push(it);
     });
 
+    /* V.351: التجميع كله في clusterItems (صارم + دمج تركيز ناقص غير غامض) */
     var groups = {};
-    Object.keys(byBase).forEach(function (base) {
-      var arr = byBase[base].map(function (it) { return { it: it, np: numsParts(it.name) }; });
-      /* union-find على الأرقام.
-         V.347: الدمج لازم يبقى متوافق مع كل أعضاء الصف، مش مع صنف واحد بس —
-         وإلا «كريم 15 جم» و«كريم 30 جم» يندمجوا عن طريق «كريم» من غير حجم
-         وسيط بينهم، رغم إن الحجمين المختلفين لازم يفضلوا صفين. */
-      var parent = arr.map(function (_, i) { return i; });
-      var members = arr.map(function (_, i) { return [i]; });
-      function find(x) { while (parent[x] !== x) { parent[x] = parent[parent[x]]; x = parent[x]; } return x; }
-      var pairCache = {};
-      function samePair(i, j) {
-        if (i > j) { var t = i; i = j; j = t; }
-        var k = i + ':' + j;
-        /* V.289: تركيزين مختلفين = صفين منفصلين دايمًا — القاعدة كلها في groupSameName */
-        if (!(k in pairCache)) pairCache[k] = groupSameName(arr[i].it.name, arr[j].it.name);
-        return pairCache[k];
-      }
-      function tryUnion(x, y) {
-        var rx = find(x), ry = find(y);
-        if (rx === ry) return;
-        for (var a = 0; a < members[rx].length; a++) {
-          for (var b = 0; b < members[ry].length; b++) {
-            if (!samePair(members[rx][a], members[ry][b])) return;
-          }
-        }
-        parent[ry] = rx;
-        members[rx] = members[rx].concat(members[ry]);
-        members[ry] = [];
-      }
-      for (var i = 0; i < arr.length; i++) {
-        for (var j = i + 1; j < arr.length; j++) {
-          if (find(i) === find(j)) continue;
-          if (samePair(i, j)) tryUnion(i, j);
-        }
-      }
-      var clusters = {};
-      arr.forEach(function (x, idx) {
-        var r = find(idx);
-        if (!clusters[r]) clusters[r] = [];
-        clusters[r].push(x.it);
-      });
-      Object.keys(clusters).forEach(function (r, ci) {
-        var sel = clusters[r];
-        var gk = base + '#' + r;
-        var g = groups[gk] || (groups[gk] = { key: gk, name: sel[0].name, byWh: {} });
-        sel.forEach(function (it) {
-          var cur = g.byWh[it.wid];
-          var f = finalPriceOf(it);
-          var cf = cur ? finalPriceOf(cur) : null;
-          if (!cur || (f !== null && (cf === null || f < cf))) g.byWh[it.wid] = it;
-        });
+    clusterItems(compareItems).forEach(function (cl, ci) {
+      var gk = cl.base + '#' + ci;
+      var g = groups[gk] = { key: gk, name: cl.items[0].name, byWh: {} };
+      cl.items.forEach(function (it) {
+        var cur = g.byWh[it.wid];
+        var f = finalPriceOf(it);
+        var cf = cur ? finalPriceOf(cur) : null;
+        if (!cur || (f !== null && (cf === null || f < cf))) g.byWh[it.wid] = it;
       });
     });
 
