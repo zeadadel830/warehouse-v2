@@ -1,0 +1,33 @@
+name: wipe-check
+on:
+  push:
+    branches: [ci-wipe-check]
+  workflow_dispatch:
+jobs:
+  wipe:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Run wipe_regression
+        run: |
+          export WH_CHROME="$(command -v google-chrome || command -v chromium-browser || command -v chromium)"
+          {
+            echo "WH_CHROME=$WH_CHROME"
+            "$WH_CHROME" --version || true
+            node --version
+          } | tee wipe.log
+          set +e
+          node tests/wipe_regression.js 2>&1 | tee -a wipe.log
+          code=${PIPESTATUS[0]}
+          set -e
+          {
+            echo '```'
+            cat wipe.log
+            echo '```'
+            echo "wipe exit code: $code"
+          } >> "$GITHUB_STEP_SUMMARY"
+          grep -E "^(FAIL|ALL PASS|FAILED|WH_CHROME|Google Chrome|Chromium|v[0-9])" wipe.log | head -30 | while IFS= read -r line; do echo "::error::$line"; done
+          exit $code

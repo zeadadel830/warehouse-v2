@@ -8,14 +8,14 @@ const P = win.WHParse;
 const fx = JSON.parse(fs.readFileSync(path.join(__dirname, 'detect_fixtures.json'), 'utf8'));
 const cases = [];
 function c(name, res, want) { cases.push({ name, got: res, want, ok: res === want }); }
-c('اسيا Excel (عمود المخزن)', P.detectWhName(fx.asia_xlsx), 'اسيا فارم');
-c('دلة Excel (عمود المخزن)', P.detectWhName(fx.dala_xlsx), 'دله فارم 2');
-c('كلاود Excel (أرقام بس)', P.detectWhName(fx.cloud_xlsx), '');
-c('اسيا PDF (عنوان فوق)', P.detectWhName(fx.asia_pdf), 'اسيا فارم لتجاره الادويه');
-c('الأندلس PDF (مفيش اسم)', P.detectWhName(fx.andalus_pdf), '');
-c('دلة PDF (نص مشوّش)', P.detectWhName(fx.dala_pdf), '');
+c('وهمي Excel (عمود المخزن)', P.detectWhName(fx.asia_xlsx), 'النور فارم');
+c('وهمي2 Excel (عمود المخزن)', P.detectWhName(fx.dala_xlsx), 'الشفا فارم 2');
+c('أرقام Excel (أرقام بس)', P.detectWhName(fx.cloud_xlsx), '');
+c('وهمي PDF (عنوان فوق)', P.detectWhName(fx.asia_pdf), 'النور فارم لتجاره الادويه');
+c('بدون اسم PDF (مفيش اسم)', P.detectWhName(fx.andalus_pdf), '');
+c('مشوش PDF (نص مشوّش)', P.detectWhName(fx.dala_pdf), '');
 // حالات زيادة بقاعدة «لو مش واضح خده من اسم الملف» — دي بتتعمل في الواجهة مش هنا
-c('اسم من JSON', P.detectWhName({ warehouseName: 'كلاود' }), 'كلاود');
+c('اسم من JSON', P.detectWhName({ warehouseName: 'مخزن وهمي' }), 'مخزن وهمي');
 c('فاضي', P.detectWhName({}), '');
 const pass = cases.filter(x => x.ok).length;
 console.log('TOTAL ' + pass + '/' + cases.length + ' = ' + Math.round(pass / cases.length * 100) + '%');

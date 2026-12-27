@@ -159,6 +159,244 @@
     return Math.round(n * 100) / 100;
   }
 
+  /* ===== V.358: قلب الأرقام العشرية بالنص الخام =====
+     طبقة نص بعض ملفات PDF بتقلب الجزأين حوالين الفاصلة: المطبوع 220.5
+     بيتخزن نص «5.220» و30.5 بيتخزن «5.30» و3.5 الحقيقية «5.3» و39.75
+     «75.39». الصفر الأخير هو الدليل، وبيضيع أول ما النص يتحول لرقم
+     (parseFloat('5.220') = 5.22 زي 22.5 المقلوبة بالحرف). عشان كده
+     بنحفظ النص الخام قبل التحويل ونقلب بالنص نفسه: «5.220» ← 220.5،
+     «5.30» ← 30.5، «5.3» ← 3.5 — من غير زرع صفر ومن غير تخمين. */
+  var READER_VER = 2;   /* V.358: نسخة القارئ — الشيتات الأقدم تتعلم «أعد الرفع» */
+
+  function rawDecimalText(v) {
+    if (typeof v !== 'string') return null;
+    var t = v.replace(/[\u0660-\u0669]/g, function (d) { return String(AR_DIGITS.indexOf(d)); })
+      .replace(/[\u06F0-\u06F9]/g, function (d) { return String(FA_DIGITS.indexOf(d)); })
+      .replace(/[\u066B]/g, '.').replace(/[\s%٪,]/g, '').trim();
+    return /^[0-9]+\.[0-9]+$/.test(t) ? t : null;
+  }
+
+  /* قلب النص الخام نفسه: الجزء اللي بعد الفاصلة يبقى الصحيح والعكس،
+     والصفر الأخير محفوظ لأنه جزء من النص («5.220» ← «220.5»). */
+  function flipRawText(raw) {
+    var t = rawDecimalText(raw);
+    if (!t) return null;
+    var i = t.indexOf('.');
+    var cand = parseFloat(t.slice(i + 1) + '.' + t.slice(0, i));
+    return isFinite(cand) ? cand : null;
+  }
+
+  /* شكل الرقم العشري: قوي = خانتين عشريتين أو أكتر (5.22 / 75.39 / 5.220)
+     مهما كان عدد أرقام الصحيح، ضعيف = رقم واحد وخانة واحدة (5.3)،
+     طبيعي = غير كده (22.5 / 134.5). */
+  function decimalShapeText(t) {
+    if (!t || !/^[0-9]+\.[0-9]+$/.test(t)) return null;
+    var i = t.indexOf('.');
+    var intPart = t.slice(0, i), fracPart = t.slice(i + 1);
+    if (fracPart.length >= 2) return 'strong';
+    if (intPart.length === 1 && fracPart.length === 1) return 'weak';
+    return 'normal';
+  }
+
+  /* مرشّح القلب لخلية واحدة، أو null لو الشكل طبيعي.
+     - فيه نص خام (PDF جديد): القلب بالنص بالحرف، مفيش زرع صفر أبدًا.
+     - مفيش خام وشكل قوي (شيت قديم محفوظ): تبديل الجزأين، و«المزروع»
+       (22.5 ← 220.5) مرشّح تاني محتاج دليل عيلة/اسم، مش اختيار صامت.
+     - مفيش خام وشكل ضعيف: الزرع القديم (5.3 ← 30.5) للشيتات المحفوظة
+       بس، لأن اختبارات/شيتات دلة القديمة اتبنت عليه؛ مسار PDF الجديد
+       عنده الخام فبيفرّق 3.5 من 30.5 بالنص. */
+  function flipCandidateOf(it, kind) {
+    if (!it) return null;
+    var v = it[kind];
+    if (v === null || v === undefined || typeof v !== 'number' || !isFinite(v)) return null;
+    var raw = rawDecimalText(kind === 'price' ? it.priceRaw : it.discountRaw);
+    var text = raw || String(v);
+    var shape = decimalShapeText(text);
+    if (!shape || shape === 'normal') return null;
+    var to = null, planted = null, alt = null, evidence = '';
+    if (raw) {
+      to = flipRawText(raw);
+      evidence = 'raw';
+    } else if (shape === 'strong') {
+      var i = text.indexOf('.');
+      to = parseFloat(text.slice(i + 1) + '.' + text.slice(0, i));
+      var toText = String(to);
+      var j = toText.indexOf('.');
+      if (j > 0) planted = parseFloat(toText.slice(0, j) + '0' + toText.slice(j));
+      evidence = 'strong';
+    } else {
+      to = parseFloat(text.charAt(2) + '0.' + text.charAt(0));
+      alt = parseFloat(text.charAt(2) + '.' + text.charAt(0));
+      evidence = 'weak-legacy';
+    }
+    function plausible(x) {
+      if (x === null || x === undefined || !isFinite(x)) return false;
+      return kind === 'discount' ? (x > 0 && x <= 90) : (x > 0 && x < 100000);
+    }
+    if (!plausible(to)) return null;
+    if (!plausible(planted) || planted === to) planted = null;
+    if (!plausible(alt) || alt === to) alt = null;
+    return { to: to, raw: raw, shape: shape, evidence: evidence, planted: planted, alt: alt, suggestion: null };
+  }
+
+  /* V.358: قيمة غامضة فعلًا — ليها مرشّح قلب ولسه ما اتحسمتش بدليل
+     (إصلاح عمود/OCR/مكرر/ثقة عمود) وعليها علامة شك أو جاية من PDF.
+     دي اللي تتعلم «راجع» وتخرج من الأرخص والأعلى خصم، من غير اختيار صامت. */
+  function ambiguousCandidateOf(it, kind) {
+    if (!it) return null;
+    var sure = kind === 'price' ? (it.priceOk || it.priceFixed) : (it.discountOk || it.discountFixed);
+    if (sure) return null;
+    var cand = flipCandidateOf(it, kind);
+    if (!cand) return null;
+    var flag = String(it.flag || '');
+    var doubt = kind === 'price' ? it.priceDoubt : it.discountDoubt;
+    if (cand.shape === 'strong') {
+      if (it.pg || it.needsReview || doubt || /فاصلة|مشكوك|راجع: رقم/.test(flag)) return cand;
+      return null;
+    }
+    if (doubt || /فاصلة|مشكوك|رقم عشري من PDF|راجع: رقم/.test(flag)) return cand;
+    return null;
+  }
+
+  /* V.358: كشف القلب لكل عمود لوحده — شيت آسيا خصوماته صحيحة وأسعاره
+     العشرية مقلوبة، فحكم الخصم ما ينفعش يحكم على السعر ولا العكس.
+     العمود «بيقلب» لو المشكوك القوي ١٠ على الأقل و٢٥٪ على الأقل من
+     عشريات العمود ووسيط القلب في مدى معقول للعمود. */
+  function columnFlipStats(items) {
+    function blank() {
+      return { dec: 0, suspect: 0, weak: 0, normal: 0, medianSwap: null, flipped: false, swaps: [] };
+    }
+    var cols = { price: blank(), discount: blank() };
+    (items || []).forEach(function (it) {
+      if (!it) return;
+      ['price', 'discount'].forEach(function (kind) {
+        var v = it[kind];
+        if (v === null || v === undefined || String(v).indexOf('.') < 0) return;
+        var c = cols[kind];
+        c.dec++;
+        var sure = kind === 'price' ? (it.priceOk || it.priceFixed) : (it.discountOk || it.discountFixed);
+        var cand = sure ? null : flipCandidateOf(it, kind);
+        if (cand && cand.shape === 'strong') { c.suspect++; c.swaps.push(cand.to); }
+        else if (cand && cand.shape === 'weak') c.weak++;
+        else c.normal++;
+      });
+    });
+    ['price', 'discount'].forEach(function (kind) {
+      var c = cols[kind];
+      c.swaps.sort(function (a, b) { return a - b; });
+      c.medianSwap = c.swaps.length ? c.swaps[Math.floor(c.swaps.length / 2)] : null;
+      var medianOk = kind === 'discount'
+        ? (c.medianSwap !== null && c.medianSwap >= 10 && c.medianSwap <= 65)
+        : (c.medianSwap !== null && c.medianSwap >= 5 && c.medianSwap <= 5000);
+      c.flipped = c.suspect >= 10 && c.dec > 0 && c.suspect / c.dec >= 0.25 && medianOk;
+      delete c.swaps;
+    });
+    return { price: cols.price, discount: cols.discount, flipped: cols.price.flipped || cols.discount.flipped };
+  }
+
+  /* V.358: خطة قلب الشيت — أي عمود يتقلب وأي قيمة تبقى كام، من غير ما
+     نلمس البيانات. العمود اللي ما ثبتش قلبه ما يتقلبش، إلا لو العمود
+     التاني ثبت وده مفيهوش ولا قيمة عشرية طبيعية الشكل تعارض (سعر وحيد
+     مشكوك في شيت خصمه مقلوب). المزروع (220.5 من 5.22 من غير خام) ما
+     بيختارش إلا بدليل: ترتيب تركيز العيلة (الأقل تركيزًا أرخص من
+     المزروع والمبادَل أرخص من الأقل) أو الرقم المزروع مكتوب في الاسم
+     بالحرف؛ غير كده يفضل اقتراح مراجعة بس. */
+  function flipPlanOf(items) {
+    var list = items || [];
+    var stats = columnFlipStats(list);
+    var apply = { price: false, discount: false };
+    ['price', 'discount'].forEach(function (kind) {
+      var other = kind === 'price' ? 'discount' : 'price';
+      apply[kind] = stats[kind].flipped ||
+        (stats[other].flipped && (stats[kind].suspect + stats[kind].weak) > 0 && stats[kind].normal === 0);
+    });
+    var plan = [];
+    var byItem = new Map();
+    list.forEach(function (it) {
+      if (!it) return;
+      var entry = { it: it, price: null, discount: null };
+      ['price', 'discount'].forEach(function (kind) {
+        if (!apply[kind]) return;
+        var sure = kind === 'price' ? (it.priceOk || it.priceFixed) : (it.discountOk || it.discountFixed);
+        if (sure) return;
+        entry[kind] = flipCandidateOf(it, kind);
+        /* V.358: في عمود ثبت قلبه، كل عشري خام بيتقلب حتى لو شكله
+           طبيعي — المطبوع 7.75 خامُه «75.7» شكله سليم وهو مقلوب */
+        if (!entry[kind]) {
+          var rawN = rawDecimalText(kind === 'price' ? it.priceRaw : it.discountRaw);
+          if (rawN && decimalShapeText(rawN) === 'normal') {
+            var toN = flipRawText(rawN);
+            var okN = kind === 'discount' ? (toN > 0 && toN <= 90) : (toN > 0 && toN < 100000);
+            if (okN) entry[kind] = { to: toN, raw: rawN, shape: 'normal', evidence: 'raw', planted: null, alt: null, suggestion: null };
+          }
+        }
+      });
+      if (entry.price || entry.discount) { plan.push(entry); byItem.set(it, entry); }
+    });
+    /* حسم المزروع في الأسعار بدليل العيلة/الاسم */
+    var plantedEntries = plan.filter(function (e) { return e.price && e.price.planted; });
+    if (plantedEntries.length) {
+      function coreOf(it) {
+        try { return normalize((signatureOf(it.name) || {}).core || ''); } catch (e) { return ''; }
+      }
+      function concOf(it) {
+        try {
+          var vals = concVals(attrsOf(it.name).conc).map(Number).filter(function (x) { return isFinite(x); });
+          return vals.length ? vals[0] : null;
+        } catch (e) { return null; }
+      }
+      var cores = {};
+      plantedEntries.forEach(function (e) { e._core = coreOf(e.it); e._conc = concOf(e.it); cores[e._core] = 1; });
+      var family = {};
+      list.forEach(function (it) {
+        if (!it || typeof it.price !== 'number') return;
+        var core = coreOf(it);
+        if (!core || !cores[core]) return;
+        (family[core] = family[core] || []).push({ it: it, conc: concOf(it) });
+      });
+      function knownPrice(x) {
+        var e = byItem.get(x.it);
+        if (e && e.price) return e.price.to;
+        if (decimalShapeText(String(x.it.price)) === 'strong' && !x.it.priceOk && !x.it.priceFixed) return null;
+        return x.it.price;
+      }
+      for (var pass = 0; pass < 3; pass++) {
+        var ordered = plantedEntries.filter(function (e) { return e.price && e.price.planted; })
+          .sort(function (a, b) { return (b._conc || 0) - (a._conc || 0); });
+        if (!ordered.length) break;
+        ordered.forEach(function (e) {
+          var cand = e.price;
+          if (!cand.planted) return;
+          var lower = null, higher = null;
+          if (e._core && e._conc !== null) {
+            (family[e._core] || []).forEach(function (x) {
+              if (x.it === e.it || x.conc === null || x.conc === e._conc) return;
+              var p = knownPrice(x);
+              if (p === null || p === undefined) return;
+              if (x.conc < e._conc && (lower === null || p > lower)) lower = p;
+              if (x.conc > e._conc && (higher === null || p < higher)) higher = p;
+            });
+          }
+          if (lower !== null && cand.to < lower && cand.planted > lower &&
+              (higher === null || cand.planted < higher)) {
+            cand.to = cand.planted; cand.planted = null; cand.evidence += '+family';
+          } else if (higher !== null && cand.planted > higher && cand.to < higher) {
+            cand.planted = null; cand.evidence += '+family';
+          } else {
+            var nameNums = (String(e.it.name || '').match(/[0-9]+(?:\.[0-9]+)?/g) || []).map(Number);
+            if (nameNums.indexOf(cand.planted) >= 0) {
+              cand.to = cand.planted; cand.planted = null; cand.evidence += '+name';
+            } else if (lower !== null && cand.to < lower) {
+              cand.suggestion = cand.planted;
+            }
+          }
+        });
+      }
+      plantedEntries.forEach(function (e) { delete e._core; delete e._conc; });
+    }
+    return { stats: stats, apply: apply, plan: plan };
+  }
+
   /* ---------- أسماء الأعمدة ---------- */
   var CODE_WORDS = ['باركود', 'كود', 'رقم الصنف', 'كود الصنف', 'كود المنتج', 'barcode', 'bar code', 'code', 'item code', 'sku', 'ean'];
   var NAME_WORDS = ['صنف', 'اسم', 'الاسم', 'البيان', 'بيان', 'دواء', 'منتج', 'item', 'name', 'product', 'description', 'desc', 'brand'];
@@ -380,20 +618,31 @@
         var i = t.indexOf('.');
         return i < 0 ? 0 : t.length - i - 1;
       };
+      /* V.358: النص الخام للخليتين العشريتين قبل أي تحويل لرقم — من طبقة
+         نص PDF (row.rawPrice/rawDisc) بس؛ Excel/CSV قيمهم حقيقية فمفيش
+         خام ومفيش قلب. الخام هو اللي بيفرّق «5.220» (220.5) من «5.22»
+         (22.5) و«5.30» (30.5) من «5.3» (3.5). */
+      var priceRawText = rawDecimalText(row && row.rawPrice);
+      var discRawText = discCompound === null ? rawDecimalText(row && row.rawDisc) : null;
       /* V.350: خصم شكله مقلوب («5.37» والمقصود غالبًا «37.5») — علامة صريحة
          بالقراءة المرجحة بدل العلامة العامة، ومش بيعدّي ساكت لأي مصدر.
+         V.358: الشكل المشكوك خانتين عشريتين أو أكتر مهما كان الصحيح
+         («75.39» مشكوك زي «5.22»)، والمرجّح من قلب الخام لو موجود.
          الخصم المركب المحسوب («37/5» = 40.15) نتيجته مؤكدة فمفيش علامة فاصلة. */
       var discSuspectSwap = null;
-      if (discCompound === null && discount !== null && /^[0-9]\.[0-9]{2,}$/.test(String(discount))) {
-        var swp = parseFloat(String(discount).slice(2) + '.' + String(discount).charAt(0));
+      if (discCompound === null && discount !== null &&
+          decimalShapeText(discRawText || String(discount)) === 'strong') {
+        var swp = discRawText ? flipRawText(discRawText)
+          : parseFloat(String(discount).slice(String(discount).indexOf('.') + 1) + '.' +
+              String(discount).slice(0, String(discount).indexOf('.')));
         if (isFinite(swp) && swp >= 10 && swp <= 90) discSuspectSwap = swp;
       }
       if (discSuspectSwap !== null) {
-        flags.push('خصم مشكوك: ' + discount + ' — المقصود غالباً ' + discSuspectSwap + '؟');
+        flags.push('خصم مشكوك: ' + (discRawText || discount) + ' — المقصود غالباً ' + discSuspectSwap + '؟');
       } else if (discCompound === null && decOf(discount) >= 2) flags.push('فاصلة الخصم مش متأكدة');
       if (decOf(price) >= 2) flags.push('فاصلة السعر مش متأكدة');
       /* V.339 (حماية فورية): أي رقم عشري جاي من PDF = غير مؤكد لحد ما يتأكد من الصفحة */
-      /* V.340: مرشّح «القلب» — نبدّل الجزءين حوالين الفاصلة (22.5 → 5.22 → 22.5) */
+      /* V.340/V.358: مرشّح «القلب» — من الخام بالحرف لو موجود، وإلا تبديل الجزأين */
       var swapOf = function (v) {
         if (v === null || v === undefined) return null;
         var t = String(v);
@@ -402,7 +651,9 @@
         var cand = parseFloat(t.slice(i + 1) + '.' + t.slice(0, i));
         return isFinite(cand) ? cand : null;
       };
-      var priceSwap = swapOf(price), discSwap = discCompound === null ? swapOf(discount) : null;
+      var priceSwap = priceRawText ? flipRawText(priceRawText) : swapOf(price);
+      var discSwap = discCompound === null
+        ? (discRawText ? flipRawText(discRawText) : swapOf(discount)) : null;
       var fromPdf = !!(row && row.page);
       if (fromPdf && (decOf(price) > 0 || (discCompound === null && decOf(discount) > 0))) {
         flags.push('رقم عشري من PDF — غير مؤكد');
@@ -423,6 +674,9 @@
         code: code,
         priceSwap: priceSwap,
         discountSwap: discSwap,
+        /* V.358: الخام بيتحفظ مع الصنف عشان القلب/المراجعة/العرض */
+        priceRaw: priceRawText,
+        discountRaw: discRawText,
         pg: row && row.page ? row.page : null,
         cellX: (row && row.cellX) ? row.cellX : null,
         bbox: (row && row.bbox) ? row.bbox : null,
@@ -650,12 +904,12 @@
       return nums.filter(function (c) { return Math.abs(c.x - anchor) <= gap * factor; });
     }
     var w = within(0.6);
-    if (w.length === 1) return { value: w[0].val, ambiguous: false, x: w[0].x };
-    if (w.length > 1) return { value: null, ambiguous: true, x: null };
+    if (w.length === 1) return { value: w[0].val, raw: w[0].raw || null, ambiguous: false, x: w[0].x };
+    if (w.length > 1) return { value: null, raw: null, ambiguous: true, x: null };
     var w2 = within(1.2);
-    if (w2.length === 1) return { value: w2[0].val, ambiguous: false, x: w2[0].x };
-    if (w2.length > 1) return { value: null, ambiguous: true, x: null };
-    return { value: null, ambiguous: false, x: null };
+    if (w2.length === 1) return { value: w2[0].val, raw: w2[0].raw || null, ambiguous: false, x: w2[0].x };
+    if (w2.length > 1) return { value: null, raw: null, ambiguous: true, x: null };
+    return { value: null, raw: null, ambiguous: false, x: null };
   }
 
   function pdfRowsFromItems(items, carryBlocks) {
@@ -722,13 +976,19 @@
           else clusters.push({ x: c.x, parts: [c] });
         });
         clusters = clusters.map(function (cl) {
-          return { x: cl.x, val: pdfNum(cl.parts.sort(function (a2, b2) { return b2.x - a2.x; }).map(function (q) { return q.s; }).join('')) };
+          /* V.358: النص الخام زي ما هو في طبقة النص قبل pdfNum — الصفر
+             الأخير («5.220») بيضيع في الرقم وهو الدليل على القلب */
+          var rawText = cl.parts.sort(function (a2, b2) { return b2.x - a2.x; })
+            .map(function (q) { return q.s; }).join('');
+          return { x: cl.x, val: pdfNum(rawText), raw: rawDecimalText(rawText) };
         });
         var pv = pickValue(clusters, b.price, gapPD);
         var dv = pickValue(clusters, b.discount, gapPD);
         var dzVal = dv.value;
         var pzVal = pv.value;
         var row = [name, dzVal, pzVal];
+        row.rawPrice = pv.raw || null;   /* V.358 */
+        row.rawDisc = dv.raw || null;
         /* V.338: مكان الصف على الصفحة — عشان نقص صورته في شاشة المراجعة */
         var xs = nz.map(function (c) { return c.x; });
         clusters.forEach(function (cl) { xs.push(cl.x); });
@@ -1787,6 +2047,13 @@
   }
 
   window.WHParse = {
+    READER_VER: READER_VER,
+    rawDecimalText: rawDecimalText,
+    flipRawText: flipRawText,
+    flipCandidateOf: flipCandidateOf,
+    ambiguousCandidateOf: ambiguousCandidateOf,
+    columnFlipStats: columnFlipStats,
+    flipPlanOf: flipPlanOf,
     splitFooterRows: splitFooterRows,
     footerReason: footerReason,
     pickValue: pickValue,
