@@ -23,7 +23,7 @@ function extractFn(name) {
 }
 const names = ['numsParts', 'lev', 'phonMatches', 'wordMatches', 'brandWordOf',
   'groupSameName', 'statedConcOf', 'clusterItems', 'numSuspect', 'discSwapOf',
-  'discSuspectOf', 'rowDiscFlags', 'finalPriceOf', 'auditSheets'];
+  'discSuspectOf', 'discWeakSwapOf', 'flippedSheetStats', 'rowDiscFlags', 'finalPriceOf', 'auditSheets'];
 let src = '';
 for (const n of names) { const f = extractFn(n); if (!f) throw new Error('missing ' + n); src += f + '\n'; }
 const stubs = `

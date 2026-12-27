@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.20.132';
-  var APP_EDITS = 237;
+  var APP_VERSION = '2.20.133';
+  var APP_EDITS = 238;
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -982,6 +982,36 @@
              بالـOCR، كل الصفوف العشرية كانت بتفضل في المراجعة للأبد */
           try { resolveDecimalDoubts(built.items); } catch (e) { void 0; }
           refreshNumFlags(built.items);
+          /* V.352: شيت بيقلب الأرقام العشرية كله — سؤال واحد وإصلاح الكل
+             بضغطة بدل مئات الصفوف المشكوك فيها في المراجعة */
+          var flipGate = Promise.resolve();
+          try {
+            var flipSt = flippedSheetStats(built.items);
+            if (flipSt.flipped) {
+              hideBusy();
+              flipGate = chooseDialog(
+                'شيت «' + whName + '» شكله بيقلب الأرقام العشرية',
+                'لقينا ' + fmtInt(flipSt.suspect + flipSt.weakSuspect) + ' خصم مكتوب مقلوب (زي 5.22 والمقصود 22.5). نصلحهم كلهم مرة واحدة؟' +
+                (flipSt.suspectPrice ? ' وفيه ' + fmtInt(flipSt.suspectPrice) + ' سعر بنفس الشكل هيتصلحوا معاهم.' : ''),
+                [
+                  { key: 'fix', label: 'صلّح الكل مرة واحدة', primary: true },
+                  { key: 'leave', label: 'سيبهم زي ما هم' }
+                ]
+              ).then(function (k) {
+                if (k === 'fix') {
+                  var fr = applySheetFlip(built.items);
+                  built.flipBackup = fr.backup;
+                  built.flipFixed = fr.fixedDisc + fr.fixedPrice;
+                  try { resolveDecimalDoubts(built.items); } catch (e) { void 0; }
+                  refreshNumFlags(built.items);
+                  toast('اتصلح ' + fmtInt(fr.fixedDisc) + ' خصم' +
+                    (fr.fixedPrice ? ' و' + fmtInt(fr.fixedPrice) + ' سعر' : '') + ' مقلوب');
+                }
+                showBusy('بنحفظ الشيت…');
+              });
+            }
+          } catch (e) { void 0; }
+          return flipGate.then(function () {
           /* V.344: عدّ السطور اللي اتشالت كفوتر/هيدر */
           try {
             var f1 = (res.footerRows || []).length, f2 = (res.glyphFooter || []).length;
@@ -1018,6 +1048,7 @@
               } catch (e) { void 0; }
               return saved;
             });
+          });
           });
           });
         });
@@ -1183,6 +1214,112 @@
     if (it.discountOk || it.discountFixed) return false;
     return !!(it.needsReview || it.discountDoubt ||
       /فاصلة الخصم|خصم مشكوك/.test(String(it.flag || '')));
+  }
+
+  /* V.352: قلب الفاصلة عيب في ملف الشيت كله، مش في خلية واحدة — شيت دلة
+     طلع فيه ٣٢٨ خصم مشكوك (5.22 والمقصود 22.5) ومراجعتها صف صف مستحيلة
+     على العميل. فبنحكم على الشيت كله: لو الخصومات المشكوك شكلها كتير
+     ونسبتها عالية من الخصومات العشرية، الشيت ده بيقلب وبيتصلح كله بضغطة.
+     العتبة: ١٠ مشكوك على الأقل و٢٥٪ على الأقل من الخصومات العشرية،
+     ووسيط القراءات المقلوبة في مدى خصم معقول (١٠–٦٥٪). */
+  /* V.352: شكل ضعيف للقلب — «20.5» بتقلب «5.20» وبتتخزن رقم 5.2 فالخانة
+     التانية بتضيع. لوحدها مش دليل (خصم 5.2٪ حقيقي ممكن)، بس في شيت ثبت
+     قلبه بالشكل القوي، «5.2» جاية من «20.5» مطبوعة وبتتصلح مع الكل. */
+  function discWeakSwapOf(v) {
+    if (v === null || v === undefined) return null;
+    var t = String(v);
+    if (!/^[0-9]\.[0-9]$/.test(t)) return null;
+    var cand = parseFloat(t.charAt(2) + '0.' + t.charAt(0));
+    return (isFinite(cand) && cand >= 10 && cand <= 90) ? cand : null;
+  }
+
+  function flippedSheetStats(items) {
+    var suspect = 0, weakSuspect = 0, decDisc = 0, suspectPrice = 0, swaps = [];
+    (items || []).forEach(function (it) {
+      if (!it) return;
+      var d = it.discount;
+      if (d !== null && d !== undefined && String(d).indexOf('.') >= 0) {
+        decDisc++;
+        var sw = discSwapOf(d);
+        if (sw !== null && !it.discountOk && !it.discountFixed) { suspect++; swaps.push(sw); }
+        else if (discWeakSwapOf(d) !== null && !it.discountOk && !it.discountFixed) weakSuspect++;
+      }
+      if (numSuspect(it.price) && !it.priceOk && !it.priceFixed) suspectPrice++;
+    });
+    swaps.sort(function (a, b) { return a - b; });
+    var median = swaps.length ? swaps[Math.floor(swaps.length / 2)] : null;
+    var flipped = suspect >= 10 && decDisc > 0 && suspect / decDisc >= 0.25 &&
+      median !== null && median >= 10 && median <= 65;
+    return {
+      suspect: suspect, weakSuspect: weakSuspect, decDisc: decDisc,
+      suspectPrice: suspectPrice, medianSwap: median, flipped: flipped
+    };
+  }
+
+  /* V.352: إصلاح الشيت المقلوب كله مرة واحدة — بنقلب الخصم المشكوك شكله
+     بس، والسعر المشكوك شكله كمان: في شيت ثبت إنه بيقلب، السعر «5.22»
+     جاي من «22.5» مطبوعة، والسعر الحقيقي 5.22 كان هيتخزن «22.5» أصلًا.
+     القيم الأصلية بتتحفظ في نسخة احتياطية عشان التراجع ممكن. */
+  function applySheetFlip(items) {
+    var backup = [];
+    var fixedDisc = 0, fixedPrice = 0;
+    (items || []).forEach(function (it, idx) {
+      if (!it) return;
+      var sw = discSwapOf(it.discount);
+      if (sw === null) sw = discWeakSwapOf(it.discount);   /* V.352: الشكل الضعيف */
+      var flipD = sw !== null && !it.discountOk && !it.discountFixed;
+      var flipP = numSuspect(it.price) && !it.priceOk && !it.priceFixed &&
+        it.priceSwap != null && it.priceSwap > 0 && it.priceSwap < 100000;
+      if (!flipD && !flipP) return;
+      backup.push({
+        id: it.id != null ? it.id : null, idx: idx, name: it.name || '',
+        discount: it.discount, price: it.price,
+        flag: it.flag || '', needsReview: it.needsReview ? 1 : 0
+      });
+      if (flipD) {
+        it.discount = sw;
+        it.discountFixed = 1;
+        it.discountDoubt = 0;
+        fixedDisc++;
+      }
+      if (flipP) {
+        it.price = it.priceSwap;
+        it.priceFixed = 1;
+        it.priceDoubt = 0;
+        fixedPrice++;
+      }
+    });
+    try { refreshNumFlags(items); } catch (e) { void 0; }
+    return { fixedDisc: fixedDisc, fixedPrice: fixedPrice, backup: backup };
+  }
+
+  /* V.352: التراجع عن إصلاح الشيت — بيرجع القيم الأصلية من النسخة الاحتياطية */
+  function undoSheetFlip(items, backup) {
+    var byId = {};
+    (items || []).forEach(function (it) { if (it && it.id != null) byId[it.id] = it; });
+    var restored = 0;
+    (backup || []).forEach(function (b) {
+      var it = (b.id != null && byId[b.id]) || null;
+      if (!it && b.name) {
+        /* V.352: إصلاح وقت الرفع اتحفظ قبل ما الأصناف تاخد معرّفات —
+           بنطابق بالاسم والقيمة المقلوبة الحالية */
+        var sw = discSwapOf(b.discount);
+        it = (items || []).filter(function (x) {
+          return x && x.name === b.name && (sw === null || x.discount === sw) && !x.__flipUndone;
+        })[0] || null;
+      }
+      if (!it) it = (items || [])[b.idx];
+      if (!it) return;
+      it.__flipUndone = 1;
+      it.discount = b.discount;
+      it.price = b.price;
+      it.flag = b.flag || '';
+      it.needsReview = b.needsReview ? 1 : 0;
+      it.discountFixed = 0;
+      it.priceFixed = 0;
+      restored++;
+    });
+    return restored;
   }
 
   /* V.350: تنبيهات خصم الصف الواحد في المقارنة — مشكوك، أو بعيد عن باقي
@@ -1423,6 +1560,9 @@
       reviewCount: built.flagged,
       footerIgnored: (built.footerRows || []).length,
       footerNames: (built.footerRows || []).slice(0, 60).map(function (x) { return x.name; }),
+      /* V.352: نسخة القيم قبل إصلاح قلب الأرقام — عشان التراجع من شاشة الفحص */
+      flipBackup: built.flipBackup || null,
+      flipFixed: built.flipFixed || 0,
       readMs: readMs,
       headerFound: built.headerFound
     };
@@ -2173,6 +2313,7 @@
         var items = [];
         perWh.forEach(function (rows) { rows.forEach(function (it) { items.push(it); }); });
         var res = auditSheets(saved, items);
+        res.warehouses = saved;   /* V.352: عشان زرار إصلاح الشيت والتراجع */
         state.auditCache = { at: Date.now(), res: res };
         return res;
       });
@@ -2198,8 +2339,30 @@
           return '<div class="fact' + (c[k[0]] ? ' hi' : '') + '"><span class="k">' + k[1] + '</span>' +
             '<span class="v">' + fmtInt(c[k[0]]) + '</span></div>';
         }).join('') + '</div>';
+      /* V.352: بطاقة واحدة لكل شيت بيقلب الأرقام — إصلاح الكل بضغطة،
+         وتراجع لو الإصلاح اتعمل قبل كده ولسه النسخة الاحتياطية موجودة */
+      var flipWids = {};
+      (res.flipSheets || []).forEach(function (fs) {
+        flipWids[fs.wid] = 1;
+        html += '<div class="card"><h2 style="margin:0 0 6px">شيت «' + esc(fs.whName) + '» بيقلب الأرقام العشرية</h2>' +
+          '<p class="sub small">لقينا ' + fmtInt(fs.suspect + (fs.weakSuspect || 0)) + ' خصم مكتوب مقلوب (زي 5.22 والمقصود 22.5)' +
+          (fs.suspectPrice ? ' و' + fmtInt(fs.suspectPrice) + ' سعر بنفس الشكل' : '') +
+          '. نصلحهم كلهم مرة واحدة؟ القيم الأصلية هتتحفظ وتقدر تتراجع.</p>' +
+          '<button class="btn" data-flip-fix="' + esc(fs.wid) + '">صلّح الكل مرة واحدة</button></div>';
+      });
+      (res.warehouses || []).forEach(function (w) {
+        if (w.flipBackup && w.flipBackup.length && !flipWids[w.id]) {
+          html += '<div class="card"><h2 style="margin:0 0 6px">شيت «' + esc(w.name) + '» اتصلح قلبه</h2>' +
+            '<p class="sub small">اتصلح ' + fmtInt(w.flipFixed || w.flipBackup.length) + ' رقم مقلوب. لو الإصلاح مش مظبوط تقدر ترجع القيم الأصلية.</p>' +
+            '<button class="btn soft" data-flip-undo="' + esc(w.id) + '">تراجع عن الإصلاح</button></div>';
+        }
+      });
       kinds.forEach(function (k) {
-        var rows = res.findings.filter(function (f) { return f.kind === k[0]; });
+        var rows = res.findings.filter(function (f) {
+          /* V.352: مشكوك الشيت المقلوب بيتلخص في البطاقة فوق، مش صف صف */
+          if (k[0] === 'suspect' && flipWids[f.wid]) return false;
+          return f.kind === k[0];
+        });
         if (!rows.length) return;
         html += '<div class="rows-head"><span>' + k[1] + ' (' + fmtInt(rows.length) + ')</span></div><div class="rows">';
         rows.slice(0, 100).forEach(function (f) {
@@ -2215,6 +2378,45 @@
       main.innerHTML = html;
       main.querySelectorAll('[data-audit-open]').forEach(function (b) {
         b.addEventListener('click', function () { go('review', { wid: b.getAttribute('data-audit-open') }); });
+      });
+      /* V.352: إصلاح شيت محفوظ بيقلب الأرقام + التراجع عنه */
+      function flipSavedSheet(wid, undo) {
+        return DB.getWarehouse(wid).then(function (wh) {
+          return allItemsOf(wid).then(function (items) {
+            var changed = [];
+            if (undo) {
+              var before = {};
+              items.forEach(function (it) { before[it.id] = it.discount + '|' + it.price + '|' + it.flag; });
+              undoSheetFlip(items, wh.flipBackup || []);
+              items.forEach(function (it) {
+                if (before[it.id] !== it.discount + '|' + it.price + '|' + it.flag) changed.push(it);
+              });
+              wh.flipBackup = null;
+              wh.flipFixed = 0;
+            } else {
+              var fr = applySheetFlip(items);
+              var ids = {};
+              fr.backup.forEach(function (b) { if (b.id != null) ids[b.id] = 1; });
+              changed = items.filter(function (it) { return ids[it.id]; });
+              wh.flipBackup = fr.backup;
+              wh.flipFixed = fr.fixedDisc + fr.fixedPrice;
+              toast('اتصلح ' + fmtInt(fr.fixedDisc) + ' خصم' +
+                (fr.fixedPrice ? ' و' + fmtInt(fr.fixedPrice) + ' سعر' : '') + ' في شيت «' + wh.name + '»');
+            }
+            var chain = Promise.resolve();
+            changed.forEach(function (it) {
+              chain = chain.then(function () { return DB.updateItem(it); });
+            });
+            return chain.then(function () { return DB.putWarehouse(wh); });
+          });
+        }).then(function () { renderAudit(); })
+          .catch(function (e) { reportFailure(undo ? 'التراجع عن الإصلاح' : 'إصلاح الشيت', e); });
+      }
+      main.querySelectorAll('[data-flip-fix]').forEach(function (b) {
+        b.addEventListener('click', function () { b.disabled = true; flipSavedSheet(b.getAttribute('data-flip-fix'), false); });
+      });
+      main.querySelectorAll('[data-flip-undo]').forEach(function (b) {
+        b.addEventListener('click', function () { b.disabled = true; flipSavedSheet(b.getAttribute('data-flip-undo'), true); });
       });
     }).catch(function (e) { reportFailure('فحص الشيتات', e); });
   }
@@ -3484,6 +3686,13 @@
             return cb.items.every(function (ib) { return groupSameName(ia.name, ib.name, true); });
           });
           if (!compat) continue;
+          /* V.352: تركيزين مذكورين مختلفين = صنفين مختلفين فعلًا، مش صفين
+             شبه بعض — ما نعلّمهمش عشان الفحص ما يزحمش بملحوظات كاذبة */
+          var concA = {}, concB = {};
+          ca.items.forEach(function (x) { var k = statedConcOf(x.name); if (k) concA[k] = 1; });
+          cb.items.forEach(function (x) { var k = statedConcOf(x.name); if (k) concB[k] = 1; });
+          var ksA = Object.keys(concA), ksB = Object.keys(concB);
+          if (ksA.length && ksB.length && !ksA.some(function (k) { return concB[k]; })) continue;
           var rep = ca.items[0], other = cb.items[0];
           findings.push({
             kind: 'split', wid: rep.wid, whName: whName[rep.wid] || '',
@@ -3495,7 +3704,22 @@
     });
     var counts = { suspect: 0, far: 0, split: 0, missing: 0, review: 0, total: findings.length };
     findings.forEach(function (f) { counts[f.kind]++; });
-    return { counts: counts, findings: findings, clusters: clusters.length, items: list.length };
+    /* V.352: شيتات ثبت إنها بتقلب الأرقام العشرية — بتتعرض كبطاقة واحدة
+       بزرار إصلاح الكل بدل مئات الصفوف المشكوك فيها */
+    var byWid = {};
+    list.forEach(function (it) { (byWid[it.wid] = byWid[it.wid] || []).push(it); });
+    var flipSheets = [];
+    Object.keys(byWid).forEach(function (wid) {
+      var st = flippedSheetStats(byWid[wid]);
+      if (st.flipped) flipSheets.push({
+        wid: wid, whName: whName[wid] || '', suspect: st.suspect,
+        suspectPrice: st.suspectPrice, weakSuspect: st.weakSuspect, decDisc: st.decDisc
+      });
+    });
+    return {
+      counts: counts, findings: findings, clusters: clusters.length,
+      items: list.length, flipSheets: flipSheets
+    };
   }
 
   /* ===== V.295: قاعدة زياد — التخصيص بيضيّق النتيجة وميوسّعهاش ===== */
