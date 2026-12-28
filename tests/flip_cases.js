@@ -24,7 +24,7 @@ function extractFn(name) {
 const names = ['numsParts', 'lev', 'phonMatches', 'wordMatches', 'brandWordOf',
   'groupSameName', 'statedConcOf', 'clusterItems', 'numSuspect', 'discSwapOf',
   'discSuspectOf', 'discWeakSwapOf', 'refreshNumFlags', 'flippedSheetStats', 'flipPreviewItems',
-  'autoCorrectFlippedSheet', 'applySheetFlip',
+  'autoCorrectFlippedSheet', 'applySheetFlip', 'applyFlipOnImport', 'markAmbiguousNumbers',
   'undoSheetFlip', 'rowDiscFlags', 'finalPriceOf', 'auditSheets'];
 let src = '';
 for (const n of names) { const f = extractFn(n); if (!f) throw new Error('missing ' + n); src += f + '\n'; }
@@ -33,7 +33,7 @@ var state = { dict: { byAr: {}, byEn: {} } };
 function canonBrand(b){ return b; }
 `;
 const M = new Function('P', 'console', stubs + src +
-  ';return {flippedSheetStats:flippedSheetStats,flipPreviewItems:flipPreviewItems,autoCorrectFlippedSheet:autoCorrectFlippedSheet,applySheetFlip:applySheetFlip,undoSheetFlip:undoSheetFlip,auditSheets:auditSheets,finalPriceOf:finalPriceOf};')(P, console);
+  ';return {flippedSheetStats:flippedSheetStats,flipPreviewItems:flipPreviewItems,autoCorrectFlippedSheet:autoCorrectFlippedSheet,applySheetFlip:applySheetFlip,applyFlipOnImport:applyFlipOnImport,markAmbiguousNumbers:markAmbiguousNumbers,undoSheetFlip:undoSheetFlip,auditSheets:auditSheets,finalPriceOf:finalPriceOf};')(P, console);
 
 let pass = 0, fail = 0;
 function c(label, got, want) {
@@ -133,6 +133,24 @@ c('تحت العتبة: المشكوك فضل معلّم', below.filter(x => x.d
 c('فحص: قائمة العرض في البطاقة', audit.flipSheets[0].preview.length, 50);
 c('فحص: أول قيمة في قائمة العرض',
   [audit.flipSheets[0].preview[0].from, audit.flipSheets[0].preview[0].to], [5.2, 20.5]);
+
+/* V.363 ثابت: قلب حاسم بيتصلح تلقائياً وقت الرفع من غير سؤال للعميل —
+   مفيش حوار «صلّحهم / سيبهم» في مسار الاستيراد أصلاً */
+c('V.363: مفيش حوار تأكيد قلب في الكود', /confirmSheetFlip|نصلحهم زي ما هم مطبوعين/.test(appSrc), false);
+const impSheet = flippedSheet(50, 'dalla');
+const impBuilt = { items: impSheet };
+const impFr = M.applyFlipOnImport(impBuilt);
+c('V.363: إصلاح تلقائي وقت الرفع من غير سؤال', !!impFr, true);
+c('V.363: عدّادات الملحوظة والتراجع محفوظة', [impBuilt.flipFixed, impBuilt.flipFixedDisc, impBuilt.flipAuto, impBuilt.flipBackup.length], [50, 50, 1, 50]);
+c('V.363: القيم اتصلحت فعلاً', impSheet[0].discount, 20.5);
+/* V.363: تحت العتبة مفيش إصلاح تلقائي والغامض يفضل «راجع» */
+const ambSheet = normal.map(x => Object.assign({}, x, { wid: 'cloud' }));
+ambSheet.push({ id: 'amb1', wid: 'cloud', name: 'غامض 20 قرص', price: 100, discount: 5.22, discountDoubt: 1, needsReview: 0, flag: '' });
+const ambBuilt = { items: ambSheet };
+c('V.363: غامض تحت العتبة ما اتصلحش تلقائي', M.applyFlipOnImport(ambBuilt), null);
+M.markAmbiguousNumbers(ambSheet);
+const amb = ambSheet[ambSheet.length - 1];
+c('V.363: الغامض اتعلم راجع وقيمته زي ما هي', [amb.discount, amb.needsReview, /راجع: الخصم العشري غامض/.test(amb.flag)], [5.22, 1, true]);
 
 console.log('TOTAL ' + pass + '/' + (pass + fail) + ' = ' + Math.round(pass / (pass + fail) * 100) + '%');
 process.exit(fail ? 1 : 0);

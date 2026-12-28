@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.20.143';
-  var APP_EDITS = 248;  /* V.362 */
+  var APP_VERSION = '2.20.144';
+  var APP_EDITS = 249;  /* V.363 */
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -1013,10 +1013,11 @@
              بالـOCR، كل الصفوف العشرية كانت بتفضل في المراجعة للأبد */
           try { resolveDecimalDoubts(built.items); } catch (e) { void 0; }
           refreshNumFlags(built.items);
-          /* V.358: عمود ثبت قلبه (سعر و/أو خصم) — عينة خام←مصحح
-             واختيار بضغطة قبل التطبيق، وبعدها الغامض اللي ما اتقلبش
-             يتعلم «راجع» بدل ما يعدي ساكت. */
-          return confirmSheetFlip(built).then(function () {
+          /* V.363: عمود ثبت قلبه (سعر و/أو خصم) بيتصلح تلقائياً وقت
+             الرفع من غير ما نطلب من العميل يختار — ملحوظة صغيرة بعد
+             الحفظ والتراجع و«اعرضهم» من فحص الشيتات. الغامض اللي ما
+             اتقلبش يتعلم «راجع» ويخرج من الأرخص/الأعلى خصم. */
+          return Promise.resolve(applyFlipOnImport(built)).then(function () {
           try { resolveDecimalDoubts(built.items); } catch (e) { void 0; }
           refreshNumFlags(built.items);
           try { markAmbiguousNumbers(built.items); } catch (e) { void 0; }
@@ -1405,45 +1406,22 @@
     return n;
   }
 
-  /* V.358: قبل تطبيق قلب عمود ثبت قلبه، عينة صغيرة «خام ← مصحح»
-     والمستخدم يختار بضغطة: صلّحهم أو سيبهم. لو سابهم، القيم الغامضة
-     تتعلم «راجع» وتخرج من الأرخص/الأعلى خصم بدل اختيار صامت. */
-  function confirmSheetFlip(built) {
-    var st;
-    try { st = flippedSheetStats(built.items); } catch (e) { return Promise.resolve(null); }
-    if (!st.flipped) return Promise.resolve(null);
-    var preview = flipPreviewItems(built.items);
-    var sample = preview.slice(0, 5).map(function (x) {
-      return (x.kind === 'price' ? 'سعر ' : 'خصم ') + x.name + ': ' +
-        (x.raw || x.from) + ' ← ' + x.to;
-    }).join(' | ');
-    var colsTxt = [st.priceFlipped ? 'عمود السعر' : null,
-      st.discFlipped ? 'عمود الخصم' : null].filter(Boolean).join(' و');
-    hideBusy();
-    return chooseDialog(
-      'الشيت ده بيقلب الأرقام العشرية',
-      colsTxt + ' شكله مقلوب في طبقة نص الملف (' + fmtInt(preview.length) +
-        ' قيمة). عينة من الخام للمصحح: ' + sample +
-        '. نصلحهم زي ما هم مطبوعين على الصفحة؟',
-      [
-        { key: 'apply', label: 'صلّحهم', primary: true },
-        { key: 'leave', label: 'سيبهم زي ما هم' }
-      ]
-    ).then(function (k) {
-      showBusy('بنحفظ الشيت…');
-      if (k === 'apply') {
-        var fr = applySheetFlip(built.items);
-        built.flipBackup = fr.backup;
-        built.flipFixed = fr.fixedDisc + fr.fixedPrice;
-        built.flipFixedDisc = fr.fixedDisc;
-        built.flipFixedPrice = fr.fixedPrice;
-        built.flipFixedNames = fr.fixedNames || 0;   /* V.361 */
-        built.flipAuto = 0;
-      } else {
-        built.flipLeft = 1;
-      }
-      return null;
-    });
+  /* V.363: قلب حاسم بيتصلح تلقائياً وقت الرفع — صاحب المشروع:
+     «المفروض يصلح على طول مش يطلب من العميل انه يصلح». مفيش حوار
+     معطّل؛ الملحوظة بعد الحفظ والتراجع و«اعرضهم عليّ» من فحص
+     الشيتات بالنسخة الاحتياطية. تحت العتبة ما بنلمسش حاجة والغامض
+     يتعلم «راجع» في markAmbiguousNumbers. */
+  function applyFlipOnImport(built) {
+    var fr;
+    try { fr = autoCorrectFlippedSheet(built.items); } catch (e) { return null; }
+    if (!fr) return null;
+    built.flipBackup = fr.backup;
+    built.flipFixed = fr.fixedDisc + fr.fixedPrice;
+    built.flipFixedDisc = fr.fixedDisc;
+    built.flipFixedPrice = fr.fixedPrice;
+    built.flipFixedNames = fr.fixedNames || 0;
+    built.flipAuto = 1;
+    return fr;
   }
 
   /* V.352: التراجع عن إصلاح الشيت — بيرجع القيم الأصلية من النسخة الاحتياطية */
