@@ -71,5 +71,21 @@ c('استيراد بيرجع التأكيدات', Object.keys(imp).length, exp.r
 c('استيراد ملف غلط يترفض', M.memImportParse({ kind: 'other', records: [] }), null);
 c('استيراد فاضي يترفض', M.memImportParse({ kind: 'warehouse-name-memory', records: [] }), null);
 
+/* شكل تاني: التأكيد ما ينطبقش أبدًا (حكم فعلي مش مفتاح بس) */
+M.memConfirm('DRUGY SYRUP 125 ML', { name: 'دراجي 125 مل شراب', price: 40 });
+v = M.memVerdict(M.memLoad(), 'DRUGY DROPS 15 ML', [cand('دراجي 15 مل نقط', 25)]);
+c('شكل تاني مفيش تطبيق', v.status, 'none');
+v = M.memVerdict(M.memLoad(), 'DRUGY SYRUP 125 ML', [cand('دراجي 125 مل شراب', 40)]);
+c('نفس الشكل بيتطبق', v.status, 'apply');
+
+/* تصدير/استيراد بيرجّع نفس الحالة بالحرف، والحكم بعد الاستيراد زي قبله */
+const before = M.memLoad();
+const exp2 = M.memExportOf(before, 247);
+const imp2 = M.memImportParse(JSON.parse(JSON.stringify(exp2)));
+c('استيراد نفس الحالة', imp2, before);
+c('حكم بعد الاستيراد زي قبله',
+  M.memVerdict(imp2, 'VENTOCOUGH SYRUP 125 ML', [cand('فنتوكف 125 مل شراب', 52)]).status,
+  M.memVerdict(before, 'VENTOCOUGH SYRUP 125 ML', [cand('فنتوكف 125 مل شراب', 52)]).status);
+
 console.log('TOTAL ' + pass + '/' + (pass + fail) + (fail ? ' — FAIL' : ' ALL PASS'));
 process.exit(fail ? 1 : 0);
