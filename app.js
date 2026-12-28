@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.20.142';
-  var APP_EDITS = 247;  /* V.361 */
+  var APP_VERSION = '2.20.143';
+  var APP_EDITS = 248;  /* V.362 */
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -6595,7 +6595,7 @@
           if (/^\d{1,4}$/.test(wt)) { started = true; }
           continue;
         }
-        if (/^[\u0600-\u06FF]/.test(wt)) break;          /* دخلنا عمود عربي */
+        /* V.362: الاسم العربي صنف حقيقي — ما نكسرش السطر عنده */
         if (/^\d{1,4}([.,]\d+)?%?$/.test(wt)) break;       /* رقم/نسبة = عمود تاني */
         if (/%/.test(wt)) break;
         parts.push(wt);
@@ -6603,7 +6603,7 @@
       }
       var name = cleanOcrRow(parts.join(' '));
       name = name.replace(/^[\d\s.,\-|]+/, '');
-      if (!/[A-Za-z]{3}/.test(name)) return;
+      if (!/[A-Za-z]{3}/.test(name) && !/[\u0600-\u06FF]{3}/.test(name)) return;
       if (OCR_JUNK.test(name)) return;
       if (name.length < 4) return;
       out.push(name);
@@ -6953,7 +6953,15 @@
         var work = names.map(function (n) {
           /* اسم لاتيني من صورة الطلبية ضد شيتات عربية → جسر التهجئة */
           var br = brHasArabic(n) ? null : bridgeLookup(corpus, n);
-          var q = P.normalize(P.canonName(n));
+          /* V.362: اسم عربي فيه كلمة مفرّقة/زيادة (مستورد/مهبلي/أطفال) —
+             الكلمة تتشال من مفتاح التسجيل بس، والسكوت عنها في الشيت
+             ينزّل النتيجة لاقتراح مراجعة (مش حذف صامت ومش واثق). */
+          var qStrip = String(n).split(/\s+/).filter(function (t) {
+            return t && !BR_DISTING[t] && !BR_ROUTE[t];
+          }).join(' ') || n;
+          var qDist = String(n).split(/\s+/).filter(function (t) { return BR_DISTING[t]; })
+            .map(function (t) { return BR_DISTING[t]; });
+          var q = P.normalize(P.canonName(qStrip));
           var best = null;
           var scored = [];
           for (var i = 0; i < corpus.length; i++) {
@@ -6975,9 +6983,9 @@
               }
               if (d <= md) sc = 600 - d * 40;
             }
-            if (!sc && orderNameMatch(n, it.raw || it.n)) sc = 850;
+            if (!sc && orderNameMatch(qStrip, it.raw || it.n)) sc = 850;
             if (!sc) {
-              var qp2 = queryParts(n);
+              var qp2 = queryParts(qStrip);
               if (qp2.words.length && (!qp2.nums.length || qp2.nums.every(function (x) { return it.nums.indexOf(x) >= 0; }))) {
                 var allSk2 = true;
                 for (var s2 = 0; s2 < qp2.words.length && allSk2; s2++) {
@@ -6989,7 +6997,7 @@
             if (sc > 0) scored.push({ id: it.id, sc: sc });
           }
           scored.sort(function (x, y) { return (y.sc - x.sc) || (x.id < y.id ? -1 : (x.id > y.id ? 1 : 0)); });
-          return { raw: n, ids: scored.slice(0, 40), best: scored[0] || null, br: br };
+          return { raw: n, ids: scored.slice(0, 40), best: scored[0] || null, br: br, qDist: qDist };
         });
         var allIds = [];
         work.forEach(function (w) {
@@ -7037,18 +7045,48 @@
                   }
                 }
                 var formPass = formSame || formClose;
-                var ok = formPass && doseState !== 'fail' && sizeState !== 'fail' && countState !== 'fail' &&
+                /* V.362: تصنيف كلمات الوصف.
+                   نسخة: لازم تتطابق بالمثل بالحرف، أي فرق = كسر صريح.
+                   زيادة/مفرّقة: تعارض صريح (oral قصاد topical، infant قصاد adult) يكسر؛
+                   كلمة مفرّقة في الصورة والشيت ساكت = اقتراح مراجعة مش واثق. */
+                function setEq(a, b) {
+                  a = a || []; b = b || [];
+                  return a.length === b.length && a.every(function (x) { return b.indexOf(x) >= 0; });
+                }
+                var versionOk = setEq(qB.versions, ik.versions);
+                var routeConflict = (qB.routes || []).length && (ik.routes || []).length &&
+                  !(qB.routes || []).some(function (x) { return (ik.routes || []).indexOf(x) >= 0; });
+                var distConflict = (qB.dist || []).some(function (x) {
+                  return (ik.dist || []).length && (ik.dist || []).indexOf(x) < 0 &&
+                    !(x === 'imported' && (ik.dist || []).indexOf('local') < 0);
+                }) || (ik.dist || []).some(function (x) {
+                  return (qB.dist || []).length && (qB.dist || []).indexOf(x) < 0 &&
+                    !(x === 'imported' && (qB.dist || []).indexOf('local') < 0);
+                });
+                var distSilent = (qB.dist || []).some(function (x) { return (ik.dist || []).indexOf(x) < 0; });
+                var hardBreak = !versionOk || routeConflict || distConflict;
+                var ok = !hardBreak && !distSilent && formPass && doseState !== 'fail' && sizeState !== 'fail' && countState !== 'fail' &&
                   (doseState === 'pass' || sizeState === 'pass' || countState === 'pass');
-                return { dose: doseState === 'pass', form: formPass, ok: ok, doseState: doseState, sizeState: sizeState, countState: countState };
+                return { dose: doseState === 'pass', form: formPass, ok: ok, doseState: doseState, sizeState: sizeState, countState: countState,
+                  hardBreak: hardBreak, distSilent: distSilent };
               }
-              var passing = [];
+              var passing = [], pickedScore = -1;
+              function pickScore(chk) {
+                return (chk.dose ? 4 : 0) + (chk.form ? 2 : 0) +
+                  (chk.sizeState === 'pass' ? 2 : 0) + (chk.countState === 'pass' ? 2 : 0) +
+                  (chk.distSilent ? 0 : 2);
+              }
               w.br.ids.forEach(function (id) {
                 var it2 = byId[id];
                 if (!it2 || !whById[it2.wid]) return;
                 var chk = itemOk(it2);
                 if (chk.ok) {
                   passing.push(it2);
-                  if (!picked || String(it2.name).length < String(picked.name).length) picked = it2;
+                  var sc2 = pickScore(chk);
+                  if (!picked || sc2 > pickedScore ||
+                      (sc2 === pickedScore && String(it2.name).length < String(picked.name).length)) {
+                    picked = it2; pickedScore = sc2;
+                  }
                 }
               });
               var anyDose = false;
@@ -7065,8 +7103,13 @@
                   var it4 = byId[id];
                   if (!it4 || !whById[it4.wid]) return;
                   var chk4 = itemOk(it4);
+                  if (chk4.hardBreak) return;
                   if (!(chk4.dose || chk4.form)) return;
-                  if (!picked || String(it4.name).length < String(picked.name).length) picked = it4;
+                  var sc4 = pickScore(chk4);
+                  if (!picked || sc4 > pickedScore ||
+                      (sc4 === pickedScore && String(it4.name).length < String(picked.name).length)) {
+                    picked = it4; pickedScore = sc4;
+                  }
                 });
               }
               w.br.verdict = passing.length ? 'ok' : 'review';
@@ -7113,7 +7156,9 @@
               if (y.final === null) return -1;
               return x.final - y.final;
             });
-            var strong = w.best.sc >= 700 && strictSameName(w.raw, bestItem.name);
+            var itemDist = brKeysOf(bestItem.name || '').dist || [];
+            var distSilentAr = (w.qDist || []).some(function (x) { return itemDist.indexOf(x) < 0; });
+            var strong = w.best.sc >= 700 && !distSilentAr && strictSameName(w.raw, bestItem.name);
             return { raw: w.raw, key: P.normalize(w.raw) || w.raw, item: bestItem, score: w.best.sc, cells: cells, review: !strong };
           });
           return rows;
@@ -7189,18 +7234,34 @@
     'قطره':'drops','قطرة':'drops','قطرات':'drops','نقط':'drops','امبول':'amp','امبولات':'amp','فيال':'vial',
     'كيس':'sachet','اكياس':'sachet','لبوس':'supp','تحاميل':'supp','معلق':'susp','سبراي':'spray','بخاخ':'spray',
     'اسبراي':'spray','جل':'gel','محلول':'sol','لوشن':'lotion','لوسيون':'lotion','شامبو':'shampoo','بودر':'powder','مسحوق':'powder','فيلم':'film',
-    'حقن':'amp','حقنة':'amp','امبوله':'amp','امبولة':'amp','لاصق':'patch','موس':'foam',
-    'سيرم':'serum','زيت':'oil','ماسك':'mask','غسول':'wash','صابون':'soap','تونر':'toner','مقشر':'scrub','مرطب':'cream',
+    'حقن':'amp','حقنة':'amp','امبوله':'amp','امبولة':'amp','لاصق':'patch','موس':'foam','بخاخه':'spray','بخاخة':'spray','ايفوهالر':'spray','ديسكس':'spray',
+    'سيرم':'serum','زيت':'oil','زجاجه':'bottle','زجاجة':'bottle','عبوه':'bottle','عبوة':'bottle','ثلاجة':'fridge','ثلاجه':'fridge','ماسك':'mask','غسول':'wash','صابون':'soap','تونر':'toner','مقشر':'scrub','مرطب':'cream',
     'tab':'tab','tabs':'tab','tablet':'tab','tablets':'tab','cap':'cap','caps':'cap','capsule':'cap','capsules':'cap',
     'susp':'susp','suspension':'susp','syrp':'syr','syrup':'syr','syr':'syr','surup':'syr','sol':'sol','solution':'sol','cream':'cream','crm':'cream','creme':'cream',
     'oint':'oint','ointment':'oint','drops':'drops','drop':'drops','amp':'amp','ampoule':'amp','vial':'vial','inj':'amp','injection':'amp',
     'sachet':'sachet','sachets':'sachet','supp':'supp','suppository':'supp','spray':'spray','gel':'gel',
     'lotion':'lotion','shampoo':'shampoo','powder':'powder','film':'film','patch':'patch','foam':'foam',
-    'fct':'tab','fc':'tab','dt':'tab','emul':'emul','emulsion':'emul'
+    'fct':'tab','fc':'tab','dt':'tab','emul':'emul','emulsion':'emul','aerosol':'spray','soln':'sol','inhaler':'spray','evohaler':'spray','diskus':'spray','accuhaler':'spray'
   };
   /* أشكال متقاربة تتقبل بس لما العلامة والعلبة يتطابقوا (مش قاعدة عامة) */
   var BR_FORM_FAMILY = { 'syr':['susp'], 'susp':['syr'], 'cream':['emul'], 'emul':['cream'] };
-  var BR_IGNORE = { 'F':1,'C':1,'S':1,'R':1,'LA':1,'MR':1,'XR':1,'ER':1,'CR':1,'DS':1,'SR':1,'TOP':1,'TOPICAL':1,'PLUS':1,'N':1,'FORTE':1,'MG':1,'ML':1,'GM':1,'G':1,'MCG':1,'IU':1 };
+  var BR_IGNORE = { 'F':1,'C':1,'S':1,'R':1,'LA':1,'MR':1,'XR':1,'ER':1,'CR':1,'DS':1,'SR':1,'TOP':1,'N':1,'MG':1,'ML':1,'GM':1,'G':1,'MCG':1,'IU':1 };
+  /* V.362 مرحلة (أ): تصنيف كلمات الوصف — مش شيل بالجملة.
+     زيادة (route): تتجاهل لو الشيت ساكت، والتعارض الصريح يكسر.
+     مفرّقة (dist): تعارض صريح يكسر، وسكوت الشيت = اقتراح مراجعة.
+     نسخة (version): حاجز صارم بالمثل — PLUS قصاد بلس بس. */
+  var BR_ROUTE = { 'oral':'oral','topical':'topical','فم':'oral','فموي':'oral','بالفم':'oral','موضعي':'topical','خارجي':'topical' };
+  var BR_DISTING = {
+    'infantile':'infant','infant':'infant','baby':'infant','children':'infant','child':'infant','kids':'infant',
+    'vaginal':'vaginal','eye':'eye','ear':'ear','nasal':'nasal','adult':'adult','nebulizer':'nebulizer','rectal':'rectal',
+    'اطفال':'infant','أطفال':'infant','رضع':'infant','رضيع':'infant','بيبي':'infant',
+    'مهبلي':'vaginal','مهبلية':'vaginal','عين':'eye','اذن':'ear','أذن':'ear','انف':'nasal','أنف':'nasal','انفي':'nasal','أنفي':'nasal',
+    'كبار':'adult','شرجي':'rectal','شرجية':'rectal','مستورد':'imported','محلي':'local'
+  };
+  var BR_VERSION = {
+    'plus':'plus','forte':'forte','extra':'extra','advance':'advance','advanced':'advance','junior':'junior','max':'max',
+    'بلس':'plus','بلاس':'plus','فورت':'forte','اكسترا':'extra','إكسترا':'extra','ادفانس':'advance','جونيور':'junior','ماكس':'max'
+  };
   /* «ان» في آخر الاسم = حرف N في الاسم اللاتيني — يتشال من الاتنين عشان الأسماء تتقابل */
   var BR_AR_IGNORE = { 'ان':1, 'أن':1, 'إن':1 };
   var BR_UNITS = ['ميكروجرام','مجم','مج','جم','مل','م','MG','MCG','ML','GM','G','IU'];
@@ -7217,7 +7278,7 @@
     s = s.replace(/(\d)\s+(ميكروجرام|مجم|مج|جم|مل|م)(?![\u0600-\u06FF])/g, '$1$2');
     s = s.replace(/(\d)\s+(MG|MCG|ML|GM|IU)\b/gi, '$1$2');
     s = s.replace(/[^0-9A-Za-z\u0600-\u06FF/+ ]+/g, ' ').replace(/\s+/g, ' ').trim();
-    var toks = s.split(' '), brand = [], forms = {}, nums = [], doses = [], vols = [], counts = [];
+    var toks = s.split(' '), brand = [], forms = {}, nums = [], doses = [], vols = [], counts = [], routes = {}, dist = {}, versions = {};
     var concRe = new RegExp('^(\\d+(?:[.,]\\d+)?)(' + BR_MASS_UNITS.join('|') + ')?\\/(\\d+(?:[.,]\\d+)?)(' + BR_VOL_UNITS.join('|') + ')?$', 'i');
     var massRe = new RegExp('^(\\d+(?:[.,/]\\d+)?)(' + BR_MASS_UNITS.join('|') + ')?$', 'i');
     var volRe = new RegExp('^(\\d+(?:[.,]\\d+)?)(' + BR_VOL_UNITS.join('|') + ')$', 'i');
@@ -7249,19 +7310,22 @@
         continue;
       }
       if (BR_FORM_WORDS[tl]) { forms[BR_FORM_WORDS[tl]] = 1; continue; }
+      if (BR_ROUTE[tl]) { routes[BR_ROUTE[tl]] = 1; continue; }
+      if (BR_DISTING[tl]) { dist[BR_DISTING[tl]] = 1; continue; }
+      if (BR_VERSION[tl]) { versions[BR_VERSION[tl]] = 1; continue; }
       if (isAr && BR_AR_IGNORE[t]) continue;
       if (!isAr && (BR_IGNORE[t] || t.length === 1)) continue;
       brand.push(t);
     }
-    return { isAr: isAr, brand: brand, forms: Object.keys(forms), nums: nums, doses: doses, vols: vols, counts: counts };
+    return { isAr: isAr, brand: brand, forms: Object.keys(forms), nums: nums, doses: doses, vols: vols, counts: counts, routes: Object.keys(routes), dist: Object.keys(dist), versions: Object.keys(versions) };
   }
   function brKeysOf(name) {
     var p = brSplit(name);
     var w = p.brand.join('');
-    if (!w) return { k: '', sk: '', isAr: p.isAr, forms: p.forms, nums: p.nums, doses: p.doses, vols: p.vols, counts: p.counts };
+    if (!w) return { k: '', sk: '', isAr: p.isAr, forms: p.forms, nums: p.nums, doses: p.doses, vols: p.vols, counts: p.counts, routes: p.routes, dist: p.dist, versions: p.versions };
     var raw = p.isAr ? brArToLat(w) : brEnCanon(w);
     var k = brClean(raw);
-    return { k: k, sk: brSkel(k), isAr: p.isAr, forms: p.forms, nums: p.nums, doses: p.doses, vols: p.vols, counts: p.counts };
+    return { k: k, sk: brSkel(k), isAr: p.isAr, forms: p.forms, nums: p.nums, doses: p.doses, vols: p.vols, counts: p.counts, routes: p.routes, dist: p.dist, versions: p.versions };
   }
   function brLev(a, b, cap) {
     if (a === b) return 0;
