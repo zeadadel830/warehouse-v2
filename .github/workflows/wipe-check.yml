@@ -1,4 +1,4 @@
-name: wipe-check
+name: gate-check
 on:
   push:
     branches: [ci-wipe-check]
@@ -11,7 +11,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Run wipe_regression
+      - name: Run full publish gate
         run: |
           export WH_CHROME="$(command -v google-chrome || command -v chromium-browser || command -v chromium)"
           {
@@ -20,7 +20,7 @@ jobs:
             node --version
           } | tee wipe.log
           set +e
-          node tests/wipe_regression.js 2>&1 | tee -a wipe.log
+          node tests/run_all.js 2>&1 | tee -a wipe.log
           code=${PIPESTATUS[0]}
           set -e
           {
