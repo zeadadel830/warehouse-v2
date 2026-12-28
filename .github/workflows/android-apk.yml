@@ -2,6 +2,8 @@ name: Build Android APK
 
 # يبني الـAPK من ملفات الموقع اللي في نفس الريبو، ويعمل release، ويحدّث update.json
 on:
+  push:
+    tags: ['apk-v*']
   workflow_dispatch:
     inputs:
       version_name:
@@ -24,6 +26,20 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
+      - name: Resolve version (dispatch inputs or apk-v<name>-<code> tag)
+        id: vars
+        run: |
+          if [ "${{ github.event_name }}" = "push" ]; then
+            TAG="${GITHUB_REF_NAME#apk-v}"
+            echo "version_name=${TAG%-*}" >> "$GITHUB_OUTPUT"
+            echo "version_code=${TAG##*-}" >> "$GITHUB_OUTPUT"
+            echo "publish_release=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "version_name=${{ inputs.version_name }}" >> "$GITHUB_OUTPUT"
+            echo "version_code=${{ inputs.version_code }}" >> "$GITHUB_OUTPUT"
+            echo "publish_release=${{ inputs.publish_release }}" >> "$GITHUB_OUTPUT"
+          fi
 
       - uses: actions/setup-node@v4
         with:
@@ -67,8 +83,8 @@ jobs:
       - name: Set version
         run: |
           cd android
-          sed -i -E "s/versionName \"[^\"]*\"/versionName \"${{ inputs.version_name }}\"/" app/build.gradle
-          sed -i -E "s/versionCode [0-9]+/versionCode ${{ inputs.version_code }}/" app/build.gradle
+          sed -i -E "s/versionName \"[^\"]*\"/versionName \"${{ steps.vars.outputs.version_name }}\"/" app/build.gradle
+          sed -i -E "s/versionCode [0-9]+/versionCode ${{ steps.vars.outputs.version_code }}/" app/build.gradle
           grep -E 'versionCode|versionName' app/build.gradle
 
       - name: Build release APK
@@ -78,37 +94,36 @@ jobs:
           ./gradlew --no-daemon assembleRelease
 
       - name: Name artifact
-        run: cp android/app/build/outputs/apk/release/app-release.apk "warehouse-${{ inputs.version_name }}.apk"
+        run: cp android/app/build/outputs/apk/release/app-release.apk "warehouse-${{ steps.vars.outputs.version_name }}.apk"
 
       - uses: actions/upload-artifact@v4
         with:
           name: warehouse-apk
-          path: warehouse-${{ inputs.version_name }}.apk
+          path: warehouse-${{ steps.vars.outputs.version_name }}.apk
 
       - name: Publish release
-        if: ${{ inputs.publish_release == 'true' }}
+        if: ${{ steps.vars.outputs.publish_release == 'true' }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release create "v${{ inputs.version_name }}" \
-            --title "v${{ inputs.version_name }} — تحديث تلقائي" \
-            --notes "نسخة ${{ inputs.version_name }} من ملفات الموقع" || true
-          gh release upload "v${{ inputs.version_name }}" \
-            "warehouse-${{ inputs.version_name }}.apk" --clobber
+          gh release create "v${{ steps.vars.outputs.version_name }}" \
+            --title "v${{ steps.vars.outputs.version_name }} — تحديث تلقائي" \
+            --notes "نسخة ${{ steps.vars.outputs.version_name }} من ملفات الموقع" || true
+          gh release upload "v${{ steps.vars.outputs.version_name }}" \
+            "warehouse-${{ steps.vars.outputs.version_name }}.apk" --clobber
 
       - name: Update update.json
-        if: ${{ inputs.publish_release == 'true' }}
+        if: ${{ steps.vars.outputs.publish_release == 'true' }}
         run: |
-          APK_URL="https://github.com/${{ github.repository }}/releases/download/v${{ inputs.version_name }}/warehouse-${{ inputs.version_name }}.apk"
-          SHA=$(sha256sum "warehouse-${{ inputs.version_name }}.apk" | cut -d' ' -f1)
-          SIZE=$(stat -c%s "warehouse-${{ inputs.version_name }}.apk")
-          printf '{"version":"%s","apkUrl":"%s","sha256":"%s","size":%s}\n' "${{ inputs.version_name }}" "$APK_URL" "$SHA" "$SIZE" > update.json
+          APK_URL="https://github.com/${{ github.repository }}/releases/download/v${{ steps.vars.outputs.version_name }}/warehouse-${{ steps.vars.outputs.version_name }}.apk"
+          SHA=$(sha256sum "warehouse-${{ steps.vars.outputs.version_name }}.apk" | cut -d' ' -f1)
+          SIZE=$(stat -c%s "warehouse-${{ steps.vars.outputs.version_name }}.apk")
+          printf '{"version":"%s","apkUrl":"%s","sha256":"%s","size":%s}\n' "${{ steps.vars.outputs.version_name }}" "$APK_URL" "$SHA" "$SIZE" > update.json
           # ملاحظة: مش بنلمس version.json — رقم نسخة الـAPK مكانه update.json بس،
           # وأي تغيير في version.json بيخلي زرار التحديث في الويب يفصل.
           git config user.name "apk-bot"
           git config user.email "apk-bot@users.noreply.github.com"
           git pull --rebase --autostash || true
           git add update.json
-          git commit -m "update.json -> ${{ inputs.version_name }}" || echo "no changes"
-          git push || (git pull --rebase --autostash && git push)
-          git push
+          git commit -m "update.json -> ${{ steps.vars.outputs.version_name }}" || echo "no changes"
+          git push origin HEAD:main || (git pull --rebase --autostash origin main && git push origin HEAD:main)
