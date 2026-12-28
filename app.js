@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.20.141';
-  var APP_EDITS = 246;  /* V.360 */
+  var APP_VERSION = '2.20.142';
+  var APP_EDITS = 247;  /* V.361 */
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -1294,6 +1294,23 @@
     return out;
   }
 
+  /* V.361: قلب الأرقام العشرية جوه الاسم نفسه بالنص — طبقة نص الملف
+     المقلوب بتقلب تركيز الاسم زي ما بتقلب السعر والخصم («٥٫٢ مجم»
+     المطبوعة ٢.٥، و«5 . 12» المطبوعة 12.5). القلب بالنص وبيحافظ على
+     خط الأرقام زي ما هو، وبيشتغل بس في شيت ثبت قلبه (applySheetFlip)
+     — شيت سليم أو Excel اسمه العشري الحقيقي يفضل زي ما هو. */
+  function flipNameDecimals(items) {
+    var changed = 0;
+    (items || []).forEach(function (it) {
+      if (!it || !it.name) return;
+      var before = String(it.name);
+      var after = before.replace(/([0-9\u0660-\u0669\u06F0-\u06F9]+)\s*[.\u066B]\s*([0-9\u0660-\u0669\u06F0-\u06F9]+)/g,
+        function (m, a, b) { return b + '.' + a; });
+      if (after !== before) { it.name = after; changed++; }
+    });
+    return changed;
+  }
+
   /* V.355: إصلاح وقت الاستيراد لما كشف عمود يكون حاسمًا بالعتبة.
      تحت العتبة ما بنلمسش القيم وبتفضل علامات الشك صف صف. */
   function autoCorrectFlippedSheet(items) {
@@ -1309,7 +1326,7 @@
      غير زرع صفر في مسار PDF. القيم الأصلية في نسخة احتياطية للتراجع. */
   function applySheetFlip(items) {
     var backup = [];
-    var fixedDisc = 0, fixedPrice = 0;
+    var fixedDisc = 0, fixedPrice = 0, fixedNames = 0;
     var plan = P.flipPlanOf(items).plan;
     var idxOf = new Map();
     (items || []).forEach(function (it, idx) { idxOf.set(it, idx); });
@@ -1342,8 +1359,29 @@
         }
       }
     });
+    /* V.361: الشيت ثبت قلبه فأرقام الاسم العشرية مقلوبة هي كمان —
+       بنقلبها بالنص ونحفظ الاسم الأصلي في النسخة الاحتياطية للتراجع.
+       الحارس typeof عشان مجموعات اختبار قديمة بتستخرج الدالة دي لوحدها. */
+    if (typeof flipNameDecimals === 'function') {
+      var nameBefore = (items || []).map(function (it) { return it ? String(it.name || '') : ''; });
+      fixedNames = flipNameDecimals(items);
+      if (fixedNames) {
+        var inBackup = {};
+        backup.forEach(function (b) { inBackup[b.idx] = b; });
+        (items || []).forEach(function (it, idx) {
+          if (!it || String(it.name || '') === nameBefore[idx]) return;
+          if (inBackup[idx]) inBackup[idx].fixedName = it.name;
+          else backup.push({
+            id: it.id != null ? it.id : null, idx: idx, name: nameBefore[idx],
+            fixedName: it.name, discount: it.discount, price: it.price,
+            fixedDiscount: null, fixedPrice: null,
+            flag: it.flag || '', needsReview: it.needsReview ? 1 : 0
+          });
+        });
+      }
+    }
     try { refreshNumFlags(items); } catch (e) { void 0; }
-    return { fixedDisc: fixedDisc, fixedPrice: fixedPrice, backup: backup };
+    return { fixedDisc: fixedDisc, fixedPrice: fixedPrice, fixedNames: fixedNames, backup: backup };
   }
 
   /* V.358: تعليم القيم الغامضة اللي ما اتقلبتش (عمود ما ثبتش أو
@@ -1399,6 +1437,7 @@
         built.flipFixed = fr.fixedDisc + fr.fixedPrice;
         built.flipFixedDisc = fr.fixedDisc;
         built.flipFixedPrice = fr.fixedPrice;
+        built.flipFixedNames = fr.fixedNames || 0;   /* V.361 */
         built.flipAuto = 0;
       } else {
         built.flipLeft = 1;
@@ -1416,15 +1455,18 @@
       var it = (b.id != null && byId[b.id]) || null;
       if (!it && b.name) {
         /* V.352: إصلاح وقت الرفع اتحفظ قبل ما الأصناف تاخد معرّفات —
-           بنطابق بالاسم والقيمة المقلوبة الحالية */
+           بنطابق بالاسم والقيمة المقلوبة الحالية.
+           V.361: الاسم نفسه ممكن يكون اتقلب، فبنطابق بالمصحح كمان */
         var sw = discSwapOf(b.discount);
         it = (items || []).filter(function (x) {
-          return x && x.name === b.name && (sw === null || x.discount === sw) && !x.__flipUndone;
+          return x && (x.name === b.name || (b.fixedName && x.name === b.fixedName)) &&
+            (sw === null || x.discount === sw) && !x.__flipUndone;
         })[0] || null;
       }
       if (!it) it = (items || [])[b.idx];
       if (!it) return;
       it.__flipUndone = 1;
+      if (b.fixedName && b.name) it.name = b.name;   /* V.361: رجوع اسم ما قبل القلب */
       it.discount = b.discount;
       it.price = b.price;
       it.flag = b.flag || '';
@@ -1718,22 +1760,49 @@
         built.items = joined;
         built.mergedRows = mergedN;
       } catch (e) { void 0; }
-      /* V.336: الصفوف اللي مش اسم دوا كامل ماتتحذفش — بتتعلّم «راجع الاسم» وتظهر في المراجعة بس */
-      try {
-        built.items.forEach(function (it) {
-          var why = P.junkReason(it.name, it.price, it.discount);
-          if (why === 'كلمة شكل بس' || why === 'أرقام بس' || why === 'مش اسم صنف' || why === 'اسم قصير أو مقطوع') {
-            it.needsReview = 1;
-            it.flag = [it.flag, 'اسم ناقص'].filter(Boolean).join(' · ');
-          }
-        });
-      } catch (e) { void 0; }
       try { fixCompositeSwaps(built.items); } catch (e) { void 0; }
-      /* V.357: حذف الصفوف اللي من غير سعر وخصم بس (مش أصناف) — اللي فيه
-         فلوس ما بيتحذفش مهما كان اسمه ناقص، بيروح المراجعة (V.336) */
-      var noMoney = dropNoMoneyItems(built.items);
-      built.items = noMoney.items;
-      built.rejectedRows = noMoney.dropped;
+      /* V.361: شظايا الاسم («ي» / «جم 60» / «صنف جديد» / شكل بس / أرقام
+         بس) بتتجاهل تلقائيًا قبل الحفظ حتى لو معاها سعر وخصم — دي مش
+         أصناف ومش شغلانة الصيدلي يراجعها. بتتعدّ في المتجاهل بتصنيفها
+         وتظهر في «اعرضهم» بقصاصتها وزرار «رجّعه» لو طلعت صنف بجد.
+         والصف من غير سعر وخصم (V.357) بيروح المتجاهل هو كمان بتصنيفه
+         (شركة/تليفون/مواعيد/طابع زمني/غيره) بدل ما يضيع ساكت. */
+      var ignored = [];
+      var kept = [];
+      var FRAG = { 'كلمة شكل بس': 1, 'أرقام بس': 1, 'مش اسم صنف': 1, 'اسم قصير أو مقطوع': 1 };
+      built.items.forEach(function (it) {
+        var why = P.junkReason(it.name, it.price, it.discount);
+        var noMoney = (it.price === null || it.price === undefined) &&
+          (it.discount === null || it.discount === undefined);
+        if (FRAG[why] || noMoney) {
+          var w2 = FRAG[why] ? why : 'من غير سعر وخصم';
+          ignored.push({
+            name: it.name || '', price: it.price, discount: it.discount,
+            why: w2, category: P.ignoredCategoryOf ? P.ignoredCategoryOf(it.name, w2) : 'غيره',
+            pg: it.pg || null, bbox: it.bbox || null, cellX: it.cellX || null,
+            crop: '', needsReview: 1
+          });
+          return;
+        }
+        kept.push(it);
+      });
+      built.items = kept;
+      built.rejectedRows = ignored.length;
+      /* سطور الفوتر اللي اتشالت وقت القراءة بتدخل نفس قائمة المتجاهل */
+      (built.footerRows || []).forEach(function (x) {
+        ignored.push({
+          name: x.name || '', price: x.price, discount: x.discount,
+          why: x.why || 'سطر مش صنف',
+          category: x.category || (P.ignoredCategoryOf ? P.ignoredCategoryOf(x.name, x.why) : 'غيره'),
+          pg: x.pg || null, bbox: x.bbox || null, cellX: x.cellX || null,
+          crop: '', needsReview: 1
+        });
+      });
+      built.ignoredRows = ignored;
+      built.ignoredCats = {};
+      ignored.forEach(function (x) {
+        built.ignoredCats[x.category] = (built.ignoredCats[x.category] || 0) + 1;
+      });
       built.flagged = built.items.filter(function (x) { return x.needsReview; }).length;
     } catch (e) {}
     var wh = {
@@ -1751,14 +1820,19 @@
       rowCount: built.items.length,
       mergedRows: built.mergedRows || 0,
       reviewCount: built.flagged,
-      footerIgnored: (built.footerRows || []).length,
-      footerNames: (built.footerRows || []).slice(0, 60).map(function (x) { return x.name; }),
+      /* V.361: المتجاهل كله (فوتر + شظايا + من غير سعر وخصم) بعدّاده
+         وتصنيفاته، وبيانات أول ٣٠٠ سطر للعرض والاسترجاع بقصاصاتهم */
+      footerIgnored: (built.ignoredRows || []).length,
+      footerNames: (built.ignoredRows || []).slice(0, 60).map(function (x) { return x.name; }),
+      ignoredRows: (built.ignoredRows || []).slice(0, 300),
+      ignoredCats: built.ignoredCats || {},
       /* V.352: نسخة القيم قبل إصلاح قلب الأرقام — عشان التراجع من شاشة الفحص */
       flipBackup: built.flipBackup || null,
       flipFixed: built.flipFixed || 0,
       /* V.355: تفصيل الإصلاح الصامت لملحوظة المراجعة والفحص */
       flipFixedDisc: built.flipFixedDisc || 0,
       flipFixedPrice: built.flipFixedPrice || 0,
+      flipFixedNames: built.flipFixedNames || 0,
       flipAuto: built.flipAuto || 0,
       flipLeft: built.flipLeft || 0,
       /* V.358: ختم نسخة القارئ — شيت من غير ختم أو بختم أقدم يتعلم
@@ -1782,7 +1856,12 @@
       if (st && st.stopped) return { stopped: true };
       return applyNameMemory(wh.id, built.items).then(function (nmFixed) {
         if (nmFixed) { try { refreshNumFlags(built.items); } catch (e) {} }
-        return makeCrops(file, built.items);
+        /* V.361: قصاصات للمتجاهل كمان عشان «اعرضهم» يوري الخلية مكبّرة —
+           الشظايا وصفوف المراجعة الأول، وفوتر الصفحات بعدهم عشان سقف
+           القصاصات ما ياكلش قصاصات المراجعة */
+        var fragIgnored = (wh.ignoredRows || []).filter(function (x) { return x.category === 'شظية اسم'; });
+        var otherIgnored = (wh.ignoredRows || []).filter(function (x) { return x.category !== 'شظية اسم'; });
+        return makeCrops(file, fragIgnored.concat(built.items).concat(otherIgnored));
       }).then(function () {
         return DB.importItems(wh.id, built.items, function (done, total) {
           setBusyStage('بيحفظ ' + fmtInt(done) + ' من ' + fmtInt(total) + ' صنف…', 45 + (done / total) * 50);
@@ -1856,6 +1935,64 @@
     });
   }
 
+  /* V.361: سطور المتجاهل المحفوظة مع الشيت — الشيتات القديمة عندها
+     أسماء بس، فبنركّب منها سطور بتصنيفها على الطاير */
+  function ignoredRowsOf(wh) {
+    if (wh && wh.ignoredRows && wh.ignoredRows.length) return wh.ignoredRows;
+    return ((wh && wh.footerNames) || []).map(function (n) {
+      return { name: n, price: null, discount: null, why: 'سطر مش صنف',
+        category: P.ignoredCategoryOf ? P.ignoredCategoryOf(n, '') : 'غيره', crop: '' };
+    });
+  }
+  function ignoredCatsText(wh) {
+    var cats = (wh && wh.ignoredCats) || {};
+    if (!Object.keys(cats).length) {
+      ignoredRowsOf(wh).forEach(function (x) {
+        var c = x.category || 'غيره';
+        cats[c] = (cats[c] || 0) + 1;
+      });
+    }
+    return Object.keys(cats).sort(function (a, b) { return cats[b] - cats[a]; })
+      .map(function (c) { return c + ' ' + fmtInt(cats[c]); }).join(' · ');
+  }
+
+  /* V.361: «رجّعه» — السطر المتجاهل يرجع صنف محتاج مراجعة في الشيت */
+  function restoreIgnored(idx, btn) {
+    var r = state.review;
+    var wh = r && r.wh;
+    if (!wh) return;
+    var rows = ignoredRowsOf(wh);
+    var x = rows[idx];
+    if (!x) return;
+    if (btn) btn.disabled = true;
+    DB.pageItems(wh.id, { fromSeq: 0, limit: 100000 }).then(function (items) {
+      var maxSeq = -1;
+      (items || []).forEach(function (it) { if (it.seq > maxSeq) maxSeq = it.seq; });
+      return DB.appendItems(wh.id, [{
+        name: x.name || '', price: x.price, discount: x.discount,
+        oldPrice: null, oldDiscount: null, code: '',
+        needsReview: 1, flag: 'رجّعته من المتجاهل', crop: x.crop || ''
+      }], maxSeq + 1);
+    }).then(function () {
+      rows.splice(idx, 1);
+      wh.ignoredRows = rows;
+      wh.footerNames = rows.slice(0, 60).map(function (y) { return y.name; });
+      wh.footerIgnored = Math.max(0, (wh.footerIgnored || 0) - 1);
+      if (wh.ignoredCats && x.category && wh.ignoredCats[x.category])
+        wh.ignoredCats[x.category]--;
+      wh.rowCount = (wh.rowCount || 0) + 1;
+      wh.reviewCount = (wh.reviewCount || 0) + 1;
+      state.searchCorpus = null;
+      return DB.putWarehouse(wh);
+    }).then(function () {
+      toast('رجع صنف مراجعة: ' + (x.name || ''));
+      renderReview(wh.id);
+    }).catch(function (e) {
+      if (btn) btn.disabled = false;
+      reportFailure('استرجاع السطر المتجاهل', e);
+    });
+  }
+
   function paintReview() {
     var r = state.review;
     var wh = r.wh;
@@ -1869,7 +2006,10 @@
       '<button class="tab' + (r.tab === 'all' ? ' on' : '') + '" data-tab="all" role="tab">كل الأصناف <span class="n" id="n-all">(' + fmtInt(r.counts.all) + ')</span></button>' +
       '</div>' +
       '<div class="note" id="read-note"></div>' +
-      (wh.footerIgnored ? '<div class="note footer-note" id="footer-note">اتجاهلنا ' + fmtInt(wh.footerIgnored) + ' سطر مش أصناف (عناوين وأرقام تليفونات) · <button class="link" id="show-footer">اعرضهم</button><div id="footer-list" hidden></div></div>' : '') +
+      /* V.361: المتجاهل مصنّف (شركة/تليفون/مواعيد/طابع زمني/شظية اسم/غيره) */
+      (wh.footerIgnored ? '<div class="note footer-note" id="footer-note">اتجاهلنا ' + fmtInt(wh.footerIgnored) + ' سطر مش أصناف' +
+        (ignoredCatsText(wh) ? ' (' + esc(ignoredCatsText(wh)) + ')' : '') +
+        ' · <button class="link" id="show-footer">اعرضهم</button><div id="footer-list" hidden></div></div>' : '') +
       '<div class="rv-split" id="rv-split"></div>' +
       '<button class="btn soft small" id="approve-safe" hidden>قبول الكل المطمئن</button>' +
       '<div class="rv-list" id="rv-list"></div>' +
@@ -1896,7 +2036,9 @@
       flipNote.className = 'note';
       flipNote.textContent = (wh.flipFixedDisc || wh.flipFixedPrice)
         ? 'اتصلح قلب الأرقام العشرية تلقائياً (' + fmtInt(wh.flipFixedDisc || 0) + ' خصم و' +
-          fmtInt(wh.flipFixedPrice || 0) + ' سعر). التراجع من «فحص الشيتات».'
+          fmtInt(wh.flipFixedPrice || 0) + ' سعر' +
+          (wh.flipFixedNames ? ' و' + fmtInt(wh.flipFixedNames) + ' اسم' : '') +
+          '). التراجع من «فحص الشيتات».'
         : 'اتصلح قلب الأرقام العشرية تلقائياً (' + fmtInt(wh.flipFixed) + ' رقم). التراجع من «فحص الشيتات».';
       var rvListFlip = document.getElementById('rv-list');
       if (rvListFlip && rvListFlip.parentNode) rvListFlip.parentNode.insertBefore(flipNote, rvListFlip);
@@ -1917,13 +2059,9 @@
       var rb = document.getElementById('rv-audit');
       if (rb) rb.addEventListener('click', function () { go('audit'); });
     }).catch(function () { if (auditNote.parentNode) auditNote.textContent = ''; });
+    /* V.361: سطر «اتقرى في X م.ث» اتشال — مالوش لازمة عند الصيدلي */
     var note = document.getElementById('read-note');
-    if (state.lastImport) {
-      note.textContent = 'اتقري في ' + fmtMs(state.lastImport.readMs) + ' · اتحفظ في ' + fmtMs(state.lastImport.writeMs) +
-        ' · بيترسم ' + PAGE_SIZE + ' صف كل مرة وانت بتنزل.';
-    } else {
-      note.textContent = 'بيترسم ' + PAGE_SIZE + ' صف كل مرة وانت بتنزل — الباقي بيتقري من التخزين وقت الحاجة.';
-    }
+    if (note) note.textContent = 'بيترسم ' + PAGE_SIZE + ' صف كل مرة وانت بتنزل — الباقي بيتقري من التخزين وقت الحاجة.';
 
     main.querySelectorAll('[data-tab]').forEach(function (b) {
       b.addEventListener('click', function () { switchTab(b.getAttribute('data-tab')); });
@@ -1938,9 +2076,27 @@
     if (showF) showF.addEventListener('click', function () {
       var box = document.getElementById('footer-list');
       if (!box) return;
-      if (!box.hidden) { box.hidden = true; return; }
+      if (!box.hidden) { box.hidden = true; showF.textContent = 'اعرضهم'; return; }
       box.hidden = false;
-      box.innerHTML = (wh.footerNames || []).map(function (n) { return '<div class="foot-line">' + esc(n) + '</div>'; }).join('') || '<div class="foot-line">—</div>';
+      showF.textContent = 'اخفيهم';
+      /* V.361: كل سطر متجاهل باسمه وسعره وخصمه وقصاصة خليته مكبّرة
+         وتصنيفه، وزرار «رجّعه» يرجّعه صنف مراجعة */
+      var rows = ignoredRowsOf(wh);
+      box.innerHTML = rows.map(function (x, i) {
+        return '<div class="foot-item">' +
+          (x.crop ? '<img class="rv-crop" alt="قصاصة الخلية من الشيت" src="' + esc(x.crop) + '">' : '') +
+          '<div class="foot-line"><span class="foot-cat">' + esc(x.category || 'غيره') + '</span>' +
+          esc(x.name || '—') + '</div>' +
+          '<div class="foot-meta">خصم ' + esc(fmtPct(x.discount)) + ' · سعر ' + esc(fmtPrice(x.price)) +
+          (x.why ? ' · ' + esc(x.why) : '') + '</div>' +
+          '<button class="btn soft small foot-restore" data-restore="' + i + '">رجّعه</button>' +
+          '</div>';
+      }).join('') || '<div class="foot-line">—</div>';
+      box.querySelectorAll('[data-restore]').forEach(function (b) {
+        b.addEventListener('click', function () {
+          restoreIgnored(Number(b.getAttribute('data-restore')), b);
+        });
+      });
     });
     var apSafe = document.getElementById('approve-safe');
     if (apSafe) apSafe.addEventListener('click', function () { approveAllConfident(apSafe); });
@@ -1998,7 +2154,10 @@
         var moreBtn = document.getElementById('more-btn');
         if (rows.length < PAGE_SIZE) {
           r.done = true;
-          if (line) line.textContent = 'خلصت الصفوف (' + fmtInt(r.fromSeq) + ' صف).';
+          /* V.361: صياغة واضحة — صفوف المراجعة من إجمالي أصناف الشيت */
+          if (line) line.textContent = r.tab === 'review'
+            ? 'خلصت صفوف المراجعة (' + fmtInt(r.counts.review) + ' صف من ' + fmtInt(r.counts.all) + ' صنف في الشيت)'
+            : 'خلصت الصفوف (' + fmtInt(r.counts.all) + ' صف من ' + fmtInt(r.counts.all) + ' صنف في الشيت)';
           if (moreBtn) moreBtn.hidden = true;
           if (r.io) { r.io.disconnect(); r.io = null; }
           if (scrollHandler) { window.removeEventListener('scroll', scrollHandler); scrollHandler = null; }
@@ -2132,7 +2291,8 @@
     if (!newName) return;
     var updated = {
       id: it.id, wid: it.wid, seq: it.seq, name: newName, price: it.price, discount: it.discount,
-      oldPrice: it.oldPrice, oldDiscount: it.oldDiscount, needsReview: 0, flag: ''
+      oldPrice: it.oldPrice, oldDiscount: it.oldDiscount, needsReview: 0, flag: '',
+      code: it.code || '', crop: it.crop || ''
     };
     DB.updateItem(updated).then(function () {
       it.name = newName; it.needsReview = 0; it.flag = '';
@@ -2203,7 +2363,8 @@
         chain = chain.then(function () {
           return DB.updateItem({
             id: it.id, wid: it.wid, seq: it.seq, name: it.name, price: it.price, discount: it.discount,
-            oldPrice: it.oldPrice, oldDiscount: it.oldDiscount, needsReview: 0, flag: ''
+            oldPrice: it.oldPrice, oldDiscount: it.oldDiscount, needsReview: 0, flag: '',
+            code: it.code || '', crop: it.crop || ''
           }).then(function () { done++; }).catch(function () {});
         });
       });
@@ -2220,7 +2381,7 @@
     var updated = {
       id: it.id, wid: it.wid, seq: it.seq, name: it.name, price: it.price, discount: it.discount,
       oldPrice: it.oldPrice, oldDiscount: it.oldDiscount,
-      needsReview: 0, flag: ''
+      needsReview: 0, flag: '', code: it.code || '', crop: it.crop || ''
     };
     DB.updateItem(updated).then(function () {
       it.needsReview = 0; it.flag = '';
@@ -2296,7 +2457,7 @@
       var updated = {
         id: it.id, wid: it.wid, seq: it.seq, name: name, price: price, discount: disc,
         oldPrice: it.oldPrice, oldDiscount: it.oldDiscount,
-        needsReview: f.needsReview, flag: f.flag
+        needsReview: f.needsReview, flag: f.flag, code: it.code || '', crop: it.crop || ''
       };
       DB.updateItem(updated).then(function () {
         close();
@@ -2306,7 +2467,8 @@
           it.needsReview = 0; it.flag = '';
           DB.updateItem({
             id: it.id, wid: it.wid, seq: it.seq, name: name, price: price, discount: disc,
-            oldPrice: it.oldPrice, oldDiscount: it.oldDiscount, needsReview: 0, flag: ''
+            oldPrice: it.oldPrice, oldDiscount: it.oldDiscount, needsReview: 0, flag: '',
+            code: it.code || '', crop: it.crop || ''
           }).catch(function () {});
           dropReviewRow(it);
           toast('اتحفظ التعديل واتعتمد');
@@ -2646,15 +2808,17 @@
             var changed = [];
             if (undo) {
               var before = {};
-              items.forEach(function (it) { before[it.id] = it.discount + '|' + it.price + '|' + it.flag; });
+              /* V.361: الاسم جزء من المقارنة عشان تراجع قلب الأسماء يتحفظ */
+              items.forEach(function (it) { before[it.id] = it.name + '|' + it.discount + '|' + it.price + '|' + it.flag; });
               undoSheetFlip(items, wh.flipBackup || []);
               items.forEach(function (it) {
-                if (before[it.id] !== it.discount + '|' + it.price + '|' + it.flag) changed.push(it);
+                if (before[it.id] !== it.name + '|' + it.discount + '|' + it.price + '|' + it.flag) changed.push(it);
               });
               wh.flipBackup = null;
               wh.flipFixed = 0;
               wh.flipFixedDisc = 0;
               wh.flipFixedPrice = 0;
+              wh.flipFixedNames = 0;
               wh.flipAuto = 0;
             } else {
               var fr = applySheetFlip(items);
@@ -2665,6 +2829,7 @@
               wh.flipFixed = fr.fixedDisc + fr.fixedPrice;
               wh.flipFixedDisc = fr.fixedDisc;
               wh.flipFixedPrice = fr.fixedPrice;
+              wh.flipFixedNames = fr.fixedNames || 0;
               wh.flipAuto = 0;
               toast('اتصلح ' + fmtInt(fr.fixedDisc) + ' خصم' +
                 (fr.fixedPrice ? ' و' + fmtInt(fr.fixedPrice) + ' سعر' : '') + ' في شيت «' + wh.name + '»');
@@ -3233,6 +3398,19 @@
     return 2;                   // ٩ وأكتر: غلطتين بحد أقصى
   }
 
+  /* V.361: شظية اسم محفوظة من شيت قديم (قبل التجاهل التلقائي) ما
+     تدخلش البحث — «ي» و«جم 60» و«صنف جديد» مش أصناف تتطلب */
+  function isFragmentItem(it) {
+    if (!it || !P.junkReason) return false;
+    var why = P.junkReason(it.name, it.price, it.discount);
+    if (why === 'كلمة شكل بس' || why === 'أرقام بس' || why === 'مش اسم صنف') return true;
+    if (why === 'اسم قصير أو مقطوع') {
+      var letters = String(it.name || '').replace(/[^\p{L}]/gu, '');
+      return letters.length <= 1;
+    }
+    return false;
+  }
+
   /* بتحمّل كل أصناف المخازن المحفوظة مرة واحدة في الذاكرة عشان البحث التقريبي */
   function loadSearchCorpus() {
     if (state.searchCorpus && state.searchCorpus.length) return Promise.resolve(state.searchCorpus);
@@ -3250,13 +3428,15 @@
           return DB.pageItems(w.id, { fromSeq: from, limit: 2000 }).then(function (rows) {
             if (!rows || !rows.length) return;
             rows.forEach(function (it) {
-              var nm = P.normalize(it.name);
+              /* V.361: مفتاح البحث من غير علامة السعر */
+              var nm = P.normalize(P.stripPriceMark ? P.stripPriceMark(it.name) : it.name);
               if (!nm) return;
               /* V.338: الهيكل بيتحسب وقت الرفع ويتخزن — والقديم بيتحسب هنا ويتحفظ لوحده */
               var sk = it.sk;
               if (!sk) { sk = P.skeletonOf(it.name); healSk.push({ id: it.id, sk: sk }); }
-              /* V.342: الصفوف اللي محتاجة مراجعة بتظهر في البحث معلَّمة، مش بتختفي */
-              if (P.junkReason && P.junkReason(it.name, it.price, it.discount) === 'كلمة شكل بس') return;
+              /* V.342: الصفوف اللي محتاجة مراجعة بتظهر في البحث معلَّمة، مش بتختفي.
+                 V.361: شظايا الأسماء القديمة بره البحث دفاعيًا */
+              if (isFragmentItem(it)) return;
               corpus.push({
                 id: it.id,
                 wid: it.wid,
@@ -3453,7 +3633,8 @@
      'mg mcg ml gm g iu ' +
      'فورت forte fort اكسترا extra بلس plus ادفانس advance advanced جونيور junior اطفال kids children child ' +
      'مغلف').split(' ').forEach(function (w) { SKIP[w] = 1; });
-    var toks = P.normalize(P.canonName(name)).split(' ').filter(function (t) { return !!t; });
+    /* V.361: علامة السعر (س ج/س ق) بره مفتاح العلامة */
+    var toks = P.normalize(P.canonName(P.stripPriceMark ? P.stripPriceMark(name) : name)).split(' ').filter(function (t) { return !!t; });
     for (var i = 0; i < toks.length; i++) {
       var w = toks[i].replace(/[0-9].*$/, '');
       if (w.length >= 2 && !SKIP[w] && !SKIP[toks[i]]) return w;
@@ -3517,6 +3698,9 @@
         .split(' ').filter(function (t) { return !!t; });
     }
     function sideOf(name) {
+      /* V.361: علامة السعر بتتشال من مفتاح التجميع بس — «رول اون س ج»
+         و«رول اون» نفس الصف، والاسم المعروض ما بيتلمسش */
+      name = P.stripPriceMark ? P.stripPriceMark(name || '') : (name || '');
       var core = String((P.signatureOf(name || '') || {}).core || '').trim();
       var coreWords = core.split(' ').filter(function (w) { return !!w; });
       var attrs = P.attrsOf(name);
@@ -3807,7 +3991,8 @@
         var ma = ca.trueC[ci].match(/^([0-9.]+)(.*)$/), mb = cb.trueC[ci].match(/^([0-9.]+)(.*)$/);
         if (!ma || !mb || ma[2] !== mb[2]) return false;
         var va = parseFloat(ma[1]), vb = parseFloat(mb[1]);
-        if (Math.abs(va - vb) > Math.max(0.5, Math.max(va, vb) * 0.005)) return false;
+        /* V.361: من غير حد أدنى 0.5 — 5 غير 5.2، و312 هي 312.5 تقريب شيت */
+        if (Math.abs(va - vb) > Math.max(va, vb) * 0.005) return false;
       }
       /* V.359: أرقام زيادة من غير وحدة (بونص «-18»، سعر في الاسم «180 ج»،
          «س ج») ما تفصلش مدام التركيز واحد — اللي يفرّق عدد عبوة مذكور
@@ -3853,7 +4038,7 @@
       if (at < 0) {
         for (var ri = 0; ri < rest.length; ri++) {
           var rv = parseFloat(rest[ri]);
-          if (isFinite(rv) && Math.abs(rv - cv) <= Math.max(0.5, cv * 0.005)) { at = ri; break; }
+          if (isFinite(rv) && Math.abs(rv - cv) <= cv * 0.005) { at = ri; break; }   /* V.361 */
         }
       }
       if (at < 0) return false;
@@ -4021,15 +4206,100 @@
       clusters.forEach(function (cl) { out.push(cl); });
       });
     });
-    /* V.360: حارس السعر — عنقود فرق سعر قائمته أكتر من ٣ أضعاف مش
-       مجموعة واثقة (دمج مشكوك أو عبوات الشيت مش موضحها): بيتعلّم
-       ومش بيتحسب في «الأعلى خصم» الأخضر، وبيظهر في فحص الشيتات. */
+    /* V.361: ثقة الصف — سعر القائمة المطبوع واحد في كل المخازن، ففرق
+       أكتر من ٢٪ بين المخازن أو مخزن واحد بصنفين مختلفين (سعر مختلف
+       بأكتر من ٢٪ أو تركيز مذكور مختلف) معناه الصف مش مؤكد: بيظهر
+       مكدّس بأسمائه وسبب من كلمتين، وبره «الأعلى خصم» الأخضر، من غير
+       رسالة معطلة. علامات السعر بتتحسم قبل الحكم: «س ق» سعر قديم
+       بيخرج من الحساب، و«س ج» سعر جديد يكسب، وقاعدة د: مخزن واحد
+       بسعر جديد أعلى من الباقي بفرق لحد ٥٠٪ الصف واثق بملحوظة
+       «سعر جديد X، والباقي لسه Y» — أكبر من كده أو جديد أقل يتعلم. */
     out.forEach(function (cl) {
-      var ps = cl.items.map(function (it) { return it.price; })
-        .filter(function (v) { return typeof v === 'number' && v > 0; });
+      cl.confident = true;
+      cl.confReason = '';
+      cl.priceNote = '';
+      cl.items.forEach(function (it) {
+        it.priceMark = P.priceMarkOf ? P.priceMarkOf(it.name) : '';
+        it.priceOld = '';
+      });
+      function validPrice(it) {
+        return typeof it.price === 'number' && isFinite(it.price) && it.price > 0;
+      }
+      /* «س ق» سعر قديم معلن — يتعلم ويخرج من الأرخص والأعلى خصم */
+      cl.items.forEach(function (it) {
+        if (it.priceMark === 'old') it.priceOld = 'سعر قديم، اتأكد من المخزن';
+      });
+      /* صنف من غير علامة في نفس مخزن «س ج» وبسعر مختلف = الخاسر القديم */
+      var newByWh = {};
+      cl.items.forEach(function (it) {
+        if (it.priceMark === 'new' && validPrice(it)) {
+          (newByWh[it.wid] = newByWh[it.wid] || []).push(it.price);
+        }
+      });
+      cl.items.forEach(function (it) {
+        if (it.priceMark || !validPrice(it) || !newByWh[it.wid]) return;
+        var differs = newByWh[it.wid].some(function (v) {
+          return Math.abs(v - it.price) / Math.min(v, it.price) > 0.02;
+        });
+        if (differs) it.priceOld = 'سعر قديم؟';
+      });
+      var eff = cl.items.filter(function (it) { return validPrice(it) && !it.priceOld; });
+      var ps = eff.map(function (it) { return it.price; });
       cl.priceSpread = ps.length > 1
         ? Math.max.apply(null, ps) / Math.min.apply(null, ps) : 1;
-      cl.confident = cl.priceSpread <= 3;
+      /* مخزن بصنفين: سعرين مختلفين بأكتر من ٢٪، أو تركيزين مذكورين
+         مختلفين، جوه نفس المخزن بعد استبعاد السعر القديم المعلن */
+      function concDiffers(aName, bName) {
+        var ka = statedConcOf(aName), kb = statedConcOf(bName);
+        if (!ka || !kb || ka === kb) return false;
+        var pa = ka.split('+'), pb = kb.split('+');
+        if (pa.length !== pb.length) return true;
+        for (var i = 0; i < pa.length; i++) {
+          var ma = pa[i].match(/^([0-9.]+)(.*)$/), mb = pb[i].match(/^([0-9.]+)(.*)$/);
+          if (!ma || !mb || ma[2] !== mb[2]) return true;
+          var va = parseFloat(ma[1]), vb = parseFloat(mb[1]);
+          if (Math.abs(va - vb) > Math.max(va, vb) * 0.005) return true;
+        }
+        return false;
+      }
+      var sameWhTwo = false;
+      var byWhEff = {};
+      eff.forEach(function (it) { (byWhEff[it.wid] = byWhEff[it.wid] || []).push(it); });
+      Object.keys(byWhEff).forEach(function (wid) {
+        var arr = byWhEff[wid];
+        for (var i = 0; i < arr.length; i++) {
+          for (var j = i + 1; j < arr.length; j++) {
+            var a = arr[i], b = arr[j];
+            if (Math.abs(a.price - b.price) / Math.min(a.price, b.price) > 0.02) sameWhTwo = true;
+            if (concDiffers(a.name, b.name)) sameWhTwo = true;
+          }
+        }
+      });
+      /* قاعدة د: سعر جديد واحد أعلى من الباقي بفرق لحد ٥٠٪ */
+      var newPrices = [];
+      var restPrices = [];
+      eff.forEach(function (it) {
+        if (it.priceMark === 'new') { if (newPrices.indexOf(it.price) < 0) newPrices.push(it.price); }
+        else restPrices.push(it.price);
+      });
+      var ruleD = false;
+      if (newPrices.length === 1 && restPrices.length) {
+        var np = newPrices[0];
+        var restMax = Math.max.apply(null, restPrices);
+        var restMin = Math.min.apply(null, restPrices);
+        if (np > restMax && np / restMax <= 1.5 && restMax / restMin <= 1.02 && !sameWhTwo) {
+          ruleD = true;
+          function fmtN(v) { return String(Math.round(v * 100) / 100); }
+          cl.priceNote = 'سعر جديد ' + fmtN(np) + '، والباقي لسه ' + fmtN(restMax);
+        }
+      }
+      if (sameWhTwo) {
+        cl.confident = false;
+        cl.confReason = 'مخزن بصنفين';
+      } else if (!ruleD && cl.priceSpread > 1.02) {
+        cl.confident = false;
+        cl.confReason = 'فرق سعر';
+      }
     });
     return out;
   }
@@ -4066,8 +4336,12 @@
       var byWh = {};
       cl.items.forEach(function (it) {
         var cur = byWh[it.wid];
+        /* V.361: السعر القديم ما يمثلش المخزن في الفحص */
+        if (it.priceOld && cur && !cur.priceOld) return;
         var f = finalPriceOf(it), cf = cur ? finalPriceOf(cur) : null;
-        if (!cur || (f !== null && (cf === null || f < cf))) byWh[it.wid] = it;
+        if (!cur || (cur.priceOld && !it.priceOld) ||
+            (f !== null && (cf === null || f < cf) && !(it.priceOld && !cur.priceOld)))
+          byWh[it.wid] = it;
       });
       var row = Object.keys(byWh).map(function (wid) { return byWh[wid]; });
       var flags = rowDiscFlags(row.map(function (it) {
@@ -4365,8 +4639,9 @@
     return DB.getItems(ids).then(function (items) {
       var ok = {};
       (items || []).forEach(function (it) {
-        /* V.342: صف محتاج مراجعة بيظهر معلَّم في النتايج */
-        if (P.junkReason && P.junkReason(it.name, it.price, it.discount) === 'كلمة شكل بس') return;
+        /* V.342: صف محتاج مراجعة بيظهر معلَّم في النتايج.
+           V.361: شظية اسم قديمة ما تعدّيش حتى لو جت من فهرس البحث */
+        if (isFragmentItem(it)) return;
         /* V.345: بحث الحروف المتقطعة — القرب من الاسم هو المعيار بدل القاعدة الصارمة،
            والتركيز والشكل والأرقام تحت لسه فلاتر زي ما هي */
         if (sq.spaced) {
@@ -4887,7 +5162,8 @@
   function numsParts(name) {
     /* V.343: النقطة العشرية في الاسم («50.0 مجم») كانت بتتمسح في normalize
        فالرقم يتفكك اتنين (50 و0) ويفصل الصف — بنحفظها بعلامة مؤقتة */
-    var n = P.normalize(P.canonName(name).replace(/([0-9])\.([0-9])/g, '$1ع$2'));
+    /* V.361: علامة السعر بره أرقام الاسم */
+    var n = P.normalize(P.canonName(P.stripPriceMark ? P.stripPriceMark(name) : name).replace(/([0-9])\.([0-9])/g, '$1ع$2'));
     /* V.342: «2x10 ق» هي نفس عبوة «20 قرص» — حاصل الضرب هو عدد العبوة */
     n = n.replace(/([0-9]+)\s*[x×]\s*([0-9]+)/g, function (m, a, b) {
       a = parseInt(a, 10); b = parseInt(b, 10);
@@ -5012,56 +5288,29 @@
     var groups = {};
     clusterItems(compareItems).forEach(function (cl, ci) {
       var gk = cl.base + '#' + ci;
-      var g = groups[gk] = { key: gk, name: cl.items[0].name, byWh: {},
-        confident: cl.confident !== false, priceSpread: cl.priceSpread || 1 };  /* V.360 */
+      /* V.361: الصف شايل كل أصنافه (byWhAll) عشان المعلّم يتعرض مكدّس
+         بأسمائه في خانة المخزن، وسبب الثقة وملحوظة السعر الجديد معاه */
+      var g = groups[gk] = { key: gk, name: cl.items[0].name, byWh: {}, byWhAll: {},
+        confident: cl.confident !== false, confReason: cl.confReason || '',
+        priceNote: cl.priceNote || '', priceSpread: cl.priceSpread || 1 };
       cl.items.forEach(function (it) {
+        (g.byWhAll[it.wid] = g.byWhAll[it.wid] || []).push(it);
         var cur = g.byWh[it.wid];
+        /* V.361: السعر القديم (س ق / خاسر قدام س ج) ما يكسبش خانة المخزن */
+        if (it.priceOld && cur && !cur.priceOld) return;
         var f = finalPriceOf(it);
         var cf = cur ? finalPriceOf(cur) : null;
-        if (!cur || (f !== null && (cf === null || f < cf))) g.byWh[it.wid] = it;
+        if (!cur || (cur.priceOld && !it.priceOld) ||
+            (f !== null && (cf === null || f < cf) && !(it.priceOld && !cur.priceOld)))
+          g.byWh[it.wid] = it;
       });
     });
 
     var list = Object.keys(groups).map(function (k) { return groups[k]; });
 
-    /* V.360: عند الشك نفصل ونعلّم، ما ندمجش ساكت. الصف غير الواثق
-       (فرق سعر قائمة أكتر من ٣ أضعاف جوه الصف، أو صف تاني شبهه ما
-       اتجمعش معاه لغموض تركيز/سعر) بيظهر معلّم «ممكن يكون نفس
-       الصنف» ومش بيتحسب في «الأعلى خصم» الأخضر. قبل كده الصف
-       المشكوك كان بيتفصل خانات لوحدها وبيضيع من المقارنة خالص. */
-    list.forEach(function (g) {
-      if (g.confident === false) g.maybeSame = true;
-    });
-    for (var gi = 0; gi < list.length; gi++) {
-      for (var gj = gi + 1; gj < list.length; gj++) {
-        var ga = list[gi], gb = list[gj];
-        if (ga.key.split('#')[0] !== gb.key.split('#')[0]) continue;
-        var itemsA = Object.keys(ga.byWh).map(function (w) { return ga.byWh[w]; });
-        var itemsB = Object.keys(gb.byWh).map(function (w) { return gb.byWh[w]; });
-        var compat = itemsA.every(function (ia) {
-          return itemsB.every(function (ib) { return groupSameName(ia.name, ib.name, true); });
-        });
-        if (!compat) continue;
-        var concA = {}, concB = {};
-        itemsA.forEach(function (x) { var k = statedConcOf(x.name); if (k) concA[k] = 1; });
-        itemsB.forEach(function (x) { var k = statedConcOf(x.name); if (k) concB[k] = 1; });
-        var ksA = Object.keys(concA), ksB = Object.keys(concB);
-        if (ksA.length && ksB.length && !ksA.some(function (k) { return concB[k]; })) continue;
-        function medP(items) {
-          var p = items.map(function (x) { return x.price; })
-            .filter(function (v) { return typeof v === 'number' && v > 0; })
-            .sort(function (x, y) { return x - y; });
-          return p.length ? p[Math.floor(p.length / 2)] : null;
-        }
-        var ma2 = medP(itemsA), mb2 = medP(itemsB);
-        var shared = itemsA.some(function (x) {
-          return x.price && itemsB.some(function (y) { return y.price === x.price; });
-        });
-        if (ma2 && mb2 && Math.max(ma2, mb2) / Math.min(ma2, mb2) > 1.3 && !shared) continue;
-        ga.maybeSame = true; gb.maybeSame = true;
-        ga.confident = false; gb.confident = false;
-      }
-    }
+    /* V.361: مفيش رسالة معطلة «ممكن يكون نفس الصنف» — الصف غير الواثق
+       بيظهر مكدّس بأسمائه وسبب من كلمتين (فرق سعر / مخزن بصنفين)
+       وبره «الأعلى خصم» الأخضر، والطلب شغال عادي. */
 
     list.forEach(function (g) {
       g.whCount = Object.keys(g.byWh).length;
@@ -5071,6 +5320,7 @@
       var bestF = null;
       Object.keys(g.byWh).forEach(function (wid) {
         if (numAmbiguousOf(g.byWh[wid])) return;   /* V.350/V.358: الغامض مش «الأرخص» */
+        if (g.byWh[wid].priceOld) return;          /* V.361: السعر القديم بره الأرخص */
         var f = finalPriceOf(g.byWh[wid]);
         if (f !== null && (bestF === null || f < bestF)) { bestF = f; nameFrom = g.byWh[wid]; }
       });
@@ -5085,6 +5335,7 @@
       g.bestWh = null;
       Object.keys(g.byWh).forEach(function (wid) {
         if (numAmbiguousOf(g.byWh[wid])) return;   /* V.350/V.358 */
+        if (g.byWh[wid].priceOld) return;          /* V.361: السعر القديم بره الأرخص */
         var f = finalPriceOf(g.byWh[wid]);
         if (f !== null && (g.bestFinal === null || f < g.bestFinal)) { g.bestFinal = f; g.bestWh = wid; }
       });
@@ -5126,6 +5377,7 @@
       Object.keys(g.byWh).forEach(function (wid) {
         var it = g.byWh[wid];
         if (!sizeKnown(it)) return;
+        if (it.priceOld) return;   /* V.361: السعر القديم بره «الأعلى خصم» */
         if (it.needsReview || numAmbiguousOf(it)) return;   /* V.339/V.358: الغامض مايدخلش «الأعلى خصم» */
         var d = typeof it.discount === 'number' ? it.discount : null;
         if (d === null) return;
@@ -5334,6 +5586,7 @@
           if (g.confident === false) return;   /* V.360 */
           var it = g.byWh[wid];
           if (!it || typeof it.discount !== 'number') return;
+          if (it.priceOld) return;   /* V.361 */
           if (!sizeKnown(it)) return; /* V.318 */
           if (!best || it.discount > best.discount) best = it;
         });
@@ -5431,15 +5684,40 @@
     var extraCols = state.compare.extraCols || [];
     var whName = function (wid) { return (state.compare.whNames && state.compare.whNames[wid]) || 'مخزن'; };
 
+    /* V.361: صنف واحد مكدّس في الخانة باسمه زي الشيت وخصمه وسعره —
+       السعر القديم باهت ومعلّم بسببه وبره الأخضر */
+    function stackItemHtml(it, rowMax) {
+      var d = typeof it.discount === 'number' ? it.discount : null;
+      var f = finalPriceOf(it);
+      var isTop = !it.priceOld && d !== null && rowMax !== null &&
+        Math.abs(d - rowMax) < 0.005;
+      return '<div class="mx-stack-item' + (it.priceOld ? ' mx-old' : '') +
+        (isTop ? ' mx-stack-top' : '') + '">' +
+        '<div class="mx-item-name">' + esc(it.name || '') + '</div>' +
+        '<div class="mx-disc">' + esc(fmtPct(it.discount)) + '</div>' +
+        '<div class="mx-psm">' + esc(f === null ? fmtPrice(it.price) : fmtPrice(f)) +
+        (typeof it.price === 'number' ? ' · قائمة ' + esc(fmtPrice(it.price)) : '') + '</div>' +
+        (it.priceOld ? '<div class="mx-flag mx-flag-old">' + esc(it.priceOld) + '</div>' : '') +
+        '</div>';
+    }
+
     /* V.316: خانة المخزن = نسبة الخصم كبيرة والسعر الصغير تحتها، أو «مش موجود» */
     function cellHtml(g, wid, rowMax, discFlag) {
       var it = g.byWh[wid];
+      var all = (g.byWhAll && g.byWhAll[wid]) || (it ? [it] : []);
+      /* V.361: الصف المعلّم (أو مخزن فيه أكتر من صنف: جديد وقديم)
+         كل أصنافه تتكدس في الخانة بأسمائها، مفيش صنف بيستخبى */
+      if (all.length && (g.confident === false || all.length > 1)) {
+        return '<td class="mx-cell mx-stack-cell">' +
+          all.map(function (x) { return stackItemHtml(x, rowMax); }).join('') + '</td>';
+      }
       /* V.317: الصياغة المؤكدة الوحيدة = الصنف مش في الشيت اللي اترفع للمخزن ده.
          إحنا مش بنعرف إذا المخزن عنده الصنف ولا لأ. */
       if (!it) return '<td class="mx-cell"><span class="mx-no">مش في الشيت</span></td>';
       var d = typeof it.discount === 'number' ? it.discount : null;
       var f = finalPriceOf(it);
-      var isTop = d !== null && rowMax !== null && Math.abs(d - rowMax) < 0.005;
+      /* V.361: السعر القديم الوحيد باهت وبره الأخضر */
+      var isTop = !it.priceOld && d !== null && rowMax !== null && Math.abs(d - rowMax) < 0.005;
       /* V.350: needsReview بتتخزن ١ مش true — العلامة ما كانتش بتظهر أصلًا */
       var rev = !!it.needsReview || (d !== null && d >= 90);
       /* V.317: اسم من غير حجم/تركيز = الخانة مش مؤكدة */
@@ -5457,9 +5735,10 @@
       } else if (discFlag === 'anomaly') {
         discMark = '<div class="mx-flag mx-flag-disc" title="الخصم بعيد عن باقي المخازن لنفس الصنف — راجعه">⚠ خصم مختلف</div>';
       }
-      return '<td class="mx-cell' + (isTop ? ' mx-top' : '') + '">' +
+      return '<td class="mx-cell' + (isTop ? ' mx-top' : '') + (it.priceOld ? ' mx-old' : '') + '">' +
         '<div class="mx-disc">' + esc(fmtPct(it.discount)) + '</div>' +
         '<div class="mx-psm">' + esc(f === null ? fmtPrice(it.price) : fmtPrice(f)) + '</div>' +
+        (it.priceOld ? '<div class="mx-flag mx-flag-old">' + esc(it.priceOld) + '</div>' : '') +
         discMark +
         (rev && discFlag !== 'suspect' ? '<div class="mx-flag">راجع</div>' : '') +
         (noSize ? '<div class="mx-flag mx-flag-size">حجم؟</div>' : '') +
@@ -5477,8 +5756,18 @@
       extraCols.forEach(function (wid) {
         var it = g.byWh[wid];
         if (!it) return;
+        var all = (g.byWhAll && g.byWhAll[wid]) || [it];
+        /* V.361: المعلّم في عمود «الباقي» يتكدس بأسمائه زي الأعمدة الأساسية */
+        if (g.confident === false || all.length > 1) {
+          parts.push('<div class="mx-extra-stack"><span class="mx-extra-wh">' +
+            esc(whName(wid)) + '</span>' +
+            all.map(function (x) { return stackItemHtml(x, rowMax); }).join('') + '</div>');
+          return;
+        }
         var mark = flagsByWid && flagsByWid[wid] ? ' ⚠' : '';
-        parts.push('<span class="mx-extra">' + esc(whName(wid)) + ' ' + esc(fmtPct(it.discount)) + mark + '</span>');
+        parts.push('<span class="mx-extra' + (it.priceOld ? ' mx-old' : '') + '">' +
+          esc(whName(wid)) + ' ' + esc(fmtPct(it.discount)) + mark +
+          (it.priceOld ? ' · ' + esc(it.priceOld) : '') + '</span>');
       });
       return '<td class="mx-cell mx-extra-cell">' + (parts.length ? parts.join('') : '') + '</td>';
     }
@@ -5506,11 +5795,17 @@
           /* V.360: الأخضر «الأعلى خصم» جوه المجموعات الواثقة بس */
           var it0 = g.byWh[wid];
           if (!it0 || typeof it0.discount !== 'number' || numAmbiguousOf(it0)) return;
+          if (it0.priceOld) return;   /* V.361: السعر القديم بره الأخضر */
           if (rowMax === null || it0.discount > rowMax) rowMax = it0.discount;
         });
         rowNo++;
+        /* V.361: سبب من كلمتين للمعلّم، وملحوظة السعر الجديد لقاعدة د —
+           من غير رسالة معطلة */
         var label = compareRowLabelHtml(card.name, g.variantLabel, rowNo) +
-          (g.maybeSame ? '<div class="mx-flag mx-flag-disc">ممكن يكون نفس الصنف — راجعه</div>' : '');  /* V.360 */
+          (g.confident === false && g.confReason
+            ? '<div class="mx-flag mx-flag-conf">' + esc(g.confReason) + '</div>' : '') +
+          (g.priceNote
+            ? '<div class="mx-flag mx-flag-note">' + esc(g.priceNote) + '</div>' : '');
         html += '<tr><td class="mx-label">' + label + '</td>';
         mainCols.forEach(function (wid) { html += cellHtml(g, wid, rowMax, flagsByWid[wid]); });
         html += extraCellHtml(g, rowMax, flagsByWid);

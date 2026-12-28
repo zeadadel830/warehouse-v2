@@ -437,7 +437,9 @@
             code: it.code || '',
             arKey: P.arKeyOf(it.name),
             enKey: P.enKeyOf(it.name),
-            searchKeys: P.searchKeys([it.name])
+            searchKeys: P.searchKeys([it.name]),
+            sk: P.skeletonOf(it.name),   /* V.361: المسترجع من المتجاهل يدخل البحث بهيكله */
+            crop: it.crop || ''          /* V.361: قصاصة الخلية تفضل معاه في المراجعة */
           });
         }
       }).then(function () {
@@ -486,6 +488,9 @@
         oldDiscount: item.oldDiscount,
         needsReview: item.needsReview ? 1 : 0,
         flag: item.flag || '',
+        code: item.code || '',
+        arKey: window.WHParse.arKeyOf(item.name),
+        enKey: window.WHParse.enKeyOf(item.name),
         searchKeys: window.WHParse.searchKeys([item.name]),
         sk: item.sk || window.WHParse.skeletonOf(item.name),   /* V.338 */
         crop: item.crop || ''

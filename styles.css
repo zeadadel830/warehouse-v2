@@ -791,3 +791,27 @@ html.dark .form-chip.on { background: #e7efec; color: #101614; border-color: #e7
 .vbadge.in-settings { pointer-events: auto; order: 2; }
 .vrefresh.in-settings { order: 1; }
 html, body { transform: none; }
+
+/* V.361: الصف المعلّم مكدّس بأسمائه في خانة المخزن، والسعر القديم باهت */
+.mx-stack-cell { vertical-align: top; }
+.mx-stack-item { padding: 3px 2px; border-bottom: 1px dashed #e3e8e4; }
+.mx-stack-item:last-child { border-bottom: 0; }
+.mx-stack-top { background: #e8f7ee; border-radius: 8px; box-shadow: inset 0 0 0 2px #b7e4c7; }
+.mx-item-name { font-size: 9px; font-weight: 800; color: #3c4a43; line-height: 1.35; overflow-wrap: anywhere; }
+.mx-old { opacity: .45; }
+.mx-flag-old { color: #6b5a2a; background: #f2efe6; }
+.mx-flag-conf { color: #8a1f1f; background: #fbe3e3; }
+.mx-flag-note { color: #24506b; background: #e8f0f6; }
+.mx-extra-stack { margin-bottom: 4px; }
+.mx-extra-wh { display: block; font-size: 9px; font-weight: 900; color: #4c7a6f; }
+html.dark .mx-item-name { color: #c9d6d0; }
+html.dark .mx-stack-item { border-bottom-color: #26332f; }
+html.dark .mx-stack-top { background: #123528; box-shadow: inset 0 0 0 2px #1d5c43; }
+
+/* V.361: قصاصة المراجعة مكبّرة بعرض الشاشة، وسطور «اعرضهم» المتجاهلة */
+.rv-crop { width: 100%; height: auto; }
+.foot-item { padding: 6px 0; border-bottom: 1px dashed #e3dcc9; }
+.foot-item .foot-line { border-bottom: 0; }
+.foot-meta { font-size: 11px; color: #79837d; font-weight: 700; }
+.foot-cat { display: inline-block; font-size: 10px; font-weight: 800; background: #f2efe6; color: #6b5a2a; border-radius: 999px; padding: 1px 7px; margin-inline-end: 4px; }
+.foot-restore { margin-top: 4px; }
