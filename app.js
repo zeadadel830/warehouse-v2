@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.20.144';
-  var APP_EDITS = 249;  /* V.363 */
+  var APP_VERSION = '2.20.145';
+  var APP_EDITS = 250;  /* V.364 */
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -3811,12 +3811,41 @@
          «بيبي فييت»، «ايزيس نعناع» غير «ايزيس قرفة»). الشركات وكلمات
          الوصف العامة مش هوية فبتتشال قبل المقارنة. */
       var brandAt = coreWords.indexOf(brand);
+      /* V.364: كلمات الهوية من الاسم كله مش القلب بس — القلب بيقف عند
+         أول رقم، فـ«بروفين فلو 60 مل» ذيلها [فلو] و«بروفين 60 مل فلو
+         معلق» ذيلها فاضي وكانوا صفين لنفس الصنف. الترتيب ما يفرقش:
+         أي كلمة هوية بعد العلامة في أي مكان بتتحسب، والشركات (ابوت/
+         البوت) والوحدات والأشكال مش هوية. */
+      var UNIT_WORDS = { 'مجم':1,'ملجم':1,'مج':1,'جم':1,'جرام':1,'مل':1,'ملي':1,'مللي':1,'قرص':1,'اقراص':1,'ق':1,'كبسول':1,'كبسوله':1,'كيس':1,'اكياس':1,'امبول':1,'فيال':1,'لبوس':1,'شريط':1,'علبه':1,'وحده':1,'مليون':1,'mg':1,'ml':1,'gm':1,'g':1 };
       var tail = (brandAt >= 0 ? coreWords.slice(brandAt + 1) : coreWords.slice(1))
         .filter(function (w) { return w.length >= 2 && !TAIL_SKIP[w] && !FORM_WORDS[w]; });
+      /* V.364: كلمات الاسم كله بعد العلامة — القلب بيقف عند أول رقم،
+         فـ«بروفين فلو 60 مل» ذيل قلبها [فلو] و«بروفين 60 مل فلو معلق»
+         ذيل قلبها فاضي وكانوا صفين لنفس الصنف. كلمة خط في قلب طرف
+         لازم تتلاقى في اسم الطرف التاني كله أياً كان مكانها؛ وكلمة
+         زيادة بعد الرقم لوحدها (نكهة/وصف) ما تفصلش — دي بتتعلّم
+         بفرق السعر في صف الثقة زي ما هي. */
+      var fullSeen = {};
+      var fullTail = [];
+      var brandTokAt = toks.indexOf(brand);
+      (brandTokAt >= 0 ? toks.slice(brandTokAt + 1) : toks.slice(1)).forEach(function (t) {
+        var w = t.replace(/[0-9ع\/\-\*]/g, '');
+        if (w.length < 2 || UNIT_WORDS[w] || FORM_WORDS[w]) return;
+        if ({ 'معلق':1,'ملق':1,'نقطه':1,'نقط':1,'قطره':1,'مهبلي':1,'مهبليه':1,'عين':1,'اذن':1,'انف':1,'فم':1,'موضعي':1,'جلدي':1,'البوت':1 }[w]) return;
+        if (TAIL_SKIP[w] || (w.indexOf('ال') === 0 && TAIL_SKIP[w.slice(2)])) return;
+        if (fullSeen[w]) return;
+        fullSeen[w] = 1;
+        fullTail.push(w);
+      });
       return {
         coreWords: coreWords.length ? coreWords : (brand ? [brand] : []),
         brand: brand, tail: tail,
         tailForms: tail.map(function (w) {
+          return [w].concat(P.aliasForms(w)).map(function (f) {
+            return { raw: f, sk: P.translitSkeleton(f), soft: P.translitSoft(f), phon: P.translitPhon(f) };
+          });
+        }),
+        fullTailForms: fullTail.map(function (w) {
           return [w].concat(P.aliasForms(w)).map(function (f) {
             return { raw: f, sk: P.translitSkeleton(f), soft: P.translitSoft(f), phon: P.translitPhon(f) };
           });
@@ -3941,18 +3970,25 @@
        «ممكن يكون نفس الصنف» بدل اختيار صامت. */
     var shortBrand = (A.brand && A.brand.length <= 3) || (B.brand && B.brand.length <= 3);
     if (shortBrand || !ca.trueC.length || !cb.trueC.length) {
-      var tailLen = Math.max(A.tail.length, B.tail.length);
-      for (var ti2 = 0; ti2 < tailLen; ti2++) {
-        var wa = A.tail[ti2], wb = B.tail[ti2];
-        if (!wa || !wb) return false;
-        if (wa === wb) continue;
-        var tailHit = A.tailForms[ti2].some(function (f) {
-          return wordMatches(f, B.tailForms[ti2][0]);
-        }) || B.tailForms[ti2].some(function (f) {
-          return wordMatches(f, A.tailForms[ti2][0]);
+      /* V.364: كل كلمة خط في قلب طرف لازم تتلاقى في اسم الطرف التاني
+         كله (قبل الرقم أو بعده) — «فلو» قبل الحجم هي «فلو» بعده */
+      function tailCovered(side, other) {
+        return side.tailForms.every(function (forms) {
+          return other.fullTailForms.some(function (oForms) {
+            return forms.some(function (f) { return wordMatches(f, oForms[0]); }) ||
+              oForms.some(function (f) { return wordMatches(f, forms[0]); });
+          });
         });
-        if (!tailHit) return false;
       }
+      if (!tailCovered(A, B) || !tailCovered(B, A)) return false;
+      /* V.364: كلمات خط معروفة بتفرّق في أي مكان في الاسم — «بروفين
+         60 مل فلو» غير «بروفين 60 مل» حتى لو فلو بعد الرقم */
+      var LINE_ANY = { 'فلو':1,'flu':1,'كولد':1,'cold':1,'نايت':1,'night':1 };
+      function lineWords(side) {
+        return side.fullTailForms.map(function (f) { return f[0].raw; })
+          .filter(function (w) { return LINE_ANY[w]; }).sort().join('+');
+      }
+      if (lineWords(A) !== lineWords(B)) return false;
     }
     /* V.360: عدد عبوة صريح مذكور في الطرفين ومختلف يفرّق دايمًا، حتى
        لو مفيش تركيز («قلم» عبوة واحدة قصاد «5 اقلام») */
@@ -3997,7 +4033,13 @@
       var big = A.bare.length >= B.bare.length ? A : B;
       var small = big === A ? B : A;
       return big.bare.every(function (v) {
-        return small.bare.indexOf(v) >= 0 || !!big.pack[v];
+        /* V.364: بونص صغير بعد حجم متطابق مذكور في الطرفين ما يفصلش
+           («بروفين شراب 150 مل-ابوت- 20» = «بروفين 150 مل شراب») —
+           نفس قاعدة البونص مع التركيز، بحارس مقدار عشان تركيز مكتوب
+           من غير وحدة (250/500) يفضل يفرّق */
+        var bonus = ca.size.length && cb.size.length &&
+          ca.size.join('+') === cb.size.join('+') && parseFloat(v) <= 30;
+        return small.bare.indexOf(v) >= 0 || !!big.pack[v] || bonus;
       });
     }
     /* طرف فيه تركيز بوحدة والتاني لأ: التاني لازم يكون كاتب نفس التركيز
