@@ -11,11 +11,15 @@ const P = win.WHParse;
 const appSrc = fs.readFileSync(path.join(CUR, 'app.js'), 'utf8');
 function ex(n) { const i = appSrc.indexOf('function ' + n + '('); if (i < 0) throw new Error(n); let j = appSrc.indexOf('{', i), d = 0; for (let k = j; k < appSrc.length; k++) { const c = appSrc[k]; if (c === '{') d++; else if (c === '}') { d--; if (!d) return appSrc.slice(i, k + 1); } } throw new Error(n); }
 const names = ['memKeyOf', 'memPackNums', 'memRecordOf', 'memVerdict',
-  'memExportOf', 'memImportParse', 'memLoad', 'memSaveAll', 'memConfirm', 'memUndo'];
+  'memExportOf', 'memImportParse', 'memLoad', 'memSaveAll', 'memConfirm', 'memUndo',
+  'memClearAll', 'memTokensOf', 'memHasAmbigWord', 'memVersionOf', 'memSpecOf',
+  'memExactSpec', 'memConfirmAllEligible', 'memConfirmAll', 'memUndoAll'];
+function exVar(n) { const i = appSrc.indexOf('var ' + n + ' ='); if (i < 0) throw new Error(n); const j = appSrc.indexOf('};', i); return appSrc.slice(i, j + 2); }
 const store = {};
 const M = new Function('P', 'localStorage', 'groupKeyOf',
-  'var MEM_KEY="wh_name_memory:v1"; var MEM_VER=1;\n' + names.map(ex).join('\n') +
-  ';return {memKeyOf,memRecordOf,memVerdict,memExportOf,memImportParse,memLoad,memConfirm,memUndo};')(
+  'var MEM_KEY="wh_name_memory:v1"; var MEM_VER=1;\n' +
+  exVar('MEM_AMBIG_WORDS') + '\n' + exVar('MEM_VERSION_WORDS') + '\n' + names.map(ex).join('\n') +
+  ';return {memKeyOf,memRecordOf,memVerdict,memExportOf,memImportParse,memLoad,memConfirm,memUndo,memClearAll,memExactSpec,memConfirmAllEligible,memConfirmAll,memUndoAll};')(
   P,
   { getItem: k => (k in store ? store[k] : null),
     setItem: (k, v) => { store[k] = String(v); },
@@ -86,6 +90,52 @@ c('استيراد نفس الحالة', imp2, before);
 c('حكم بعد الاستيراد زي قبله',
   M.memVerdict(imp2, 'VENTOCOUGH SYRUP 125 ML', [cand('فنتوكف 125 مل شراب', 52)]).status,
   M.memVerdict(before, 'VENTOCOUGH SYRUP 125 ML', [cand('فنتوكف 125 مل شراب', 52)]).status);
+
+/* «أكّد الكل»: مرشح واحد وتركيز وشكل ونسخة متطابقين تمامًا بس */
+function srow(raw, itemName, candCount) {
+  return { raw, review: true, candCount: candCount === undefined ? 1 : candCount,
+    item: { name: itemName, price: 50 } };
+}
+c('أكّد الكل: تطابق تام مؤهل',
+  M.memConfirmAllEligible(srow('CATAFLAM 50MG 20 TAB', 'كتافلام 50 مجم 20 قرص')), true);
+c('أكّد الكل: PLUS قصاد بلس مؤهل',
+  M.memConfirmAllEligible(srow('SUGARLO PLUS 50/1000MG 30 TAB', 'شوجارلو بلس 50/1000 مجم 30 قرص')), true);
+c('أكّد الكل: تركيز تاني مرفوض',
+  M.memConfirmAllEligible(srow('CATAFLAM 25MG 20 TAB', 'كتافلام 50 مجم 20 قرص')), false);
+c('أكّد الكل: شكل تاني مرفوض',
+  M.memConfirmAllEligible(srow('DRUGY 125ML SYRUP', 'دراجي 125 مل نقط')), false);
+c('أكّد الكل: نسخة مختلفة مرفوضة',
+  M.memConfirmAllEligible(srow('SUGARLO 50/1000MG 30 TAB', 'شوجارلو بلس 50/1000 مجم 30 قرص')), false);
+c('أكّد الكل: FORTE قصاد سكوت مرفوض',
+  M.memConfirmAllEligible(srow('DRUGX FORTE 10MG 20 TAB', 'دراج اكس 10 مجم 20 قرص')), false);
+c('أكّد الكل: أكتر من مرشح مرفوض',
+  M.memConfirmAllEligible(srow('CATAFLAM 50MG 20 TAB', 'كتافلام 50 مجم 20 قرص', 2)), false);
+c('أكّد الكل: كلمة مفرّقة غامضة مرفوضة',
+  M.memConfirmAllEligible(srow('CETAL 120MG INFANTILE 5 SUPP', 'سيتال 120 مجم لبوس اطفال 5')), false);
+c('أكّد الكل: VAGINAL مرفوضة',
+  M.memConfirmAllEligible(srow('VAGICLIND 2% VAGINAL CREAM', 'فاجيكلند 2% كريم مهبلي')), false);
+c('أكّد الكل: تركيز ناقص في الشيت مرفوض',
+  M.memConfirmAllEligible(srow('KAPRON 500MG 20 TAB', 'كابرون 20 قرص')), false);
+
+/* تأكيد جماعي وتراجع جماعي بلمسة، واللي مش مؤهل ما يتلمسش */
+const grows = [
+  srow('CATAFLAM 50MG 20 TAB', 'كتافلام 50 مجم 20 قرص'),
+  srow('SUGARLO PLUS 50/1000MG 30 TAB', 'شوجارلو بلس 50/1000 مجم 30 قرص'),
+  srow('CETAL 120MG INFANTILE 5 SUPP', 'سيتال 120 مجم لبوس اطفال 5')
+];
+const gdone = M.memConfirmAll(grows);
+c('أكّد الكل أكّد المؤهلين بس', gdone.length, 2);
+c('غير المؤهل فضل مراجعة', [grows[2].done, grows[2].review], [undefined, true]);
+c('المؤكد اتحفظ في الذاكرة',
+  M.memVerdict(M.memLoad(), 'CATAFLAM 50MG 20 TAB', [cand('كتافلام 50 مجم 20 قرص', 50)]).status, 'apply');
+c('تراجع جماعي بلمسة', M.memUndoAll(gdone), 2);
+c('بعد التراجع الجماعي مفيش تطبيق',
+  M.memVerdict(M.memLoad(), 'CATAFLAM 50MG 20 TAB', [cand('كتافلام 50 مجم 20 قرص', 50)]).status, 'none');
+
+/* مسح الذاكرة لوحده من الإعدادات */
+const memBeforeClear = Object.keys(M.memLoad()).length;
+c('مسح الذاكرة بيرجع العدد', M.memClearAll(), memBeforeClear);
+c('الذاكرة فاضية بعد المسح', Object.keys(M.memLoad()).length, 0);
 
 console.log('TOTAL ' + pass + '/' + (pass + fail) + (fail ? ' — FAIL' : ' ALL PASS'));
 process.exit(fail ? 1 : 0);

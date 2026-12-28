@@ -2900,7 +2900,10 @@
       '<button class="btn soft" id="mem-export">صدّر الذاكرة</button>' +
       '<label class="btn soft" for="mem-import-file">استورد الذاكرة</label>' +
       '<input type="file" id="mem-import-file" accept=".json,application/json" style="display:none" />' +
-      '</div></div>' +
+      '<button class="btn soft" id="mem-clear">امسح ذاكرة التأكيدات</button>' +
+      '</div>' +
+      '<p class="sub small">مسح كل الشيتات ما بيمسحش الذاكرة. مسحها من الزرار ده بس وبتأكيد لوحده.</p>' +
+      '</div>' +
       (owner ? '<div class="card">' +
         '<h2 style="margin:0 0 6px">عملائي</h2>' +
         '<p class="sub small">التراخيص والأكواد ومين مفعّل ومين لأ.</p>' +
@@ -2929,6 +2932,19 @@
       a.click();
       setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 500);
       toast('اتصدّرت الذاكرة (' + arNum(payload.records.length) + ' تأكيد)');
+    });
+    var memClear = document.getElementById('mem-clear');
+    if (memClear) memClear.addEventListener('click', function () {
+      var n = Object.keys(memLoad()).length;
+      confirmDialog('امسح ذاكرة التأكيدات؟',
+        'هيتمسح ' + fmtInt(n) + ' تأكيد محفوظ على الجهاز ده، والتطبيق هيرجع يسألك عن الأسماء دي من الأول. الشيتات مش هتتأثر.',
+        'امسح الذاكرة', 'إلغاء')
+        .then(function (yes) {
+          if (!yes) return;
+          memClearAll();
+          toast('اتمسحت ذاكرة التأكيدات');
+          renderSettings();
+        });
     });
     var memImp = document.getElementById('mem-import-file');
     if (memImp) memImp.addEventListener('change', function () {
@@ -3118,7 +3134,7 @@
       if (delAll) {
         delAll.addEventListener('click', function () {
           confirmDialog('متأكد إنك عايز تحذف؟',
-            'هيتحذف كل المخازن المحفوظة (' + fmtInt(list.length) + ' مخزن) وكل أصنافها من التخزين على الجهاز. مش هينفع نرجّعها.',
+            'هيتحذف كل المخازن المحفوظة (' + fmtInt(list.length) + ' مخزن) وكل أصنافها من التخزين على الجهاز. مش هينفع نرجّعها. ذاكرة التأكيدات هتفضل زي ما هي ومش هتتمسح.',
             'أه', 'لأ')
             .then(function (yes) {
               if (!yes) return;
@@ -7080,6 +7096,86 @@
     memSaveAll(memory);
     return true;
   }
+  /* مسح الذاكرة لوحده من الإعدادات — «مسح كل الشيتات» ما بيمسحهاش */
+  function memClearAll() {
+    var n = Object.keys(memLoad()).length;
+    try { localStorage.removeItem(MEM_KEY); } catch (e) { void e; }
+    return n;
+  }
+
+  /* ===== «أكّد الكل» للاقتراحات الواضحة بس =====
+     شروط صارمة (موافقة المالك): مرشح واحد واضح لكل سطر، والتركيز
+     والشكل ونسخة الدوا (PLUS/FORTE/EXTRA/JUNIOR = بلس/فورت/اكسترا/جونيور)
+     متطابقين تمامًا بين اسم الصورة والصنف المقترح. أي سطر فيه كلمة
+     مفرّقة غامضة (INFANTILE/VAGINAL وأمثالهم) أو أكتر من مرشح يفضل
+     لوحده يتأكد يدوي. قبل التأكيد القايمة كلها بتتعرض، وفيه تراجع
+     جماعي بلمسة واحدة. */
+  var MEM_AMBIG_WORDS = {
+    'infantile': 1, 'vaginal': 1, 'rectal': 1, 'nasal': 1, 'ophthalmic': 1,
+    'otic': 1, 'adult': 1, 'children': 1, 'child': 1, 'kids': 1,
+    'pediatric': 1, 'paediatric': 1,
+    'اطفال': 1, 'مهبلي': 1, 'مهبليه': 1, 'شرجي': 1, 'انفي': 1,
+    'عين': 1, 'اذن': 1, 'كبار': 1
+  };
+  var MEM_VERSION_WORDS = {
+    'plus': 'plus', 'بلس': 'plus', 'بلاس': 'plus',
+    'forte': 'forte', 'فورت': 'forte',
+    'extra': 'extra', 'اكسترا': 'extra',
+    'junior': 'junior', 'جونيور': 'junior'
+  };
+  function memTokensOf(name) {
+    return P.normalize(P.canonName(String(name || '')))
+      .split(/[^0-9a-z\u0600-\u06FF]+/).filter(function (t) { return !!t; });
+  }
+  function memHasAmbigWord(name) {
+    return memTokensOf(name).some(function (t) { return !!MEM_AMBIG_WORDS[t]; });
+  }
+  function memVersionOf(name) {
+    var out = {};
+    memTokensOf(name).forEach(function (t) {
+      if (MEM_VERSION_WORDS[t]) out[MEM_VERSION_WORDS[t]] = 1;
+    });
+    return Object.keys(out).sort().join('+');
+  }
+  /* وحدة ملزوقة في الرقم بالإنجليزي («50MG») attrsOf ما بيقراهاش — نفصلها الأول */
+  function memSpecOf(name) {
+    var prep = String(name || '').replace(/([0-9])\s*(MG|MCG|ML|GM|IU|G)\b/gi, '$1 $2');
+    var a = P.attrsOf(prep);
+    var conc = String(a.conc || '').split('/').filter(Boolean).sort().join('/');
+    return { conc: conc, form: a.form || '', forms: a.forms || [] };
+  }
+  function memExactSpec(raw, itemName) {
+    var A = memSpecOf(raw), B = memSpecOf(itemName);
+    if (!A.conc || !B.conc || A.conc !== B.conc) return false;
+    if (!A.form || !B.form || A.form !== B.form) return false;
+    if (memVersionOf(raw) !== memVersionOf(itemName)) return false;
+    return true;
+  }
+  function memConfirmAllEligible(row) {
+    if (!row || row.done || !row.review || !row.item || !row.item.name) return false;
+    if (row.fromMemory || row.memoryAsk) return false;
+    if (row.candCount !== 1) return false;
+    if (memHasAmbigWord(row.raw) || memHasAmbigWord(row.item.name)) return false;
+    return memExactSpec(row.raw, row.item.name);
+  }
+  function memConfirmAll(rows) {
+    var done = [];
+    (rows || []).forEach(function (r) {
+      if (!memConfirmAllEligible(r)) return;
+      memConfirm(r.raw, r.item);
+      r.done = 'ok';
+      r.review = false;
+      r.confirmed = true;
+      r.confirmedGroup = true;
+      done.push(r.raw);
+    });
+    return done;
+  }
+  function memUndoAll(raws) {
+    var n = 0;
+    (raws || []).forEach(function (raw) { if (memUndo(raw)) n++; });
+    return n;
+  }
 
   /* مطابقة كل اسم مقروء مع أقرب صنف في الشيتات + أسعاره في كل مخزن */
   function matchScannedNames(names) {
@@ -7175,14 +7271,17 @@
                   if (y.final === null) return -1;
                   return x.final - y.final;
                 });
+                var memGroups = {};
+                memCands.forEach(function (c) { memGroups[c.groupKey] = 1; });
                 return { raw: w.raw, key: P.normalize(w.raw) || w.raw, item: pickedM, score: 950,
+                  candCount: Object.keys(memGroups).length,
                   cells: cellsM, review: verdict.status !== 'apply',
                   fromMemory: verdict.status === 'apply',
                   memoryAsk: verdict.status === 'ask',
                   why: verdict.status === 'ask' ? 'memory-changed' : '' };
               }
               return { raw: w.raw, key: P.normalize(w.raw) || w.raw, item: null, score: 0, cells: [],
-                review: true, memoryAsk: true, why: 'memory-changed' };
+                candCount: 0, review: true, memoryAsk: true, why: 'memory-changed' };
             }
             /* مسار الجسر (اسم لاتيني ↔ اسم عربي في الشيتات) */
             if (w.br) {
@@ -7241,6 +7340,7 @@
                 if (!it3 || !whById[it3.wid]) return;
                 if (itemOk(it3).dose) anyDose = true;
               });
+              var suggGroups = {};
               if (!picked) {
                 /* الاقتراح المكتوب يظهر بس لو العلامة قريبة فعلًا (نفس العائلة الاسمية)
                    وفيه جرعة أو شكل متوافقين. غير كده مفيش اقتراح خالص —
@@ -7250,6 +7350,7 @@
                   if (!it4 || !whById[it4.wid]) return;
                   var chk4 = itemOk(it4);
                   if (!(chk4.dose || chk4.form)) return;
+                  suggGroups[groupKeyOf(it4)] = 1;
                   if (!picked || String(it4.name).length < String(picked.name).length) picked = it4;
                 });
               }
@@ -7273,12 +7374,15 @@
                 if (y.final === null) return -1;
                 return x.final - y.final;
               });
-              if (!picked) return { raw: w.raw, item: null, score: 0, cells: [], review: true };
+              if (!picked) return { raw: w.raw, item: null, score: 0, cells: [], candCount: 0, review: true };
+              var passGroups = {};
+              passing.forEach(function (x) { passGroups[groupKeyOf(x)] = 1; });
               return { raw: w.raw, key: P.normalize(w.raw) || w.raw, item: picked, score: 900, cells: cells2,
+                candCount: passing.length ? Object.keys(passGroups).length : Object.keys(suggGroups).length,
                 review: w.br.verdict !== 'ok', viaBridge: true, why: w.br.why || '' };
             }
             var bestItem = w.best ? byId[w.best.id] : null;
-            if (!bestItem) return { raw: w.raw, item: null, score: 0, cells: [], review: true };
+            if (!bestItem) return { raw: w.raw, item: null, score: 0, cells: [], candCount: 0, review: true };
             // مجموعة نفس الصنف في كل المخازن
             var baseKey = groupKeyOf(bestItem);
             var cells = [];
@@ -7298,7 +7402,15 @@
               return x.final - y.final;
             });
             var strong = w.best.sc >= 700 && strictSameName(w.raw, bestItem.name);
-            return { raw: w.raw, key: P.normalize(w.raw) || w.raw, item: bestItem, score: w.best.sc, cells: cells, review: !strong };
+            /* مرشحين منافسين: مجموعات تانية بنتيجة قريبة من الأفضل */
+            var candGroups = {};
+            w.ids.forEach(function (x) {
+              var itc = byId[x.id];
+              if (!itc || !whById[itc.wid]) return;
+              if (x.sc >= w.best.sc - 50) candGroups[groupKeyOf(itc)] = 1;
+            });
+            return { raw: w.raw, key: P.normalize(w.raw) || w.raw, item: bestItem, score: w.best.sc, cells: cells,
+              candCount: Object.keys(candGroups).length, review: !strong };
           });
           return rows;
         });
@@ -7606,10 +7718,29 @@
         '<button class="btn small" id="scan-ok-all" type="button">تمام للكل (' + fmtInt(ok.length) + ')</button>' +
         '</div>' + ok.map(cellHtml).join('');
     }
+    if (state.confirmAllGroup && state.confirmAllGroup.length) {
+      html += '<div class="scan-bar" style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:6px">' +
+        '<span class="sub small">أكّدت ' + fmtInt(state.confirmAllGroup.length) + ' صنف مرة واحدة.</span>' +
+        '<button class="btn soft small" id="scan-confirm-all-undo" type="button">تراجع جماعي</button></div>';
+    }
     if (rev.length) {
       html += '<h3 class="scan-head scan-head-rev">محتاج مراجعة (' + fmtInt(rev.length) + ')</h3>' +
-        '<p class="muted small">الأسماء دي مطابقتها ضعيفة أو مفيش. راجعها بنفسك قبل ما تطلب.</p>' +
-        rev.map(cellHtml).join('');
+        '<p class="muted small">الأسماء دي مطابقتها ضعيفة أو مفيش. راجعها بنفسك قبل ما تطلب.</p>';
+      /* «أكّد الكل»: مرشح واحد واضح وتركيز وشكل ونسخة متطابقين تمامًا بس.
+         القايمة كلها بتتعرض قبل التأكيد، والباقي يفضل يتأكد لوحده. */
+      var eligibleAll = rev.filter(memConfirmAllEligible);
+      if (eligibleAll.length >= 2) {
+        html += '<div class="scan-bar" style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:6px">' +
+          '<span class="sub small">' + fmtInt(eligibleAll.length) + ' اقتراح واضح بمرشح واحد وتركيز وشكل ونسخة متطابقين.</span>' +
+          '<button class="btn small" id="scan-confirm-all-toggle" type="button">أكّد الكل (' + fmtInt(eligibleAll.length) + ')</button></div>';
+        if (state.confirmAllOpen) {
+          html += '<div class="scan-row">' + eligibleAll.map(function (r) {
+            return '<div class="scan-raw">' + esc(r.raw) + ' ← ' + esc(P.canonName(r.item.name)) + '</div>';
+          }).join('') +
+            '<div class="scan-actions"><button class="scan-ok" id="scan-confirm-all-do" type="button">أكّد دول (' + fmtInt(eligibleAll.length) + ')</button></div></div>';
+        }
+      }
+      html += rev.map(cellHtml).join('');
     }
     main.innerHTML = html;
     var okAllBtn = document.getElementById('scan-ok-all');
@@ -7623,6 +7754,35 @@
         toast('اتضاف ' + arNum(n) + (left ? '، و' + arNum(left) + ' محتاجين تأكيد الجرعة' : ''));
       });
     }
+    var caToggle = document.getElementById('scan-confirm-all-toggle');
+    if (caToggle) caToggle.addEventListener('click', function () {
+      state.confirmAllOpen = !state.confirmAllOpen;
+      go('order-scan');
+    });
+    var caDo = document.getElementById('scan-confirm-all-do');
+    if (caDo) caDo.addEventListener('click', function () {
+      var doneAll = memConfirmAll(rows);
+      state.confirmAllOpen = false;
+      state.confirmAllGroup = doneAll;
+      go('order-scan');
+      toast('اتأكد ' + arNum(doneAll.length) + ' صنف مرة واحدة');
+    });
+    var caUndo = document.getElementById('scan-confirm-all-undo');
+    if (caUndo) caUndo.addEventListener('click', function () {
+      var raws = state.confirmAllGroup || [];
+      memUndoAll(raws);
+      rows.forEach(function (r) {
+        if (r.confirmedGroup && raws.indexOf(r.raw) >= 0) {
+          r.done = undefined;
+          r.review = true;
+          r.confirmed = false;
+          r.confirmedGroup = false;
+        }
+      });
+      state.confirmAllGroup = null;
+      go('order-scan');
+      toast('اتلغى التأكيد الجماعي');
+    });
     main.querySelectorAll('[data-ok]').forEach(function (b) {
       b.addEventListener('click', function () {
         var k = b.getAttribute('data-ok');
@@ -7723,6 +7883,9 @@
       '<button class="btn small" id="ord-copy-all" type="button">انسخ كل صنف مع خصومات كل المخازن</button>' +
       '<button class="btn soft small" id="ord-copy-top" type="button">انسخ كل صنف مع أعلى خصم ليه</button></div>' +
       '<div class="mx-wrap"><table class="mx" style="table-layout:fixed;width:100%"><thead>' + head + '</thead><tbody>' + body + '</tbody></table></div>' +
+      ((state.confirmAllGroup && state.confirmAllGroup.length)
+        ? '<button class="btn soft small" id="ord-confirm-all-undo" type="button" style="margin-top:12px">تراجع جماعي عن تأكيد ' + fmtInt(state.confirmAllGroup.length) + ' صنف</button>'
+        : '') +
       '<button class="btn soft small" id="ord-back" type="button" style="margin-top:12px">رجوع للأصناف</button>';
 
     function allText() {
@@ -7756,6 +7919,22 @@
     }
     document.getElementById('ord-copy-all').addEventListener('click', function () { doCopy(allText, 'الطلبية كلها'); });
     document.getElementById('ord-copy-top').addEventListener('click', function () { doCopy(topText, 'أعلى خصم'); });
+    var ordCaUndo = document.getElementById('ord-confirm-all-undo');
+    if (ordCaUndo) ordCaUndo.addEventListener('click', function () {
+      var raws = state.confirmAllGroup || [];
+      memUndoAll(raws);
+      rows.forEach(function (r) {
+        if (r.confirmedGroup && raws.indexOf(r.raw) >= 0) {
+          r.done = undefined;
+          r.review = true;
+          r.confirmed = false;
+          r.confirmedGroup = false;
+        }
+      });
+      state.confirmAllGroup = null;
+      go('order-scan');
+      toast('اتلغى التأكيد الجماعي');
+    });
     document.getElementById('ord-back').addEventListener('click', function () {
       rows.forEach(function (r) { r.done = null; });
       go('order-scan');
