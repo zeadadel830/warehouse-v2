@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.20.140';
-  var APP_EDITS = 245;  /* V.359 */
+  var APP_VERSION = '2.20.141';
+  var APP_EDITS = 246;  /* V.360 */
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -2546,6 +2546,7 @@
         ['suspect', 'خصم مشكوك مقلوب'],
         ['far', 'خصم بعيد عن باقي المخازن'],
         ['split', 'صفين شبه بعض ما اتجمعوش'],
+        ['spread', 'فرق سعر كبير جوه الصف (دمج مشكوك)'],
         ['missing', 'سعر أو خصم ناقص'],
         ['review', 'محتاج مراجعة']
       ];
@@ -3445,6 +3446,7 @@
      'ابوت abbott ليلي lilly سيديكو cidico النيل ميديزن medizen فارم pharma ' +
      'قرص اقراص تاب كبسول كبسوله كبسولة معلق شراب امبول فيال لبوس نقط قطره كريم مرهم محلول فوار بخاخ بخاخه ' +
      'جل جيل لوشن لوسيون شامبو غسول مضمضه تحاميل ساشيت بودره مسحوق حقن اكياس كيس سبراي اسبراي صابون معجون ' +
+     'سيرم سيروم بالم رول بلسم زيت اسبري اسبرى قلم اقلام خرطوشه خراطيش ' +
      'tab tabs tablet tablets cap caps capsule syr syrup supp amp ampoule vial drop drops ' +
      'oint ointment cream gel eff spray sol solution lotion shampoo wash mouthwash powder sachet ' +
      'مجم ملجم مج جم جرام غم غرام مل ملي مللي ميكروجرام وحده مليون شريط شرايط علبه باكت كرتونه عبوه ' +
@@ -3494,14 +3496,22 @@
     var FORM_WORDS = {};
     ('قرص اقراص ق تاب كبسول كب شراب شر امبول امب امبوله فيال لبوس لب نقط قطره قط كريم كر مرهم مر ' +
      'محلول فوار بخاخ بخاخه جل جيل لوشن لوسيون شامبو غسول مضمضه تحاميل ساشيت بودره مسحوق حقن اكياس كيس سبراي اسبراي صابون معجون معلق كبسوله ' +
+     'سيرم سيروم بالم رول بلسم زيت اسبري قلم اقلام خرطوشه خراطيش برطمان ' +
      'tab tabs tablet tablets cap caps capsule syr syrup supp amp ampoule ' +
-     'vial drop drops oint ointment cream gel eff spray sol solution lotion shampoo wash mouthwash powder sachet').split(' ')
+     'vial drop drops oint ointment cream gel eff spray sol solution lotion shampoo wash mouthwash powder sachet serum balm roll oil pen').split(' ')
       .forEach(function (w) { FORM_WORDS[w] = 1; });
     var STRIP_WORDS = { 'شريط': 1, 'شرايط': 1, 'علبه': 1, 'باكت': 1, 'كرتونه': 1 };
     /* V.347: أشكال الحجم فيها (جم/مل) حجم عبوة مش تركيز */
     /* V.349: حجم الامبول/الفيال بالمل وغسول/مضمضة/بودرة حجم عبوة برضه */
-    var SIZE_FORMS = { cream: 1, oint: 1, gel: 1, syr: 1, drop: 1, sol: 1, spray: 1, lotion: 1, shampoo: 1, amp: 1, vial: 1, wash: 1, mouthwash: 1, powder: 1, soap: 1, eff: 1, paste: 1 };  /* V.357: صابون/فوار/معجون حجمهم بالجرام حجم عبوة */
+    var SIZE_FORMS = { cream: 1, oint: 1, gel: 1, syr: 1, drop: 1, sol: 1, spray: 1, lotion: 1, shampoo: 1, amp: 1, vial: 1, wash: 1, mouthwash: 1, powder: 1, soap: 1, eff: 1, paste: 1, serum: 1, balm: 1, roll: 1, balsam: 1, oil: 1 };  /* V.357/V.360: صابون/فوار/معجون/سيرم/بالم حجمهم بالجرام أو المل حجم عبوة */
 
+    var TAIL_SKIP = {};
+    ('نوفارتس novartis سانوفي sanofi فايزر pfizer ايفا eva فاركو pharco امون amoun ' +
+     'الحكمه hikma جلاكسو gsk استرازينيكا astrazeneca ميرك merck باير bayer روش roche ' +
+     'ابوت abbott ليلي lilly سيديكو cidico النيل ميديزن medizen فارم pharma ' +
+     'مغلف فيلم كوتد coated fct للبشره للشعر للوجه للجسم جديد اصلي مستورد محلي رقم نمره ' +
+     'فورت forte اكسترا extra بلس بلاس plus ادفانس advance جونيور junior اطفال kids كومب comb كو co مت met')
+      .split(' ').forEach(function (w) { TAIL_SKIP[w] = 1; });
     function tokensOf(name) {
       return P.normalize(P.canonName(name).replace(/([0-9])\.([0-9])/g, '$1ع$2'))
         .split(' ').filter(function (t) { return !!t; });
@@ -3622,15 +3632,33 @@
           /* V.359: العبوة عدد قبل شكل معدود («12 قرص») — رقم قبل كريم/شراب
              تركيز («1% كريم»)، ورقم بعد الشكل بونص/سعر («12 ق - 18»،
              «12 قرص 180 ج») إلا لو مفيش عبوة تانية مذكورة */
-          var COUNTABLE = { 'قرص':1,'اقراص':1,'ق':1,'تاب':1,'كبسول':1,'كب':1,'كبسوله':1,'امبول':1,'امب':1,'فيال':1,'لبوس':1,'ساشيت':1,'اكياس':1,'كيس':1,'تحاميل':1 };
+          var COUNTABLE = { 'قرص':1,'اقراص':1,'ق':1,'تاب':1,'كبسول':1,'كب':1,'كبسوله':1,'امبول':1,'امب':1,'فيال':1,'لبوس':1,'ساشيت':1,'اكياس':1,'كيس':1,'تحاميل':1,'قلم':1,'اقلام':1,'خرطوشه':1,'خراطيش':1,'ك':1 };  /* V.360: قلم/خرطوشة عدد عبوة صريح */
           if (COUNTABLE[next]) pack[v] = 1;
           else if (COUNTABLE[prev] && !Object.keys(pack).length && parseFloat(v) <= 60) pack[v] = 1;
         }
       });
+      /* V.360: «قلم»/«خرطوشة» مفرد من غير رقم = عبوة واحدة صريحة، فتفرّق
+         عن «5 اقلام»؛ ولو العدد مكتوب («5 اقلام») هو اللي بيتحسب */
+      if (!Object.keys(pack).length &&
+          toks.some(function (t) { return t === 'قلم' || t === 'خرطوشه' || t === 'بالقلم' || t === 'بالخرطوشه'; }))
+        pack['1'] = 1;
       /* V.349: العلامة من brandWordOf (شركة/شكل/رقم في الأول ما يفصلوش) */
       var brand = brandWordOf(name);
+      /* V.360: كلمات القلب بعد العلامة (الكلمة التانية وطالع) — دي هوية
+         خط المنتج لما العلامة قصيرة أو مفيش تركيز («بيبي ناب» غير
+         «بيبي فييت»، «ايزيس نعناع» غير «ايزيس قرفة»). الشركات وكلمات
+         الوصف العامة مش هوية فبتتشال قبل المقارنة. */
+      var brandAt = coreWords.indexOf(brand);
+      var tail = (brandAt >= 0 ? coreWords.slice(brandAt + 1) : coreWords.slice(1))
+        .filter(function (w) { return w.length >= 2 && !TAIL_SKIP[w] && !FORM_WORDS[w]; });
       return {
         coreWords: coreWords.length ? coreWords : (brand ? [brand] : []),
+        brand: brand, tail: tail,
+        tailForms: tail.map(function (w) {
+          return [w].concat(P.aliasForms(w)).map(function (f) {
+            return { raw: f, sk: P.translitSkeleton(f), soft: P.translitSoft(f), phon: P.translitPhon(f) };
+          });
+        }),
         quals: quals, letters: letters,
         forms: forms, concE: concE, sizeForm: sizeForm, bare: bare,
         pack: pack, stripUnknown: stripUnknown.sort(),
@@ -3655,9 +3683,16 @@
 
     /* بيانات الاسم دالة نقية وبتتكرر في مقارنات كتير جوه السلة — كاش محدود */
     var cache = groupSameName._sideCache || (groupSameName._sideCache = {});
-    if (Object.keys(cache).length > 2000) cache = groupSameName._sideCache = {};
-    var A = cache[aName] || (cache[aName] = sideOf(aName));
-    var B = cache[bName] || (cache[bName] = sideOf(bName));
+    /* V.360: عدّاد بدل Object.keys في كل مقارنة — الفحص على ٢٧ ألف صنف
+       كان بيعدّ مفاتيح الكاش كله مع كل زوج وبيعلّق */
+    if ((groupSameName._sideCacheN || 0) > 30000) {
+      cache = groupSameName._sideCache = {};
+      groupSameName._sideCacheN = 0;
+    }
+    var A = cache[aName];
+    if (!A) { A = cache[aName] = sideOf(aName); groupSameName._sideCacheN = (groupSameName._sideCacheN || 0) + 1; }
+    var B = cache[bName];
+    if (!B) { B = cache[bName] = sideOf(bName); groupSameName._sideCacheN = (groupSameName._sideCacheN || 0) + 1; }
     if (!A.coreWords.length || !B.coreWords.length) return false;
     /* العلامة: أول كلمة في القلب، بتسامح الكتابة واللغة (كتافلام/كاتافلام/Cataflam) */
     var brandHit = false;
@@ -3702,7 +3737,7 @@
            شكل موضعي حجم أنبوبة، تركيز الكريم الحقيقي نسبة % أو مجم صغير. */
         if (!e.denom && e.u === 'g' && e.v >= 100) isSize = true;
         else if (!e.denom && e.u === 'mg' && e.v >= 10 && pairSizeForm &&
-            ['cream', 'oint', 'gel', 'soap', 'paste', 'eff', 'shampoo', 'lotion', 'spray', 'wash', 'mouthwash'].some(function (f) {
+            ['cream', 'oint', 'gel', 'soap', 'paste', 'eff', 'shampoo', 'lotion', 'spray', 'wash', 'mouthwash', 'serum', 'balm', 'roll', 'balsam', 'oil'].some(function (f) {
               return A.forms.indexOf(f) >= 0 || B.forms.indexOf(f) >= 0;
             })) { size.push(String(e.v) + 'g'); return; }
         if (!isSize && pairSizeForm && !e.denom && (e.u === 'g' || e.u === 'ml')) {
@@ -3715,7 +3750,7 @@
           var strengthG = e.u === 'g' && e.v <= 2 && hasDenomMl && syrSol;
           /* V.349: الجرام حجم أنبوبة في كريم/مرهم/جل/بودرة بس — في فيال/امبول
              «1 جم» كمية الدوا نفسها (تركيز)، وحجمهم بالمل بس */
-          var gSizeForm = ['cream', 'oint', 'gel', 'powder', 'soap', 'eff', 'shampoo', 'lotion', 'spray', 'wash', 'mouthwash', 'paste'].some(function (f) {  /* V.357 */
+          var gSizeForm = ['cream', 'oint', 'gel', 'powder', 'soap', 'eff', 'shampoo', 'lotion', 'spray', 'wash', 'mouthwash', 'paste', 'serum', 'balm', 'roll', 'balsam', 'oil'].some(function (f) {  /* V.357 */
             return A.forms.indexOf(f) >= 0 || B.forms.indexOf(f) >= 0;
           });
           if (!denomLike && !strengthG) {
@@ -3735,6 +3770,32 @@
       return { trueC: uniqSort(trueC), size: uniqSort(size) };
     }
     var ca = splitConc(A), cb = splitConc(B);
+    /* V.360: الكلمة التانية جزء من العلامة لما العلامة قصيرة (٣ حروف أو
+       أقل: بي/باي/ثري/سي/فور/ابي) أو مفيش تركيز حقيقي مذكور في طرف
+       («بيبي ناب كريم» غير «بيبي فييت كريم»، «ايزيس نعناع» غير «ايزيس
+       قرفة»، «ثري زد» غير «ثري وان»). بنقارن كلمات القلب بعد العلامة
+       كلمة كلمة بتسامح الكتابة، وكلمة هوية زيادة في طرف واحد بس تفصل
+       برضه — عند الشك نفصل أحسن من ما ندمج، والصف بيظهر معلّم
+       «ممكن يكون نفس الصنف» بدل اختيار صامت. */
+    var shortBrand = (A.brand && A.brand.length <= 3) || (B.brand && B.brand.length <= 3);
+    if (shortBrand || !ca.trueC.length || !cb.trueC.length) {
+      var tailLen = Math.max(A.tail.length, B.tail.length);
+      for (var ti2 = 0; ti2 < tailLen; ti2++) {
+        var wa = A.tail[ti2], wb = B.tail[ti2];
+        if (!wa || !wb) return false;
+        if (wa === wb) continue;
+        var tailHit = A.tailForms[ti2].some(function (f) {
+          return wordMatches(f, B.tailForms[ti2][0]);
+        }) || B.tailForms[ti2].some(function (f) {
+          return wordMatches(f, A.tailForms[ti2][0]);
+        });
+        if (!tailHit) return false;
+      }
+    }
+    /* V.360: عدد عبوة صريح مذكور في الطرفين ومختلف يفرّق دايمًا، حتى
+       لو مفيش تركيز («قلم» عبوة واحدة قصاد «5 اقلام») */
+    var packA = Object.keys(A.pack), packB = Object.keys(B.pack);
+    if (packA.length && packB.length && packA.join('+') !== packB.join('+')) return false;
     /* الحجم مذكور في الطرفين ومختلف = عبوتين مختلفتين السعر (15 جم غير 30 جم،
        زجاجة 100 مل غير 200 مل). الناقص في طرف يتجمع زي عدد العبوة. */
     if (ca.size.length && cb.size.length && ca.size.join('+') !== cb.size.join('+')) return false;
@@ -3810,7 +3871,7 @@
     var a = P.attrsOf(name);
     if (!a.conc) return '';
     var sizeForm = (a.forms || []).some(function (f) {
-      return ['cream', 'oint', 'gel', 'syr', 'drop', 'sol', 'spray', 'lotion', 'shampoo', 'amp', 'vial', 'wash', 'mouthwash', 'powder', 'soap', 'eff', 'paste'].indexOf(f) >= 0;  /* V.357 */
+      return ['cream', 'oint', 'gel', 'syr', 'drop', 'sol', 'spray', 'lotion', 'shampoo', 'amp', 'vial', 'wash', 'mouthwash', 'powder', 'soap', 'eff', 'paste', 'serum', 'balm', 'roll', 'balsam', 'oil'].indexOf(f) >= 0;  /* V.357 */
     });
     var parts = String(a.conc).split('/').map(function (x) {
       var m = String(x).match(/^([0-9]+(?:\.[0-9]+)?)(mg|mcg|g|ml|iu|%)$/);
@@ -3891,6 +3952,10 @@
       function tryUnion(x, y) {
         var rx = find(x), ry = find(y);
         if (rx === ry) return false;
+        /* V.360: حد الدمج بالتسلسل — العضو الجديد بيتقارن بقلب العنقود
+           وبكل أعضائه، مش بأي عضو واحد يعدّيه (أ=ب وب=ج ما تخليش أ=ج
+           لو أ وج مش نفس الصنف). الدمج الصارم والدمج التركيز الناقص
+           الاتنين بيشترطوا توافق كل الأزواج عبر العنقودين. */
         for (var a = 0; a < members[rx].length; a++)
           for (var b = 0; b < members[ry].length; b++)
             if (!samePair(members[rx][a], members[ry][b], false)) return false;
@@ -3956,6 +4021,16 @@
       clusters.forEach(function (cl) { out.push(cl); });
       });
     });
+    /* V.360: حارس السعر — عنقود فرق سعر قائمته أكتر من ٣ أضعاف مش
+       مجموعة واثقة (دمج مشكوك أو عبوات الشيت مش موضحها): بيتعلّم
+       ومش بيتحسب في «الأعلى خصم» الأخضر، وبيظهر في فحص الشيتات. */
+    out.forEach(function (cl) {
+      var ps = cl.items.map(function (it) { return it.price; })
+        .filter(function (v) { return typeof v === 'number' && v > 0; });
+      cl.priceSpread = ps.length > 1
+        ? Math.max.apply(null, ps) / Math.min.apply(null, ps) : 1;
+      cl.confident = cl.priceSpread <= 3;
+    });
     return out;
   }
 
@@ -4006,6 +4081,17 @@
         .filter(function (v) { return typeof v === 'number' && v > 0; });
       var priceRatio = rowPrices.length > 1
         ? Math.max.apply(null, rowPrices) / Math.min.apply(null, rowPrices) : 1;
+      /* V.360: حارس السعر في الفحص — صف فرق سعر قائمته أكتر من ٣ أضعاف
+         دمج مشكوك أو عبوة مش موضحة، يتعلم بدل ما يعدي ساكت */
+      if (cl.priceSpread > 3) {
+        var repS = row[0] || cl.items[0];
+        findings.push({
+          kind: 'spread', wid: repS.wid, whName: whName[repS.wid] || '',
+          name: repS.name, itemId: repS.id,
+          reason: 'فرق سعر القائمة جوه الصف ' + (Math.round(cl.priceSpread * 10) / 10) +
+            ' أضعاف — ممكن دمج غلط أو عبوة مختلفة، راجعه'
+        });
+      }
       if (priceRatio > 1.5) return;
       var rowDiscs = row.map(function (it) { return it.discount; })
         .filter(function (v) { return typeof v === 'number'; })
@@ -4088,7 +4174,7 @@
         }
       }
     });
-    var counts = { suspect: 0, far: 0, split: 0, missing: 0, review: 0, total: findings.length };
+    var counts = { suspect: 0, far: 0, split: 0, spread: 0, missing: 0, review: 0, total: findings.length };
     findings.forEach(function (f) { counts[f.kind]++; });
     /* V.352: شيتات ثبت إنها بتقلب الأرقام العشرية — بتتعرض كبطاقة واحدة
        بزرار إصلاح الكل بدل مئات الصفوف المشكوك فيها */
@@ -4926,7 +5012,8 @@
     var groups = {};
     clusterItems(compareItems).forEach(function (cl, ci) {
       var gk = cl.base + '#' + ci;
-      var g = groups[gk] = { key: gk, name: cl.items[0].name, byWh: {} };
+      var g = groups[gk] = { key: gk, name: cl.items[0].name, byWh: {},
+        confident: cl.confident !== false, priceSpread: cl.priceSpread || 1 };  /* V.360 */
       cl.items.forEach(function (it) {
         var cur = g.byWh[it.wid];
         var f = finalPriceOf(it);
@@ -4937,27 +5024,44 @@
 
     var list = Object.keys(groups).map(function (k) { return groups[k]; });
 
-    /* فلتر أمان: لو الأسماء مختلفة والأسعار النهائية بينها أكتر من 3 أضعاف،
-       بنفصلهم صفوف لوحدهم — الغلط في اتجاه «ما تجمعش» أرحم. */
-    var safe = [];
+    /* V.360: عند الشك نفصل ونعلّم، ما ندمجش ساكت. الصف غير الواثق
+       (فرق سعر قائمة أكتر من ٣ أضعاف جوه الصف، أو صف تاني شبهه ما
+       اتجمعش معاه لغموض تركيز/سعر) بيظهر معلّم «ممكن يكون نفس
+       الصنف» ومش بيتحسب في «الأعلى خصم» الأخضر. قبل كده الصف
+       المشكوك كان بيتفصل خانات لوحدها وبيضيع من المقارنة خالص. */
     list.forEach(function (g) {
-      var items = Object.keys(g.byWh).map(function (wid) { return g.byWh[wid]; });
-      var finals = items.map(finalPriceOf).filter(function (f) { return f !== null; });
-      var names = {};
-      items.forEach(function (i) { names[P.normalize(i.name).replace(/ /g, '')] = 1; });
-      var mn = finals.length ? Math.min.apply(null, finals) : 0;
-      var mx = finals.length ? Math.max.apply(null, finals) : 0;
-      if (finals.length > 1 && Object.keys(names).length > 1 && mn > 0 && (mx / mn) > 3) {
-        items.forEach(function (it) {
-          var solo = {};
-          solo[it.wid] = it;
-          safe.push({ key: g.key + ':' + it.id, name: it.name, byWh: solo });
-        });
-        return;
-      }
-      safe.push(g);
+      if (g.confident === false) g.maybeSame = true;
     });
-    list = safe;
+    for (var gi = 0; gi < list.length; gi++) {
+      for (var gj = gi + 1; gj < list.length; gj++) {
+        var ga = list[gi], gb = list[gj];
+        if (ga.key.split('#')[0] !== gb.key.split('#')[0]) continue;
+        var itemsA = Object.keys(ga.byWh).map(function (w) { return ga.byWh[w]; });
+        var itemsB = Object.keys(gb.byWh).map(function (w) { return gb.byWh[w]; });
+        var compat = itemsA.every(function (ia) {
+          return itemsB.every(function (ib) { return groupSameName(ia.name, ib.name, true); });
+        });
+        if (!compat) continue;
+        var concA = {}, concB = {};
+        itemsA.forEach(function (x) { var k = statedConcOf(x.name); if (k) concA[k] = 1; });
+        itemsB.forEach(function (x) { var k = statedConcOf(x.name); if (k) concB[k] = 1; });
+        var ksA = Object.keys(concA), ksB = Object.keys(concB);
+        if (ksA.length && ksB.length && !ksA.some(function (k) { return concB[k]; })) continue;
+        function medP(items) {
+          var p = items.map(function (x) { return x.price; })
+            .filter(function (v) { return typeof v === 'number' && v > 0; })
+            .sort(function (x, y) { return x - y; });
+          return p.length ? p[Math.floor(p.length / 2)] : null;
+        }
+        var ma2 = medP(itemsA), mb2 = medP(itemsB);
+        var shared = itemsA.some(function (x) {
+          return x.price && itemsB.some(function (y) { return y.price === x.price; });
+        });
+        if (ma2 && mb2 && Math.max(ma2, mb2) / Math.min(ma2, mb2) > 1.3 && !shared) continue;
+        ga.maybeSame = true; gb.maybeSame = true;
+        ga.confident = false; gb.confident = false;
+      }
+    }
 
     list.forEach(function (g) {
       g.whCount = Object.keys(g.byWh).length;
@@ -5018,6 +5122,7 @@
     /* أعلى نسبة خصم في كل عمود (على كل النتايج، مش الصفحة المعروضة بس) */
     var topDiscount = {};
     list.forEach(function (g) {
+      if (g.confident === false) return;   /* V.360: غير الواثق بره «الأعلى خصم» */
       Object.keys(g.byWh).forEach(function (wid) {
         var it = g.byWh[wid];
         if (!sizeKnown(it)) return;
@@ -5226,6 +5331,7 @@
         var wid = b.getAttribute('data-copytop');
         var best = null;
         state.compare.groups.forEach(function (g) {
+          if (g.confident === false) return;   /* V.360 */
           var it = g.byWh[wid];
           if (!it || typeof it.discount !== 'number') return;
           if (!sizeKnown(it)) return; /* V.318 */
@@ -5396,13 +5502,15 @@
         }));
         var flagsByWid = {};
         allCols.forEach(function (wid, ci) { flagsByWid[wid] = rowFlags[ci]; });
-        allCols.forEach(function (wid) {
+        if (g.confident !== false) allCols.forEach(function (wid) {
+          /* V.360: الأخضر «الأعلى خصم» جوه المجموعات الواثقة بس */
           var it0 = g.byWh[wid];
           if (!it0 || typeof it0.discount !== 'number' || numAmbiguousOf(it0)) return;
           if (rowMax === null || it0.discount > rowMax) rowMax = it0.discount;
         });
         rowNo++;
-        var label = compareRowLabelHtml(card.name, g.variantLabel, rowNo);
+        var label = compareRowLabelHtml(card.name, g.variantLabel, rowNo) +
+          (g.maybeSame ? '<div class="mx-flag mx-flag-disc">ممكن يكون نفس الصنف — راجعه</div>' : '');  /* V.360 */
         html += '<tr><td class="mx-label">' + label + '</td>';
         mainCols.forEach(function (wid) { html += cellHtml(g, wid, rowMax, flagsByWid[wid]); });
         html += extraCellHtml(g, rowMax, flagsByWid);
