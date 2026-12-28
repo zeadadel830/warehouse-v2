@@ -2893,6 +2893,14 @@
       '<div class="scan-actions" style="display:flex;gap:10px;flex-wrap:wrap;margin-top:12px">' +
       '<button class="btn" id="go-audit">افحص الشيتات</button>' +
       '</div></div>' +
+      '<div class="card">' +
+      '<h2 style="margin:0 0 6px">ذاكرة التأكيدات</h2>' +
+      '<p class="sub small">تأكيداتك على أسماء النواقص محفوظة على الجهاز ده بس (' + arNum(Object.keys(memLoad()).length) + ' تأكيد). صدّرها نسخة احتياطية أو استوردها على جهاز تاني.</p>' +
+      '<div class="scan-actions" style="display:flex;gap:10px;flex-wrap:wrap;margin-top:12px">' +
+      '<button class="btn soft" id="mem-export">صدّر الذاكرة</button>' +
+      '<label class="btn soft" for="mem-import-file">استورد الذاكرة</label>' +
+      '<input type="file" id="mem-import-file" accept=".json,application/json" style="display:none" />' +
+      '</div></div>' +
       (owner ? '<div class="card">' +
         '<h2 style="margin:0 0 6px">عملائي</h2>' +
         '<p class="sub small">التراخيص والأكواد ومين مفعّل ومين لأ.</p>' +
@@ -2909,6 +2917,34 @@
     if (ga) ga.addEventListener('click', function () {
       if (window.WHSync && window.WHSync.openAdmin) window.WHSync.openAdmin();
       else toast('لوحة العملاء للمالك بس', true);
+    });
+    var memExp = document.getElementById('mem-export');
+    if (memExp) memExp.addEventListener('click', function () {
+      var payload = memExportOf(memLoad(), APP_EDITS);
+      var blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+      var a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'warehouse-name-memory.json';
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 500);
+      toast('اتصدّرت الذاكرة (' + arNum(payload.records.length) + ' تأكيد)');
+    });
+    var memImp = document.getElementById('mem-import-file');
+    if (memImp) memImp.addEventListener('change', function () {
+      var f = memImp.files && memImp.files[0];
+      if (!f) return;
+      f.text().then(function (txt) {
+        var parsed = null;
+        try { parsed = memImportParse(JSON.parse(txt)); } catch (e) { parsed = null; }
+        if (!parsed) { toast('الملف ده مش نسخة ذاكرة صالحة', true); return; }
+        var memory = memLoad();
+        var n = 0;
+        Object.keys(parsed).forEach(function (k) { memory[k] = parsed[k]; n++; });
+        memSaveAll(memory);
+        toast('استوردنا ' + arNum(n) + ' تأكيد في ذاكرتك');
+        renderSettings();
+      }).catch(function () { toast('مش قادر أقرا الملف', true); });
     });
     mountAppInfo();
   }
@@ -6942,6 +6978,109 @@
     });
   }
 
+  /* ===== مرحلة (ب): ذاكرة كل صيدلية على الجهاز =====
+     تأكيد يدوي لاسم مقروء (إنجليزي غالبًا) بصنف من الشيتات، بيتحفظ
+     بالاسم الكامل بتركيزه وشكله على الجهاز بس (localStorage)، وبيتطبق
+     في الرفعات الجاية بشارة «طابق من ذاكرتك» وتراجع بلمسة.
+     لو سعر الصنف أو عبوته اتغيّرت عن وقت التأكيد، بنسأل تاني.
+     القاموس المشترك بين الصيدليات مش متنفذ — خطة مكتوبة بس
+     (docs/memory-shared-dictionary-plan.md): عتبة 3 صيادلة + مراجعة المالك.
+     مصمم يتركب فوق مرحلة (أ) لما تنزل: الذاكرة بتشتغل قبل المطابقة
+     الحالية وبعدها، ومش معتمدة على تصنيف كلمات الوصف. */
+  var MEM_KEY = 'wh_name_memory:v1';
+  var MEM_VER = 1;
+  function memKeyOf(raw) {
+    /* الاسم الكامل بتركيزه وشكله: «CATAFLAM 50MG 20 TAB» غير 25MG */
+    return P.normalize(P.canonName(String(raw || ''))).replace(/\s+/g, ' ').trim();
+  }
+  function memPackNums(name) {
+    return (P.normalize(P.canonName(String(name || ''))).match(/[0-9]+(?:[.][0-9]+)?/g) || [])
+      .map(Number).sort(function (a, b) { return a - b; });
+  }
+  function memRecordOf(raw, item) {
+    if (!raw || !item || !item.name) return null;
+    return {
+      key: memKeyOf(raw), raw: String(raw), itemName: item.name,
+      itemNorm: P.normalize(P.canonName(item.name)),
+      groupKey: groupKeyOf(item),
+      price: (item.price === undefined ? null : item.price),
+      packNums: memPackNums(item.name),
+      ts: Date.now(), ver: MEM_VER
+    };
+  }
+  /* حكم الذاكرة على مرشحين حاليين [{name, price, groupKey}]:
+     apply = طبّق، ask = اسأل تاني (سعر/عبوة اتغيّرت أو الصنف اختفى)، none = مفيش تأكيد */
+  function memVerdict(memory, raw, candidates) {
+    var rec = memory && memory[memKeyOf(raw)];
+    if (!rec) return { status: 'none', record: null };
+    var cands = (candidates || []).filter(function (c) {
+      return c && (c.groupKey === rec.groupKey ||
+        P.normalize(P.canonName(c.name || '')) === rec.itemNorm);
+    });
+    if (!cands.length) return { status: 'ask', why: 'gone', record: rec };
+    var packOk = cands.some(function (c) {
+      return JSON.stringify(memPackNums(c.name)) === JSON.stringify(rec.packNums || []);
+    });
+    if (!packOk) return { status: 'ask', why: 'pack', record: rec, candidate: cands[0] };
+    if (rec.price !== null && rec.price !== undefined) {
+      var priceOk = cands.some(function (c) {
+        return c.price !== null && c.price !== undefined &&
+          Math.abs(Number(c.price) - Number(rec.price)) < 0.005;
+      });
+      if (!priceOk) return { status: 'ask', why: 'price', record: rec, candidate: cands[0] };
+    }
+    return { status: 'apply', record: rec, candidate: cands[0] };
+  }
+  function memExportOf(memory, appEdits) {
+    return {
+      kind: 'warehouse-name-memory', ver: MEM_VER,
+      exportedAt: new Date().toISOString(), appEdits: appEdits || null,
+      records: Object.keys(memory || {}).map(function (k) { return memory[k]; })
+    };
+  }
+  function memImportParse(obj) {
+    if (!obj || obj.kind !== 'warehouse-name-memory' || !Array.isArray(obj.records)) return null;
+    var out = {}, n = 0;
+    obj.records.forEach(function (r) {
+      if (!r || !r.key || !r.itemName) return;
+      out[r.key] = {
+        key: r.key, raw: String(r.raw || r.key), itemName: String(r.itemName),
+        itemNorm: String(r.itemNorm || ''), groupKey: String(r.groupKey || ''),
+        price: (r.price === undefined ? null : r.price),
+        packNums: Array.isArray(r.packNums) ? r.packNums.map(Number) : memPackNums(r.itemName),
+        ts: r.ts || Date.now(), ver: MEM_VER
+      };
+      n++;
+    });
+    return n ? out : null;
+  }
+  function memLoad() {
+    try {
+      var o = JSON.parse(localStorage.getItem(MEM_KEY) || '{}');
+      return (o && typeof o === 'object' && !Array.isArray(o)) ? o : {};
+    } catch (e) { return {}; }
+  }
+  function memSaveAll(memory) {
+    try { localStorage.setItem(MEM_KEY, JSON.stringify(memory || {})); return true; }
+    catch (e) { return false; }
+  }
+  function memConfirm(raw, item) {
+    var rec = memRecordOf(raw, item);
+    if (!rec || !rec.key) return null;
+    var memory = memLoad();
+    memory[rec.key] = rec;
+    memSaveAll(memory);
+    return rec;
+  }
+  function memUndo(raw) {
+    var memory = memLoad();
+    var k = memKeyOf(raw);
+    if (!memory[k]) return false;
+    delete memory[k];
+    memSaveAll(memory);
+    return true;
+  }
+
   /* مطابقة كل اسم مقروء مع أقرب صنف في الشيتات + أسعاره في كل مخزن */
   function matchScannedNames(names) {
     return loadSearchCorpus().then(function (corpus) {
@@ -6950,7 +7089,18 @@
         var saved = list.filter(function (w) { return w.status !== 'draft' && !w.__broken; });
         var whById = {};
         saved.forEach(function (w) { whById[w.id] = w; });
+        var memory = memLoad();
         var work = names.map(function (n) {
+          /* مرحلة (ب): ذاكرة الصيدلية الأول — تأكيد سابق بالاسم الكامل */
+          var memRec = memory[memKeyOf(n)] || null;
+          var memIds = [];
+          if (memRec) {
+            for (var mi = 0; mi < corpus.length; mi++) {
+              var mc = corpus[mi];
+              if (groupKeyOf({ name: mc.raw }) === memRec.groupKey ||
+                  P.normalize(P.canonName(mc.raw)) === memRec.itemNorm) memIds.push(mc.id);
+            }
+          }
           /* اسم لاتيني من صورة الطلبية ضد شيتات عربية → جسر التهجئة */
           var br = brHasArabic(n) ? null : bridgeLookup(corpus, n);
           var q = P.normalize(P.canonName(n));
@@ -6989,10 +7139,11 @@
             if (sc > 0) scored.push({ id: it.id, sc: sc });
           }
           scored.sort(function (x, y) { return (y.sc - x.sc) || (x.id < y.id ? -1 : (x.id > y.id ? 1 : 0)); });
-          return { raw: n, ids: scored.slice(0, 40), best: scored[0] || null, br: br };
+          return { raw: n, ids: scored.slice(0, 40), best: scored[0] || null, br: br, memRec: memRec, memIds: memIds };
         });
         var allIds = [];
         work.forEach(function (w) {
+          if (w.memIds) w.memIds.forEach(function (id) { if (allIds.indexOf(id) === -1) allIds.push(id); });
           if (w.br && w.br.ids) w.br.ids.forEach(function (id) { if (allIds.indexOf(id) === -1) allIds.push(id); });
           w.ids.forEach(function (x) { if (allIds.indexOf(x.id) === -1) allIds.push(x.id); });
         });
@@ -7000,6 +7151,39 @@
           var byId = {};
           items.forEach(function (it) { byId[it.id] = it; });
           var rows = work.map(function (w) {
+            /* مرحلة (ب): تأكيد من ذاكرة الصيدلية — يطبق بشارة، أو يسأل تاني لو السعر/العبوة اتغيّرت */
+            if (w.memRec) {
+              var memCands = (w.memIds || []).map(function (id) { return byId[id]; })
+                .filter(function (it) { return it && whById[it.wid]; })
+                .map(function (it) { return { name: it.name, price: it.price, groupKey: groupKeyOf(it), it: it }; });
+              var verdict = memVerdict(memory, w.raw, memCands);
+              if (verdict.status === 'apply' || verdict.candidate) {
+                var pickedM = (verdict.candidate && verdict.candidate.it) || null;
+                var cellsM = [], seenM = {};
+                memCands.forEach(function (c) {
+                  var itM = c.it, fM = finalPriceOf(itM);
+                  if (!seenM[itM.wid]) {
+                    seenM[itM.wid] = cellsM.length + 1;
+                    cellsM.push({ wid: itM.wid, wh: whById[itM.wid].name, name: itM.name, final: fM, price: itM.price, disc: itM.discount });
+                  } else {
+                    var curM = cellsM[seenM[itM.wid] - 1];
+                    if (fM !== null && (curM.final === null || fM < curM.final)) { curM.final = fM; curM.price = itM.price; curM.disc = itM.discount; curM.name = itM.name; }
+                  }
+                });
+                cellsM.sort(function (x, y) {
+                  if (x.final === null) return 1;
+                  if (y.final === null) return -1;
+                  return x.final - y.final;
+                });
+                return { raw: w.raw, key: P.normalize(w.raw) || w.raw, item: pickedM, score: 950,
+                  cells: cellsM, review: verdict.status !== 'apply',
+                  fromMemory: verdict.status === 'apply',
+                  memoryAsk: verdict.status === 'ask',
+                  why: verdict.status === 'ask' ? 'memory-changed' : '' };
+              }
+              return { raw: w.raw, key: P.normalize(w.raw) || w.raw, item: null, score: 0, cells: [],
+                review: true, memoryAsk: true, why: 'memory-changed' };
+            }
             /* مسار الجسر (اسم لاتيني ↔ اسم عربي في الشيتات) */
             if (w.br) {
               var picked = null, cells2 = [], seenWh = {};
@@ -7407,7 +7591,10 @@
       }).join('');
       return '<div class="scan-row" data-row="' + key + '">' +
         '<div class="scan-raw">' + esc(r.raw) + '</div>' +
-        '<div class="scan-match">' + (r.review ? (r.why === 'dose' ? 'محتاج تأكيد الجرعة: ' : (r.why === 'form' ? 'محتاج تأكيد الشكل: ' : 'اقتراح (مش مؤكد): ')) : '') + esc(P.canonName(r.item.name)) + '</div>' +
+        '<div class="scan-match">' + (r.fromMemory ? '<span class="mem-badge">طابق من ذاكرتك</span> ' :
+          (r.memoryAsk ? 'اتغيّر عن تأكيدك اللي فات — راجعه: ' :
+          (r.review ? (r.why === 'dose' ? 'محتاج تأكيد الجرعة: ' : (r.why === 'form' ? 'محتاج تأكيد الشكل: ' : 'اقتراح (مش مؤكد): ')) : ''))) + esc(P.canonName(r.item.name)) + '</div>' +
+        ((r.fromMemory || r.memoryAsk) ? '<button class="mx-copy" data-mem-undo="' + key + '">تراجع عن التأكيد</button>' : '') +
         '<div class="scan-prices">' + prices + '</div>' +
         '<button class="mx-copy" data-copy-scan="' + r.item.id + '">نسخ الصنف</button>' + btns +
         '</div>';
@@ -7429,7 +7616,7 @@
     if (okAllBtn) {
       okAllBtn.addEventListener('click', function () {
         var n = 0;
-        rows.forEach(function (r) { if (!r.review && !r.done) { r.done = 'ok'; r.confirmed = true; n++; } });
+        rows.forEach(function (r) { if (!r.review && !r.done) { r.done = 'ok'; r.confirmed = true; if (r.item) memConfirm(r.raw, r.item); n++; } });
         go('order-scan');
         if (!n) { toast('مفيش أصناف مطابقة عشان تتضاف'); return; }
         var left = rows.filter(function (r) { return r.review && !r.done; }).length;
@@ -7444,6 +7631,8 @@
         row.done = 'ok';
         row.review = false;
         row.confirmed = true;
+        /* مرحلة (ب): التأكيد يتحفظ في ذاكرة الصيدلية بالاسم الكامل */
+        if (row.item) memConfirm(row.raw, row.item);
         go('order-scan');
         toast('تمت إضافة ' + P.canonName((row.item && row.item.name) || row.raw));
       });
@@ -7457,6 +7646,21 @@
         var left = rows.filter(function (x) { return !x.done; }).length;
         go('order-scan');
         toast('اتشال من الطلبية · فاضل ' + fmtInt(left));
+      });
+    });
+    main.querySelectorAll('[data-mem-undo]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var k = b.getAttribute('data-mem-undo');
+        var row = rows.filter(function (x) { return String(x.key || x.raw) === k; })[0];
+        if (!row) return;
+        /* تراجع بلمسة: التأكيد يتمسح والصف يرجع اقتراح محتاج مراجعة */
+        memUndo(row.raw);
+        row.fromMemory = false;
+        row.memoryAsk = false;
+        row.review = true;
+        row.why = '';
+        go('order-scan');
+        toast('اتلغى التأكيد من ذاكرتك');
       });
     });
     main.querySelectorAll('[data-copy-scan]').forEach(function (b) {
