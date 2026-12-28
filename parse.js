@@ -41,11 +41,17 @@
       out.push(k);
     }
     (names || []).forEach(function (n) {
-      var norm = normalize(n);
+      /* V.361: علامة السعر (س ج/س ق) مش جزء من مفتاح البحث،
+         والاسم المعروض يفضل زي الشيت بالحرف */
+      var norm = normalize(stripPriceMark(n));
       if (!norm) return;
       add(norm);
       add(norm.replace(/ /g, ''));
-      norm.split(' ').forEach(add);
+      norm.split(' ').forEach(function (w) {
+        add(w);
+        /* V.361: مفتاح بديل لا/الـ («لاسيكس» تتلاقى بـ«السيكس» والعكس) */
+        aliasForms(w).forEach(add);
+      });
     });
     return out;
   }
@@ -990,8 +996,11 @@
         row.rawPrice = pv.raw || null;   /* V.358 */
         row.rawDisc = dv.raw || null;
         /* V.338: مكان الصف على الصفحة — عشان نقص صورته في شاشة المراجعة */
+        /* V.361: قصاصة المراجعة للبلوك بتاع الصف بس — اسم الصنف وخانتي
+           سعره وخصمه، مش كل أرقام السطر من البلوكات اللي جنبه */
         var xs = nz.map(function (c) { return c.x; });
-        clusters.forEach(function (cl) { xs.push(cl.x); });
+        if (pv.x !== null && pv.x !== undefined) xs.push(pv.x);
+        if (dv.x !== null && dv.x !== undefined) xs.push(dv.x);
         row.cellX = { price: pv.x, disc: dv.x };   /* V.339: مكان الخانة لقراءتها من الصفحة */
         row.bbox = {
           x0: Math.min.apply(null, xs) - 6,
@@ -1292,6 +1301,48 @@
   var PHONE_RE = /[0-9]{7,}/;
   var DATE_WORD = /(السبت|الاحد|الأحد|الاثنين|الإثنين|الثلاثاء|الاربعاء|الأربعاء|الخميس|الجمعة|يناير|فبراير|مارس|ابريل|أبريل|مايو|يونيو|يوليو|اغسطس|أغسطس|سبتمبر|اكتوبر|أكتوبر|نوفمبر|ديسمبر)/;
 
+  /* V.361: علامة السعر في اسم الصنف — «س ج» سعر جديد و«س ق» سعر قديم،
+     بصيغ كتابة الشيتات (س ج / س.ج / س-ج / س/ج / س/ ج ونفسها للقاف).
+     «سج» ملزوقة مش علامة. العلامة بتتشال من مفتاح المطابقة والبحث بس،
+     والاسم المعروض يفضل زي ما الشيت كتبه بالحرف. */
+  var PRICE_MARK_RE = /(^|[\s\-\u2013\u2014()\[\]\/.:])(?:س\s*[.\-\/]\s*([جق])|س\s+([جق]))(?=$|[\s\-\u2013\u2014()\[\].,\u060C:;\/])/g;
+  function priceMarkOf(name) {
+    var n = String(name || '');
+    var mark = '';
+    var m;
+    PRICE_MARK_RE.lastIndex = 0;
+    while ((m = PRICE_MARK_RE.exec(n)) !== null) {
+      mark = (m[2] || m[3]) === 'ج' ? 'new' : 'old';
+    }
+    return mark;
+  }
+  function stripPriceMark(name) {
+    var n = String(name === null || name === undefined ? '' : name);
+    if (!priceMarkOf(n)) return n;
+    PRICE_MARK_RE.lastIndex = 0;
+    return n.replace(PRICE_MARK_RE, '$1')
+      .replace(/\s+/g, ' ')
+      .replace(/^[\s\-\u2013\u2014\/]+|[\s\-\u2013\u2014\/]+$/g, '')
+      .trim();
+  }
+
+  /* V.361: تصنيف السطر المتجاهل لعرضه في «اعرضهم» — شركة/تليفون/
+     مواعيد/طابع زمني/شظية اسم/غيره */
+  function ignoredCategoryOf(name, why) {
+    var n = String(name || '');
+    if (/مواعيد/.test(n)) return 'مواعيد';
+    if (/تليفون|تليفونات|فاكس|موبايل|واتس|هاتف/.test(n) ||
+        /[0-9]{7,}/.test(n)) return 'تليفون';
+    if (/[0-9]{1,2}\s*:\s*[0-9]{2}/.test(n) ||
+        /[0-9]{1,2}\s*\/\s*[0-9]{1,2}\s*\/\s*[0-9]{2,4}/.test(n) ||
+        (DATE_WORD.test(n) && /[0-9]/.test(n))) return 'طابع زمني';
+    if (/شركة|شركه|سوفت|company|soft/i.test(n)) return 'شركة';
+    if (why === 'اسم قصير أو مقطوع' || why === 'مش اسم صنف' ||
+        why === 'كلمة شكل بس' || why === 'أرقام بس' || why === 'اسم فاضي')
+      return 'شظية اسم';
+    return 'غيره';
+  }
+
   /* بيرجع سبب الاستبعاد أو '' لو الصف صنف حقيقي */
   function junkReason(name, price, discount) {
     var n = String(name || '').trim();
@@ -1299,6 +1350,9 @@
     n = n.replace(/[\u0660-\u0669]/g, function (d) { return String(d.charCodeAt(0) - 0x0660); })
          .replace(/[\u06F0-\u06F9]/g, function (d) { return String(d.charCodeAt(0) - 0x06F0); });
     if (!n) return 'اسم فاضي';
+    /* V.361: «صنف جديد» لوحدها علامة شيت مش اسم صنف — شظية تتجاهل
+       حتى لو معاها سعر وخصم، وتظهر في «اعرضهم» للاسترجاع */
+    if (/^(صنف\s+)?جد[ي\u06CC]د$/.test(n) || n === 'صنف') return 'مش اسم صنف';
     /* V.306: اسم من حرف أو حرفين = جزء صف اتقطع، مش صنف (زي «ي» و«# قرص») */
     var lettersOnly = n.replace(/[^\p{L}]/gu, '');
     if (lettersOnly.length < 3 && /^[^\p{L}]*[\p{L}]{0,2}[^\p{L}]*$/u.test(n)) return 'اسم قصير أو مقطوع';
@@ -1334,6 +1388,8 @@
       return false;
     }
     var toks = n.replace(/[\s\d.,\/\-+%؟?()]+/g, ' ').trim().split(' ').filter(Boolean);
+    /* V.361: وحدة وأرقام بس («جم 60») شظية سطر مش اسم صنف */
+    if (toks.length && toks.every(function (w) { return UNITW.test(w); })) return 'مش اسم صنف';
     if (toks.length && toks.every(function (w) { return nearFormWord(w) || UNITW.test(w); })) return 'كلمة شكل بس';
     /* V.315: اسم مكوّن من وحدات وأرقام بس (زي «جم 60») = جزء سطر، مش صنف */
     var bare = n.replace(/(مجم|ملجم|مج|جم|مل|mg|ml|gm|g|iu)/gi, '').replace(/[\s\d.,\/\-+%]+/g, '');
@@ -1380,7 +1436,19 @@
       var k = normalize(String(r[0] || ''));
       var why = footerReason(r[0]);
       if (!why && seen[k] && seen[k].n >= Math.max(2, Math.ceil(pageCount * 0.7))) why = 'بيتكرر في كل صفحة';
-      if (why) { r.footer = why; footer.push({ name: r[0], why: why }); return; }
+      if (why) {
+        r.footer = why;
+        /* V.361: السطر المتجاهل بيتحفظ ببياناته (سعر/خصم/مكان القصاصة)
+           عشان «اعرضهم» يعرضه ويقدر يرجّعه صنف مراجعة */
+        footer.push({
+          name: r[0], why: why,
+          discount: (r[1] === undefined ? null : r[1]),
+          price: (r[2] === undefined ? null : r[2]),
+          pg: r.page || null, bbox: r.bbox || null, cellX: r.cellX || null,
+          category: ignoredCategoryOf(r[0], why)
+        });
+        return;
+      }
       out.push(r);   /* من غير سعر/خصم بس شكله اسم دوا → يفضل مراجعة */
     });
     return { rows: out, footer: footer };
@@ -1470,7 +1538,7 @@
             var idxOf = new Map();
             (items || []).forEach(function (it, i) { idxOf.set(it, i); });
             var pi = 0;
-            var SCALE = 1.4;   /* V.353: قصاصات المراجعة أخف وأسرع */
+            var SCALE = 2.4;   /* V.361: قصاصة مكبّرة للبلوك بتاع الصف بس، بعرض الشاشة */
             function next() {
               if (pi >= pages.length) return Promise.resolve();
               var pno = pages[pi++];
@@ -1733,19 +1801,25 @@
     var out = [];
     if (ALIAS_AR2EN[w]) out.push(ALIAS_AR2EN[w]);
     if (ALIAS_EN2AR[w]) out.push(ALIAS_EN2AR[w]);
+    /* V.361: مفتاح بديل لا/الـ — شيت يكتب «لاسيكس» وشيت تاني «السيكس»
+       لنفس الصنف، فالمفتاح البديل بيبدّل البادئة بس والاسم المعروض ثابت */
+    if (/^[\u0600-\u06FF]+$/.test(w) && w.length >= 5) {
+      if (w.indexOf('لا') === 0 && w.length - 2 >= 3) out.push('ال' + w.slice(2));
+      else if (w.indexOf('ال') === 0 && w.length - 2 >= 3) out.push('لا' + w.slice(2));
+    }
     return out;
   }
 
   /* مفتاح عربي: «بروفين 1 جم أقراص» → «بروفين1جماقراص» */
   function arKeyOf(name) {
-    var p = langParts(name);
+    var p = langParts(stripPriceMark(name));   /* V.361: العلامة بره المفتاح */
     if (!AR_RANGE.test(p.ar)) return '';
     return normalize(p.ar).replace(/ /g, '');
   }
 
   /* مفتاح لاتيني: «Brufen 1g Tab» → «brufen1gtab» */
   function enKeyOf(name) {
-    var p = langParts(name);
+    var p = langParts(stripPriceMark(name));   /* V.361: العلامة بره المفتاح */
     if (!LAT_RANGE.test(p.en)) return '';
     return normalize(p.en).replace(/ /g, '');
   }
@@ -1894,7 +1968,7 @@
   /* بصمة الصنف: العلامة + الشكل + كل الأرقام.
      الشكل لازم يكون واحد واضح، وإلا بيرجع فاضي (يعني ممنوع الدمج بالبصمة). */
   function signatureOf(name) {
-    var norm = normalize(canonName(name));
+    var norm = normalize(canonName(stripPriceMark(name)));   /* V.361 */
     if (!norm) return { core: '', brand: '', form: '', nums: '', forms: [] };
     var tokens = norm.split(' ').filter(function (t) { return t.length > 0; });
     // «قلب الاسم» = كل الكلمات اللي قبل أول رقم أو أول شكل
@@ -1942,7 +2016,7 @@
   function round3(v) { return Math.round(v * 1000) / 1000; }
 
   function attrsOf(name) {
-    var raw = canonName(name);
+    var raw = canonName(stripPriceMark(name));   /* V.361: العلامة بره المطابقة */
     /* V.343: النقطة العشرية («50.0 مجم») كانت بتتمسح في normalize فيتقرا التركيز 0 */
     var norm = normalize(raw.replace(/([0-9])\.([0-9])/g, '$1ع$2'))
       .replace(/([0-9])ع([0-9])/g, '$1.$2');
@@ -2045,7 +2119,7 @@
 
   /* V.338: هيكل الحروف — بيشيل حروف العلة والتكرار عشان البحث يسامح «ابكسدون» و«ابيكسيدون» */
   function skeletonOf(s) {
-    var t = normalize(s).replace(/[^\p{L}\s]/gu, ' ');
+    var t = normalize(stripPriceMark(s)).replace(/[^\p{L}\s]/gu, ' ');   /* V.361 */
     var out = [];
     t.split(/\s+/).forEach(function (w) {
       if (!w) return;
@@ -2089,6 +2163,9 @@
     renderCrops: renderCrops,
     renderCells: renderCells,
     junkReason: junkReason,
+    priceMarkOf: priceMarkOf,
+    stripPriceMark: stripPriceMark,
+    ignoredCategoryOf: ignoredCategoryOf,
     dropJunkItems: dropJunkItems,
     pdfGlyphRows: pdfGlyphRows,
     aliasForms: aliasForms,
