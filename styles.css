@@ -889,3 +889,6 @@ html.dark .sheet-close { background: #1d2a26; color: #e7efec; }
 html.dark .diag-box, html.dark .sheet-detail { background: #101614; border-color: #26332f; color: #c9d6d0; }
 html.dark .footer-note { background: #241d12; border-color: #3a3120; color: #e7efec; }
 html.dark .foot-line { color: #9fb3ac; border-bottom-color: #26332f; }
+/* مرحلة (ب): شارة ذاكرة الصيدلية */
+.mem-badge { display: inline-block; font-size: 11px; font-weight: 900; background: #e8f7ee; color: #1d6b45; border-radius: 999px; padding: 1px 8px; }
+html.dark .mem-badge { background: #123528; color: #7fd6a8; }
