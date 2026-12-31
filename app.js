@@ -3603,7 +3603,7 @@
      'الحكمه hikma جلاكسو gsk استرازينيكا astrazeneca ميرك merck باير bayer روش roche ' +
      'ابوت abbott ليلي lilly سيديكو cidico النيل ميديزن medizen فارم pharma ' +
      'قرص اقراص تاب كبسول كبسوله كبسولة معلق شراب امبول فيال لبوس نقط قطره كريم مرهم محلول فوار بخاخ بخاخه ' +
-     'جل جيل لوشن لوسيون شامبو غسول مضمضه تحاميل ساشيت بودره مسحوق حقن اكياس كيس سبراي اسبراي صابون معجون ' +
+     'جل جيل لوشن لوسيون شامبو غسول مضمضه تحاميل ساشيت بودره مسحوق حقن اكياس كيس سبراي اسبراي صابون معجون استنشاق ' +
      'سيرم سيروم بالم رول بلسم زيت اسبري اسبرى قلم اقلام خرطوشه خراطيش ' +
      'tab tabs tablet tablets cap caps capsule syr syrup supp amp ampoule vial drop drops ' +
      'oint ointment cream gel eff spray sol solution lotion shampoo wash mouthwash powder sachet ' +
@@ -3654,7 +3654,7 @@
     };
     var FORM_WORDS = {};
     ('قرص اقراص ق تاب كبسول كب شراب شر امبول امب امبوله فيال لبوس لب نقط قطره قط كريم كر مرهم مر ' +
-     'محلول فوار بخاخ بخاخه جل جيل لوشن لوسيون شامبو غسول مضمضه تحاميل ساشيت بودره مسحوق حقن اكياس كيس سبراي اسبراي صابون معجون معلق كبسوله ' +
+     'محلول فوار بخاخ بخاخه جل جيل لوشن لوسيون شامبو غسول مضمضه تحاميل ساشيت بودره مسحوق حقن اكياس كيس سبراي اسبراي صابون معجون معلق كبسوله شريط شرايط استنشاق ' +
      'سيرم سيروم بالم رول بلسم زيت اسبري قلم اقلام خرطوشه خراطيش برطمان ' +
      'tab tabs tablet tablets cap caps capsule syr syrup supp amp ampoule ' +
      'vial drop drops oint ointment cream gel eff spray sol solution lotion shampoo wash mouthwash powder sachet serum balm roll oil pen').split(' ')
