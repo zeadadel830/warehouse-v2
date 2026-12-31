@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.20.146';
-  var APP_EDITS = 251;  /* V.365 */
+  var APP_VERSION = '2.20.147';
+  var APP_EDITS = 252;  /* V.366 */
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -2756,12 +2756,35 @@
             fmtInt(ms.confidentMultiRows) + ' من ' + fmtInt(ms.multiRows) + ' (' +
             fmtInt(Math.round(ms.confidentMultiRate * 100)) + '٪). ' +
           'صفوف فيها مخزن بصنفين: ' + fmtInt(ms.warehouseTwoRows) + '. ' +
+          'مجموعات دمج فيها كلمة نسخة مذكورة في طرف وساكتة في التاني: ' +
+            fmtInt(ms.silentVersionGroups || 0) + '. ' +
+          'تنبيه: نسبة الواثق مش مقياس صحة — دي نسبة الصفوف اللي عدّت قواعد الثقة، ' +
+            'والغلط ممكن يعدّي واثق، فالمراجعة بالعيّنة هي الحكم. ' +
           'مرشحين دمج ما اتحسموش: ' + fmtInt(ms.unresolvedRows) + ' صف. ' +
           'التفتت: ' + (Math.round(ms.fragmentation.ratio * 100) / 100) + ' صف لكل سعر عام (' +
             fmtInt(ms.fragmentation.rows) + ' صف / ' + fmtInt(ms.fragmentation.distinctPrices) +
             ' سعر في ' + fmtInt(ms.fragmentation.families) + ' عيلة). ' +
           'مرات فصل صف مدموج على الجهاز ده: ' + fmtInt(priceSplitCount()) + '.' +
-          '</p></div>';
+          '</p>' +
+          /* ٣٠ مرشح دمج عشوائي من شيتات الجهاز — للمالك بس */
+          ((ms.shadowGroups && ms.shadowGroups.length)
+            ? '<p class="sub small"><b>عيّنة عشوائية ' + fmtInt(ms.shadowGroups.length) +
+              ' مرشح دمج من بياناتك:</b></p><div class="rows">' +
+              ms.shadowGroups.map(function (g, gi) {
+                var whNames = {};
+                (res.warehouses || []).forEach(function (w) { whNames[w.id] = w.name || ''; });
+                return '<div class="row"><div class="row-main">' +
+                  '<span class="row-store">' + fmtInt(gi + 1) + ' — من ' + fmtInt(g.from) + ' صف</span>' +
+                  g.items.map(function (it) {
+                    return '<span class="row-file">' + esc(whNames[it.wid] || '') + ': ' +
+                      esc(it.name) + ' — ' + esc(fmtPrice(it.price)) + 'ج / ' +
+                      esc(fmtPct(it.discount)) + '</span>';
+                  }).join('') +
+                  '<span class="row-file">سبب الدمج: ' + esc(g.reason || '') + '</span>' +
+                  '</div></div>';
+              }).join('') + '</div>'
+            : '') +
+          '</div>';
       }
       /* V.355: قائمة «اعرضهم عليّ» — كل قيمة هتتغير، قبل ← بعد */
       function flipPreviewHtml(entries, id) {
@@ -3683,7 +3706,7 @@
      'oint ointment cream gel eff spray sol solution lotion shampoo wash mouthwash powder sachet ' +
      'مجم ملجم مج جم جرام غم غرام مل ملي مللي ميكروجرام وحده مليون شريط شرايط علبه باكت كرتونه عبوه ' +
      'mg mcg ml gm g iu ' +
-     'فورت forte fort اكسترا extra بلس plus ادفانس advance advanced جونيور junior اطفال kids children child ' +
+     'فورت فورتي فورته forte fort اكسترا extra بلس بلاس بالس plus ماكس max ادفانس advance advanced جونيور junior اطفال kids children child ' +
      'مغلف').split(' ').forEach(function (w) { SKIP[w] = 1; });
     /* V.361: علامة السعر (س ج/س ق) بره مفتاح العلامة */
     var toks = P.normalize(P.canonName(P.stripPriceMark ? P.stripPriceMark(name) : name)).split(' ').filter(function (t) { return !!t; });
@@ -3715,9 +3738,10 @@
        التاني («ميجاليز 3000 مجم 30 قرص» قصاد «ميجاليز 30 قرص») يتجمعوا
        لو الشكل والعبوة متطابقين، والحسم بالسعر والغموض في clusterItems */
     var QUALIFIERS = {
-      'فورت': 'forte', 'forte': 'forte', 'fort': 'forte',
+      'فورت': 'forte', 'فورتي': 'forte', 'فورته': 'forte', 'forte': 'forte', 'fort': 'forte',
       'اكسترا': 'extra', 'extra': 'extra',
-      'بلس': 'plus', 'بلاس': 'plus', 'plus': 'plus',  /* V.357: آسيا بتكتب «بلاس» */
+      'بلس': 'plus', 'بلاس': 'plus', 'بالس': 'plus', 'plus': 'plus',  /* V.357: آسيا بتكتب «بلاس» */
+      'ماكس': 'max', 'max': 'max',
       'ادفانس': 'advance', 'advance': 'advance', 'advanced': 'advance',
       'جونيور': 'junior', 'junior': 'junior',
       'اطفال': 'kids', 'children': 'kids', 'child': 'kids', 'kids': 'kids',
@@ -3743,7 +3767,7 @@
      'الحكمه hikma جلاكسو gsk استرازينيكا astrazeneca ميرك merck باير bayer روش roche ' +
      'ابوت abbott ليلي lilly سيديكو cidico النيل ميديزن medizen فارم pharma ' +
      'مغلف فيلم كوتد coated fct للبشره للشعر للوجه للجسم جديد اصلي مستورد محلي رقم نمره ' +
-     'فورت forte اكسترا extra بلس بلاس plus ادفانس advance جونيور junior اطفال kids كومب comb كو co مت met')
+     'فورت فورتي فورته forte اكسترا extra بلس بلاس بالس plus ماكس max ادفانس advance جونيور junior اطفال kids كومب comb كو co مت met')
       .split(' ').forEach(function (w) { TAIL_SKIP[w] = 1; });
     function tokensOf(name) {
       return P.normalize(P.canonName(name).replace(/([0-9])\.([0-9])/g, '$1ع$2'))
@@ -3961,8 +3985,16 @@
     if (!A.coreWords.length || !B.coreWords.length) return false;
     /* العلامة: أول كلمة في القلب، بتسامح الكتابة واللغة (كتافلام/كاتافلام/Cataflam) */
     var brandHit = false;
-    A.brandForms.forEach(function (f) { if (wordMatches(f, B.brandForms[0])) brandHit = true; });
-    B.brandForms.forEach(function (f) { if (wordMatches(f, A.brandForms[0])) brandHit = true; });
+    /* علامة قصيرة (٥ حروف أو أقل): التطابق الصوتي واسع زيادة («موسكو»
+       قصاد «ميشكا» نفس السلة الصوتية) — لازم الاسم نفسه حرفياً أو
+       بديل لا/الـ المعروف، من غير تسامح صوتي/حرف. الطويلة زي ما هي. */
+    if ((A.brand && A.brand.length <= 5) || (B.brand && B.brand.length <= 5)) {
+      brandHit = A.brandForms.some(function (f) { return f.raw === B.brand; }) ||
+        B.brandForms.some(function (f) { return f.raw === A.brand; });
+    } else {
+      A.brandForms.forEach(function (f) { if (wordMatches(f, B.brandForms[0])) brandHit = true; });
+      B.brandForms.forEach(function (f) { if (wordMatches(f, A.brandForms[0])) brandHit = true; });
+    }
     if (!brandHit) return false;
     if (!setEq(A.quals, B.quals)) return false;
     /* V.351: حرف واحد ناقص في طرف ما يفصلش («ميجاليز ش شراب» قصاد
@@ -4235,9 +4267,10 @@
        الأشكال الموضعية وpackInfo كان بياخد مل بس، فـ30 جم قصاد 40 جم
        عدّت من غير تعارض — هنا الحجم بيتقاس صراحة. */
     var VERSION = {
-      'فورت': 'forte', 'forte': 'forte', 'fort': 'forte',
+      'فورت': 'forte', 'فورتي': 'forte', 'فورته': 'forte', 'forte': 'forte', 'fort': 'forte',
       'اكسترا': 'extra', 'extra': 'extra',
-      'بلس': 'plus', 'بلاس': 'plus', 'plus': 'plus',
+      'بلس': 'plus', 'بلاس': 'plus', 'بالس': 'plus', 'plus': 'plus',
+      'ماكس': 'max', 'max': 'max',
       'ادفانس': 'advance', 'advance': 'advance', 'advanced': 'advance',
       'جونيور': 'junior', 'junior': 'junior',
       'اطفال': 'kids', 'children': 'kids', 'child': 'kids', 'kids': 'kids',
@@ -4246,7 +4279,7 @@
       'نايت': 'night', 'night': 'night', 'سينس': 'sens'
     };
     var SKIPW = {};
-    ('اوبتيزورب اوبتیزورب عاده عادي مغلف فيلم كوتد coated fct جديد اصلي مستورد محلي ' +
+    ('اوبتيزورب اوبتیزورب عاده عادي العاده العادي ريجولار regular مغلف فيلم كوتد coated fct جديد اصلي مستورد محلي ' +
      'نوفارتس novartis سانوفي sanofi فايزر pfizer ايفا eva فاركو pharco امون amoun ' +
      'الحكمه hikma جلاكسو gsk استرازينيكا astrazeneca ميرك merck باير bayer روش roche ' +
      'ابوت abbott البوت ليلي lilly سيديكو cidico النيل ميديزن medizen فارم pharma ' +
@@ -4270,12 +4303,19 @@
       toks.forEach(function (t) {
         var w = t.replace(/[0-9]/g, '');
         if (VERSION[w]) set[VERSION[w]] = 1;
+        /* «عادة/عادي/ريجولار» كلمة نسخة صريحة عكس ادفانس/بلس/فورت/
+           اكسترا/ماكس (كورتوبكت ادفانس قصاد عادة اندمجوا واثقين) */
+        if (w === 'عاده' || w === 'عادي' || w === 'العاده' || w === 'العادي' ||
+            w === 'ريجولار' || w === 'regular') set.plain = 1;
       });
       var hasCold = toks.indexOf('كولد') >= 0 || toks.indexOf('cold') >= 0;
       var hasFlu = toks.indexOf('فلو') >= 0 || toks.indexOf('flu') >= 0;
       if (hasCold && hasFlu) set.coldflu = 1;
       else if (hasFlu) set.flu = 1;
       else if (hasCold) set.cold = 1;
+      /* استثناء المالك: «عاده ادفانس» في اسم واحد — عادة هنا حشو
+         مش نسخة عكسية، فبتتسقط ويفضل ادفانس بس (مجموعة بانادول) */
+      if (set.plain && Object.keys(set).length > 1) delete set.plain;
       return set;
     }
     function identityWords(name) {
@@ -4336,14 +4376,7 @@
     }
     /* «عادة/عادي» نسخة صريحة قصاد بلس/فورت — سكوتها في شيت تاني
        حل (أ)، لكن جوه نفس المخزن بلس + عادة منتجين مختلفين */
-    function versionSetStrict(name) {
-      var set = versionSet(name);
-      toksOf(name).forEach(function (t) {
-        var w = t.replace(/[0-9]/g, '');
-        if (w === 'عاده' || w === 'عادي' || w === 'العادي' || w === 'العاده') set.plain = 1;
-      });
-      return set;
-    }
+    function versionSetStrict(name) { return versionSet(name); }
     function sizeAmountsOf(name) {
       var norm = P.normalize(P.canonName(P.stripPriceMark ? P.stripPriceMark(name || '') : (name || '')));
       var out = [], re = /([0-9]+(?:\.[0-9]+)?)\s*(جم|جرام|غرام|غم|مل|ملي|مللي|gm|ml)(?![A-Za-z\u0600-\u06FF])/g, m;
@@ -4542,6 +4575,14 @@
       function itemCompat(aName, bName) {
         var ba = brandWordOf(aName), bb = brandWordOf(bName);
         if (!ba || !bb || ba.length <= 3 || bb.length <= 3) return false;
+        /* علامة قصيرة (≤٥): الدمج بالسعر ما يعتمدش على تطابق صوتي —
+           الاسم نفسه أو بديل لا/الـ بس («موسكو» غير «ميشكا») */
+        if (ba.length <= 5 || bb.length <= 5) {
+          var exactBrand = ba === bb ||
+            (P.aliasForms && (P.aliasForms(ba).indexOf(bb) >= 0 ||
+                              P.aliasForms(bb).indexOf(ba) >= 0));
+          if (!exactBrand) return false;
+        }
         var va = versionSet(aName), vb = versionSet(bName);
         if (Object.keys(va).length && Object.keys(vb).length && !setKeysEq(va, vb)) return false;
         if (hasOffer(aName) !== hasOffer(bName)) return false;
@@ -4594,7 +4635,8 @@
         return true;
       }
       var stats = { mergedGroups: 0, mergedRows: 0, unresolvedComponents: 0, unresolvedRows: 0,
-        shadow: priceMergeShadow, shadowConfidentGroups: 0, shadowGroups: [] };
+        shadow: priceMergeShadow, shadowConfidentGroups: 0, shadowGroups: [],
+        silentVersionGroups: 0 };
       /* مخزن واحد بتركيزين مختلفين جوه صف واحد ممنوع حتى لو نفس
          السعر والشكل (المالك، #5): صف صارم فيه التعارض ده أصلاً
          ما يدخلش دمج بالسعر، والمكوّن المدموج كله يتراجع زوج زوج
@@ -4717,6 +4759,13 @@
           comp.sort(function (x, y) { return x - y; });
           stats.mergedGroups++;
           stats.mergedRows += comp.length - 1;
+          /* مجموعة فيها كلمة نسخة مذكورة في طرف وساكتة في التاني
+             (بعد توحيد التهجئة: فورتي=فورت، بالس=بلس) — للمالك */
+          var verStatedAny = compItems.some(function (it) {
+            return Object.keys(versionSet(it.name)).length; });
+          var verSilentAny = compItems.some(function (it) {
+            return !Object.keys(versionSet(it.name)).length; });
+          if (verStatedAny && verSilentAny) stats.silentVersionGroups++;
           if (priceMergeShadow) {
             /* وضع الظل: يتسجل بس — الصفوف تفضل منفصلة في العرض */
             var ps = compItems.map(function (it) { return it.price; })
@@ -4731,13 +4780,18 @@
                       Math.abs(compItems[wi].price - compItems[wj].price) /
                         Math.min(compItems[wi].price, compItems[wj].price) > 0.02))) whTwo = true;
             if (spread <= 1.02 && !whTwo) stats.shadowConfidentGroups++;
-            if (stats.shadowGroups.length < 50) {
-              stats.shadowGroups.push({
-                from: comp.length, reason: mergeReasonOf(comp),
-                items: compItems.map(function (it) {
-                  return { wid: it.wid, name: it.name, price: it.price, discount: it.discount };
-                })
-              });
+            /* عيّنة عشوائية ٣٠ مرشح دمج من بيانات الجهاز نفسه
+               (reservoir) — المالك يراجعها في «فحص الشيتات» */
+            var sampleEntry = {
+              from: comp.length, reason: mergeReasonOf(comp),
+              items: compItems.map(function (it) {
+                return { wid: it.wid, name: it.name, price: it.price, discount: it.discount };
+              })
+            };
+            if (stats.shadowGroups.length < 30) stats.shadowGroups.push(sampleEntry);
+            else {
+              var slot = Math.floor(Math.random() * stats.mergedGroups);
+              if (slot < 30) stats.shadowGroups[slot] = sampleEntry;
             }
             comp.forEach(function (i) { out[i].priceMergeShadow = true; });
             return;
@@ -5055,6 +5109,7 @@
       shadow: !!pmStats.shadow,
       shadowConfidentGroups: pmStats.shadowConfidentGroups || 0,
       shadowGroups: pmStats.shadowGroups || [],
+      silentVersionGroups: pmStats.silentVersionGroups || 0,
       mergedGroups: pmStats.mergedGroups, mergedRows: pmStats.mergedRows,
       unresolvedComponents: pmStats.unresolvedComponents,
       unresolvedRows: pmStats.unresolvedRows,
