@@ -815,3 +815,58 @@ html.dark .mx-stack-top { background: #123528; box-shadow: inset 0 0 0 2px #1d5c
 .foot-meta { font-size: 11px; color: #79837d; font-weight: 700; }
 .foot-cat { display: inline-block; font-size: 10px; font-weight: 800; background: #f2efe6; color: #6b5a2a; border-radius: 999px; padding: 1px 7px; margin-inline-end: 4px; }
 .foot-restore { margin-top: 4px; }
+
+/* V.366: تباين الجداول في الوضعين — جدول «الطلبية جاهزة» كان صفوفه
+   بيضا ونصه قريب من الأبيض (لون الليلي وارث على خلفية فاتحة).
+   النهاري: لون نص صريح على الجداول والكروت. الليلي: خلفيات غامقة
+   لكل جدول/كارت بدل الأبيض الافتراضي. */
+.mx-wrap, .sh-wrap, table.ord, .card, .row, .rv-row, .scan-row,
+.cart-row, .src-card, .sh-card, .diff-block, .copy-bar { color: #16211c; }
+.mx td, .mx th, table.ord td, .sh-table td { color: #16211c; }
+.mx thead th, table.ord th, .sh-table thead th { color: #0f6b5a; }
+.mx .mx-none { color: #8a938d; }
+
+html.dark .mx-wrap, html.dark .sh-wrap { background: #17201d; border-color: #26332f; color: #e7efec; }
+html.dark .mx td, html.dark .mx th, html.dark table.ord td,
+html.dark .sh-table td, html.dark .sh-table th { color: #e7efec; border-color: #26332f; }
+html.dark .mx thead th, html.dark .mx thead .mx-label,
+html.dark table.ord th, html.dark .sh-table thead th { background: #1d2a26; color: #7fd9c1; }
+html.dark .mx .mx-label { background: #17201d; color: #eef5f2; }
+html.dark .mx-btn { background: #1d2a26; }
+html.dark .mx-cell.best .mx-btn { background: #123528; box-shadow: inset 0 0 0 2px #2e8b6e; }
+html.dark .mx-cell.mx-top { background: #123528; box-shadow: inset 0 0 0 2px #1d5c43; }
+html.dark .mx-cell.mx-low { background: #2c1d1d; }
+html.dark .mx-disc, html.dark .mx-cell.mx-top .mx-disc { color: #7fd9c1; }
+html.dark .mx-final, html.dark .mx-drug, html.dark .mx-wh-name,
+html.dark .shc-name, html.dark .shc-w, html.dark .shc-ov { color: #eef5f2; }
+html.dark .mx-price, html.dark .mx-sub, html.dark .mx-form,
+html.dark .mx-psm, html.dark .mx-src, html.dark .shc-meta,
+html.dark .shc-ok, html.dark .scan-raw { color: #9fb3ac; }
+html.dark .mx-before, html.dark .mx-old, html.dark .mx-none,
+html.dark .mx-no, html.dark .mx-no-num { color: #8fa39b; }
+html.dark .mx-add, html.dark .mx-var, html.dark .qbtn { background: #1d2a26; color: #7fd9c1; border-color: #2b3a35; }
+html.dark .mx-var.on { background: #0f6b5a; color: #fff; }
+html.dark .rv-row, html.dark .scan-row, html.dark .cart-row,
+html.dark .src-card, html.dark .sh-card, html.dark .diff-block,
+html.dark .copy-bar, html.dark .copy-menu, html.dark .cfg-card,
+html.dark .sync-bar, html.dark .ord-whs { background: #17201d; border-color: #26332f; color: #e7efec; }
+html.dark .rv-row.bad, html.dark .diff-block.dn, html.dark .sh-card.sh-diff { background: #241d12; }
+html.dark .diff-block.rm, html.dark .sh-card.sh-miss { background: #281a18; }
+html.dark .diff-block.up { background: #12241e; }
+html.dark .rv-meta, html.dark .diff-line, html.dark .src-card span { color: #c9d6d0; }
+html.dark .src-card b, html.dark .copy-wh, html.dark .scan-match { color: #eef5f2; }
+html.dark .scan-price, html.dark .shc-o, html.dark .chip-src { background: #1d2a26; color: #cfe0da; }
+html.dark .tabs { background: #16201d; }
+html.dark .tab { color: #9fb3ac; }
+html.dark .tab.on { background: #24332e; color: #7fd9c1; }
+html.dark .chip-q, html.dark .chip-r, html.dark .back-btn { background: #17201d; color: #e7efec; border-color: #2b3a35; }
+html.dark .chip-q.on { background: #0f6b5a; color: #fff; }
+html.dark .copy-menu button { color: #e7efec; }
+html.dark .sh-table tbody tr:nth-child(even) { background: #1a2421; }
+html.dark .mx tr.sh-diff td { background: #2c1d1d; }
+html.dark .mx tr.sh-miss td { background: #1a2421; color: #9fb3ac; }
+html.dark .vbadge { background: rgba(23,32,29,.94); border-color: #2b3a35; color: #cfe0da; }
+html.dark .sheet-close { background: #1d2a26; color: #e7efec; }
+html.dark .diag-box, html.dark .sheet-detail { background: #101614; border-color: #26332f; color: #c9d6d0; }
+html.dark .footer-note { background: #241d12; border-color: #3a3120; color: #e7efec; }
+html.dark .foot-line { color: #9fb3ac; border-bottom-color: #26332f; }
