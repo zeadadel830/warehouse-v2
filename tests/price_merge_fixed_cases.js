@@ -14,11 +14,11 @@ const P = win.WHParse;
 const appSrc = fs.readFileSync(path.join(CUR, 'app.js'), 'utf8');
 function ex(n) { const i = appSrc.indexOf('function ' + n + '('); if (i < 0) throw new Error(n); let j = appSrc.indexOf('{', i), d = 0; for (let k = j; k < appSrc.length; k++) { const c = appSrc[k]; if (c === '{') d++; else if (c === '}') { d--; if (!d) return appSrc.slice(i, k + 1); } } throw new Error(n); }
 const names = ['numsParts', 'maxDistFor', 'lev', 'phonMatches', 'wordMatches', 'brandWordOf',
-  'groupSameName', 'statedConcOf', 'clusterItems'];
+  'groupSameName', 'statedConcOf', 'clusterItems', 'nameFlipStats', 'flipNameDecimals'];
 let src = names.map(ex).join('\n');
 const M = new Function('P', 'var state={dict:{byAr:{},byEn:{}}};function canonBrand(b){return b;}' +
   'function refreshNumFlags(){}\n' + src +
-  ';return {clusterItems,groupSameName};')(P);
+  ';return {clusterItems,groupSameName,nameFlipStats,flipNameDecimals};')(P);
 
 let pass = 0, fail = 0;
 function c(label, got, want) {
@@ -28,7 +28,8 @@ function c(label, got, want) {
 function items(list) { return list.map((x, i) => ({ id: i, wid: x[0], name: x[1], price: x[2], discount: x[3] })); }
 function rows(list) {
   const cl = M.clusterItems(items(list));
-  return { n: cl.length, merged: cl.map(x => !!x.priceMerged), conf: cl.map(x => x.confident) };
+  return { n: cl.length, merged: cl.map(x => !!x.priceMerged), conf: cl.map(x => x.confident),
+    dup: cl.map(x => x.dupNote || '') };
 }
 
 /* أشكال مرحلة 1: شريط/استنشاق معروفين، فوار معروف أصلاً */
@@ -41,22 +42,22 @@ c('مجموعة 92 ادفانس شريط/500/48 تندمج صف واحد',
   rows([['a', 'دوابينا ادفانس شريط', 92, 29],
         ['b', 'دوابينا ادفانس اوبتيزورب 500 مجم 48 قرص', 92, 27],
         ['c', 'دوابينا عاده ادفانس 48 قرص', 92, 27]]),
-  { n: 1, merged: [true], conf: [true] });
+  { n: 1, merged: [true], conf: [true], dup: [''] });
 c('مجموعة 116 اكسترا شريط/48/500 تندمج صف واحد',
   rows([['a', 'دوابينا اكسترا شريط', 116, 36],
         ['b', 'دوابينا اكسترا 48 قرص', 116, 36],
         ['c', 'دوابينا اكسترا اوبتيزورب 500 مجم 48 قرص', 116, 35]]),
-  { n: 1, merged: [true], conf: [true] });
+  { n: 1, merged: [true], conf: [true], dup: [''] });
 c('مجموعة 58 اكسترا 24/500 تندمج صف واحد',
   rows([['a', 'دوابينا اكسترا 24 قرص', 58, 33],
         ['b', 'دوابينا اكسترا اوبتيزورب 500 مجم 24 قرص', 58, 31.5]]),
-  { n: 1, merged: [true], conf: [true] });
+  { n: 1, merged: [true], conf: [true], dup: [''] });
 /* مجموعة 130: المالك أكد إنها نفس الصنف */
 c('مجموعة 130 استنشاق/فوار/كولد اند فلو تندمج صف واحد',
   rows([['a', 'دوابينا استنشاق بخار', 130, 26],
         ['b', 'دوابينا فوار 10 كيس', 130, 23],
         ['c', 'دوابينا كولد اند فلو فايبور ريليز استنشاق 10 اكياس', 130, 19.5]]),
-  { n: 1, merged: [true], conf: [true] });
+  { n: 1, merged: [true], conf: [true], dup: [''] });
 
 /* سلبي: فوار بسعر عام مختلف ما يندمجش */
 c('فوار بسعر مختلف ما يندمجش',
@@ -78,7 +79,7 @@ c('ادفانس ضد اكسترا مذكورين ما يندمجوش',
 c('نسخة مذكورة قصاد سكوت تندمج',
   rows([['a', 'دوابينا اكسترا 48 قرص', 92, 29],
         ['b', 'دوابينا 48 قرص', 92, 27]]),
-  { n: 1, merged: [true], conf: [true] });
+  { n: 1, merged: [true], conf: [true], dup: [''] });
 /* سلبي: عبوة كلية مختلفة ما تندمجش */
 c('عبوة 24 ضد 48 ما تندمجش',
   rows([['a', 'دوابينا اكسترا 24 قرص', 92, 29],
@@ -130,6 +131,61 @@ c('1+1 قصاد عادي ما يندمجش بالسعر',
     { n: cl.length, merged: cl.map(x => !!x.priceMerged),
       groups: cl.priceMergeStats.mergedGroups, shadow: cl.priceMergeStats.shadow },
     { n: 3, merged: [false, false, false], groups: 1, shadow: true });
+})();
+
+/* عيّنة الأنماط (المالك): مخزن بمنتجين مختلفين بنفس السعر ما يبقاش
+   «واثق» ولا يندمج بالسعر — الدمج بس للاسم المتطابق. بند 7 القديم
+   (نفس السعر والشكل يكفي) اتلغى. */
+function noConfidentSameWh(list, wid) {
+  const cl = M.clusterItems(items(list));
+  return cl.every(x => x.confident === false ||
+    x.items.filter(i => i.wid === wid).length < 2 ||
+    x.items.filter(i => i.wid === wid).every(i => i.name === x.items.find(j => j.wid === wid).name));
+}
+c('نفس المخزن حجمين جم مختلفين مش واثق',
+  noConfidentSameWh([['a', 'دوابينا كريم 30 جم', 45, 30],
+    ['b', 'دوابينا كريم 30 جم كريم', 45, 29.5],
+    ['b', 'دوابينا زد 40 جم كريم', 45, 32.5]], 'b'), true);
+c('نفس المخزن بلس + عادة مش واثق',
+  noConfidentSameWh([['a', 'دوابينا بلس 20 كبسوله', 60, 30],
+    ['b', 'دوابينا بلس 20 كبسوله', 60, 28.5],
+    ['a', 'دوابينا عادة 20 كبسوله', 60, 30],
+    ['b', 'دوابينا عاده 20 كبسوله', 60, 28.5]], 'a'), true);
+c('نفس المخزن رقم عاري 1 + 2 مش واثق',
+  noConfidentSameWh([['a', 'دوابينا 1 400 جم لبن', 440, 11],
+    ['a', 'دوابينا 2 400 جم لبن', 440, 10],
+    ['b', 'دوابينا 1 400 جم لبن', 440, 11]], 'a'), true);
+c('نفس المخزن بلس + العادي مش واثق',
+  noConfidentSameWh([['a', 'دوابينا تك بلس شراب', 80, 28],
+    ['b', 'دوابينا تك بلس 120 مل شراب', 80, 26.5],
+    ['a', 'دوابينا تك شراب', 80, 28]], 'a'), true);
+/* حجم جم مختلف بين مخزنين تعارض صريح يمنع الدمج بالسعر */
+c('كريم 30 جم ضد 40 جم ما يندمجوش بالسعر',
+  rows([['a', 'دوابينا كريم 30 جم', 45, 30],
+        ['b', 'دوابينا كريم 40 جم', 45, 29]]).n, 2);
+/* رقم عاري مختلف بين مخزنين تعارض صريح */
+c('لبن 1 ضد لبن 2 ما يندمجوش بالسعر',
+  rows([['a', 'دوابينا 1 400 جم لبن', 440, 11],
+        ['b', 'دوابينا 2 400 جم لبن', 440, 10]]).n, 2);
+/* تكرار حقيقي: نفس الاسم في نفس المخزن يندمج ويتعلم */
+c('اسم متطابق مكرر في المخزن يندمج معلّم',
+  rows([['a', 'دوابينا اكسترا 24 قرص', 58, 33],
+        ['a', 'دوابينا اكسترا 24 قرص', 58, 31],
+        ['b', 'دوابينا اكسترا 24 قرص', 58, 32]]),
+  { n: 1, merged: [false], conf: [true], dup: ['مكرر في المخزن'] });
+
+/* أسماء الأرقام المقلوبة: كشف قلب الاسم لوحده + القلب بالنص */
+(function () {
+  const flippedSheet = Array.from({ length: 12 }, (_, i) =>
+    ({ name: 'دوابينا' + i + ' ٥٫١٢ مج ٣٠ قرص' }));
+  const cleanSheet = Array.from({ length: 12 }, (_, i) =>
+    ({ name: 'دوابينا' + i + ' 12.5 مجم 30 قرص' }));
+  c('كشف قلب أسماء الشيت المقلوب', M.nameFlipStats(flippedSheet).flipped, true);
+  c('أسماء عشرية سليمة ما تتقلبش', M.nameFlipStats(cleanSheet).flipped, false);
+  const its = [{ name: 'دوابينا ٥٫١٢ مج ١٠ لبوس' }, { name: 'دوابينا ٢ .٤٠٠ جم' }];
+  M.flipNameDecimals(its);
+  c('قلب الاسم بالنص الخام', its.map(x => x.name),
+    ['دوابينا ١٢.٥ مج ١٠ لبوس', 'دوابينا ٤٠٠.٢ جم']);
 })();
 
 console.log('TOTAL ' + pass + ' pass, ' + fail + ' fail');

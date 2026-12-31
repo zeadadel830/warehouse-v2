@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.20.145';
-  var APP_EDITS = 250;  /* V.364 */
+  var APP_VERSION = '2.20.146';
+  var APP_EDITS = 251;  /* V.365 */
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -1300,6 +1300,32 @@
      المطبوعة ٢.٥، و«5 . 12» المطبوعة 12.5). القلب بالنص وبيحافظ على
      خط الأرقام زي ما هو، وبيشتغل بس في شيت ثبت قلبه (applySheetFlip)
      — شيت سليم أو Excel اسمه العشري الحقيقي يفضل زي ما هو. */
+  /* كشف قلب أرقام الاسم لوحده: شيت فلوسه من غير عشريات (الأندلس:
+     138 اسم عشري) ما بيعديش كشف عمود السعر/الخصم، فأسماؤه فضلت
+     مقلوبة («5 . 12» = 12.5). الشكل المقلوب مميز: الجزء الصحيح
+     5/25/75/05 (كسور المطبوع .5/.52/.57) في أغلب الأسماء العشرية،
+     عكس السليم (Excel: 12.5/2.5/0.5 — الكسر هو 5). حسم: 10 أسماء
+     عشرية على الأقل و60% منها بالشكل المقلوب. */
+  function nameFlipStats(items) {
+    var dec = 0, strong = 0;
+    (items || []).forEach(function (it) {
+      if (!it || !it.name) return;
+      var n = String(it.name)
+        .replace(/[\u0660-\u0669]/g, function (d) { return String('\u0660\u0661\u0662\u0663\u0664\u0665\u0666\u0667\u0668\u0669'.indexOf(d)); })
+        .replace(/\u066B/g, '.');
+      var ms = n.match(/([0-9]+)\s*\.\s*([0-9]+)/g) || [];
+      if (!ms.length) return;
+      dec++;
+      var hit = ms.some(function (x) {
+        var a = x.split('.')[0].trim();
+        return a === '5' || a === '25' || a === '75' || a === '05' || a === '52' || a === '57';
+      });
+      if (hit) strong++;
+    });
+    return { decNames: dec, strongNames: strong,
+      flipped: dec >= 10 && strong / dec >= 0.6 };
+  }
+
   function flipNameDecimals(items) {
     var changed = 0;
     (items || []).forEach(function (it) {
@@ -1316,7 +1342,11 @@
      تحت العتبة ما بنلمسش القيم وبتفضل علامات الشك صف صف. */
   function autoCorrectFlippedSheet(items) {
     var st = flippedSheetStats(items);
-    if (!st.flipped) return null;
+    /* قلب الاسم الثابت لوحده (فلوس من غير عشريات) بيصلح الأسماء
+       وقت الرفع زي قلب الفلوس — من غير سؤال العميل (V.363) */
+    var nameSt = (typeof nameFlipStats === 'function') ? nameFlipStats(items) : null;
+    if (!st.flipped && !(nameSt && nameSt.flipped)) return null;
+    st.nameFlip = nameSt;
     var fr = applySheetFlip(items);
     fr.stats = st;
     return fr;
@@ -2755,7 +2785,8 @@
         flipWids[fs.wid] = 1;
         var listId = 'flip-list-' + fs.wid;
         var colsTxt = [fs.priceFlipped ? 'عمود السعر (' + fmtInt(fs.suspectPrice + (fs.weakPrice || 0)) + ' قيمة)' : null,
-          fs.discFlipped ? 'عمود الخصم (' + fmtInt(fs.suspect + (fs.weakSuspect || 0)) + ' قيمة)' : null]
+          fs.discFlipped ? 'عمود الخصم (' + fmtInt(fs.suspect + (fs.weakSuspect || 0)) + ' قيمة)' : null,
+          fs.nameFlipped ? 'أرقام الأسماء (' + fmtInt(fs.decNames || 0) + ' اسم)' : null]
           .filter(Boolean).join(' و');
         var sampleTxt = (fs.preview || []).slice(0, 5).map(function (x) {
           return (x.kind === 'price' ? 'سعر ' : 'خصم ') + x.name + ': ' + (x.raw || x.from) + ' ← ' + x.to;
@@ -4160,7 +4191,14 @@
        مش دليل كافي لوحدها؛ العارية بتلاتة أو أكتر، أو أي عدد بوحدة،
        دليل تركيز. مكوّن ساكت في طرف (مجموعة جزئية) مش تعارض. */
     function concComponentsOf(name) {
-      var norm = P.normalize(P.canonName(P.stripPriceMark ? P.stripPriceMark(name || '') : (name || '')));
+      /* «2 . 5» مكوّن واحد مش شرطة جديدة — النقطة بتتحمي من normalize */
+      var norm = P.normalize(P.canonName(P.stripPriceMark ? P.stripPriceMark(name || '') : (name || ''))
+        .replace(/([0-9])\s*\.\s*([0-9])/g, '$1ع$2')).replace(/([0-9])ع([0-9])/g, '$1.$2');
+      /* مكوّنات بوحدة لكل مكوّن («10 مجم/ 2.5 مجم/ 5 مجم») */
+      var unitVals = [];
+      var ure = /([0-9]+(?:\.[0-9]+)?)\s*(?:مجم|ملجم|مج|ميكروجرام|mcg|mg|%)(?![A-Za-z\u0600-\u06FF])/g, um;
+      while ((um = ure.exec(norm))) unitVals.push(parseFloat(um[1]));
+      if (unitVals.length >= 2) return { vals: unitVals, slash: true, bare: false };
       var m = norm.match(/([0-9]+(?:\.[0-9]+)?(?:\s*\/\s*[0-9]+(?:\.[0-9]+)?)+)\s*(مجم|ملجم|مج|جرام|جم|مل|وحده|وحدة|mcg|mg|ml|gm|g|iu|%)?/);
       if (m) {
         var vals = m[1].split('/').map(function (x) { return parseFloat(x); })
@@ -4189,6 +4227,170 @@
         });
       }
       return !subset(A, B) && !subset(B, A);
+    }
+
+    /* أدوات تحليل الاسم المشتركة بين الدمج بالسعر وحكم الثقة —
+       كلمات النسخة (بلس/عادة صريحة)، الهوية، العبوة والحجم بالجرام/مل،
+       وكلمات العرض. «جم» حجم عبوة مش تركيز: statedConcOf بيوقعها في
+       الأشكال الموضعية وpackInfo كان بياخد مل بس، فـ30 جم قصاد 40 جم
+       عدّت من غير تعارض — هنا الحجم بيتقاس صراحة. */
+    var VERSION = {
+      'فورت': 'forte', 'forte': 'forte', 'fort': 'forte',
+      'اكسترا': 'extra', 'extra': 'extra',
+      'بلس': 'plus', 'بلاس': 'plus', 'plus': 'plus',
+      'ادفانس': 'advance', 'advance': 'advance', 'advanced': 'advance',
+      'جونيور': 'junior', 'junior': 'junior',
+      'اطفال': 'kids', 'children': 'kids', 'child': 'kids', 'kids': 'kids',
+      'كومب': 'comb', 'comb': 'comb', 'كو': 'co', 'co': 'co',
+      'مت': 'met', 'met': 'met',
+      'نايت': 'night', 'night': 'night', 'سينس': 'sens'
+    };
+    var SKIPW = {};
+    ('اوبتيزورب اوبتیزورب عاده عادي مغلف فيلم كوتد coated fct جديد اصلي مستورد محلي ' +
+     'نوفارتس novartis سانوفي sanofi فايزر pfizer ايفا eva فاركو pharco امون amoun ' +
+     'الحكمه hikma جلاكسو gsk استرازينيكا astrazeneca ميرك merck باير bayer روش roche ' +
+     'ابوت abbott البوت ليلي lilly سيديكو cidico النيل ميديزن medizen فارم pharma ' +
+     'قرص اقراص ق تاب كبسول كب كبسوله كبسولة شراب شر معلق امبول امب امبوله فيال لبوس لب ' +
+     'نقط قطره قط كريم كر مرهم مر محلول فوار فواره بخاخ بخاخه جل جيل لوشن لوسيون شامبو ' +
+     'غسول مضمضه تحاميل ساشيت ساشيه بودره بودرة مسحوق حقن حقنه اكياس كيس سبراي اسبراي ' +
+     'صابون صابونه معجون سيرم سيروم بالم رول بلسم زيت اسبري قلم اقلام خرطوشه خراطيش برطمان ' +
+     'شريط شرايط استنشاق بخار فايبور ريليز علبه باكت كرتونه عبوه للبشره للشعر للوجه للجسم رقم نمره ' +
+     'مجم ملجم مج جم جرام غم غرام مل ملي مللي ميكروجرام وحده مليون ' +
+     'tab tabs tablet tablets cap caps capsule syr syrup supp amp ampoule vial drop drops ' +
+     'oint ointment cream gel eff spray sol solution lotion shampoo wash mouthwash powder ' +
+     'sachet serum balm roll oil pen mg mcg ml gm g iu and اند').split(' ')
+      .forEach(function (w) { SKIPW[w] = 1; });
+    var FAM = { tab: 'solid', cap: 'solid', eff: 'eff', syr: 'syr', susp: 'syr' };
+    function toksOf(name) {
+      return P.normalize(P.canonName(P.stripPriceMark ? P.stripPriceMark(name || '') : (name || '')))
+        .split(' ').filter(function (t) { return !!t; });
+    }
+    function versionSet(name) {
+      var toks = toksOf(name), set = {};
+      toks.forEach(function (t) {
+        var w = t.replace(/[0-9]/g, '');
+        if (VERSION[w]) set[VERSION[w]] = 1;
+      });
+      var hasCold = toks.indexOf('كولد') >= 0 || toks.indexOf('cold') >= 0;
+      var hasFlu = toks.indexOf('فلو') >= 0 || toks.indexOf('flu') >= 0;
+      if (hasCold && hasFlu) set.coldflu = 1;
+      else if (hasFlu) set.flu = 1;
+      else if (hasCold) set.cold = 1;
+      return set;
+    }
+    function identityWords(name) {
+      var brand = brandWordOf(name);
+      var seenBrand = false, outW = [], seen = {};
+      toksOf(name).forEach(function (t) {
+        var w = t.replace(/[0-9]/g, '');
+        if (!seenBrand && w === brand) { seenBrand = true; return; }
+        if (w.length < 2 || SKIPW[w] || VERSION[w]) return;
+        if (w === 'كولد' || w === 'فلو' || w === 'cold' || w === 'flu') return;
+        if (seen[w]) return;
+        seen[w] = 1; outW.push(w);
+      });
+      return outW;
+    }
+    function packInfo(name) {
+      var toks = toksOf(name);
+      var COUNT = { 'قرص':1,'اقراص':1,'ق':1,'تاب':1,'كبسول':1,'كبسوله':1,'كبسولة':1,'كيس':1,'اكياس':1,'امبول':1,'فيال':1,'لبوس':1,'ساشيت':1,'تحاميل':1,'قلم':1,'اقلام':1,'خرطوشه':1,'خراطيش':1 };
+      var total = '', strip = '';
+      toks.forEach(function (t, ti) {
+        var m = t.match(/^([0-9]+(?:\.[0-9]+)?)(.*)$/);
+        if (!m) return;
+        var v = String(parseFloat(m[1])), rest = m[2] || '', next = toks[ti + 1] || '';
+        if (COUNT[rest] || COUNT[next]) { if (!total) total = v; }
+        else if (rest === 'شريط' || rest === 'شرايط' || next === 'شريط' || next === 'شرايط') {
+          if (!strip) strip = v;
+        }
+      });
+      var a = P.attrsOf(name);
+      var size = String(a.conc || '').split('/').filter(function (x) { return /ml$/.test(x); }).join('+');
+      return { total: total, strip: strip, size: size };
+    }
+    function formFams(name) {
+      var set = {};
+      (P.attrsOf(name).forms || []).forEach(function (f) { set[FAM[f] || f] = 1; });
+      return Object.keys(set);
+    }
+    function setKeysEq(a, b) {
+      var ka = Object.keys(a), kb = Object.keys(b);
+      return ka.length === kb.length && ka.every(function (k) { return !!b[k]; });
+    }
+    function wordIn(w, arr) {
+      return arr.some(function (x) {
+        return x === w || (w.length >= 5 && x.length >= 5 && lev(w, x) <= 1);
+      });
+    }
+    /* التركيز المركّب بمكوّناته كلها — concConflictOf بره */
+    function concConflict(aName, bName) { return concConflictOf(aName, bName); }
+    /* كلمات العرض مفرّقة (المالك، عيّنة #20 «عرض خاص»): صف فيه
+       عرض/بونص/هدية/1+1/مجاني ما يندمجش بالسعر مع صف عادي —
+       العرض ممكن يكون عبوة أو كمية مختلفة بنفس السعر العام */
+    var OFFERW = { 'عرض':1, 'بونص':1, 'هديه':1, 'مجاني':1, 'مجانيه':1, 'خاص':1 };
+    function hasOffer(name) {
+      if (/1\s*\+\s*1/.test(String(name || ''))) return true;
+      return toksOf(name).some(function (t) {
+        return !!OFFERW[t.replace(/[0-9]/g, '')];
+      });
+    }
+    /* «عادة/عادي» نسخة صريحة قصاد بلس/فورت — سكوتها في شيت تاني
+       حل (أ)، لكن جوه نفس المخزن بلس + عادة منتجين مختلفين */
+    function versionSetStrict(name) {
+      var set = versionSet(name);
+      toksOf(name).forEach(function (t) {
+        var w = t.replace(/[0-9]/g, '');
+        if (w === 'عاده' || w === 'عادي' || w === 'العادي' || w === 'العاده') set.plain = 1;
+      });
+      return set;
+    }
+    function sizeAmountsOf(name) {
+      var norm = P.normalize(P.canonName(P.stripPriceMark ? P.stripPriceMark(name || '') : (name || '')));
+      var out = [], re = /([0-9]+(?:\.[0-9]+)?)\s*(جم|جرام|غرام|غم|مل|ملي|مللي|gm|ml)(?![A-Za-z\u0600-\u06FF])/g, m;
+      while ((m = re.exec(norm))) {
+        var u = (m[2] === 'مل' || m[2] === 'ملي' || m[2] === 'مللي' || m[2] === 'ml') ? 'ml' : 'g';
+        out.push(String(parseFloat(m[1])) + u);
+      }
+      return out.sort();
+    }
+    function bareNumsOf(name) {
+      /* أرقام من غير وحدة ولا عدد عبوة ولا مكوّن تركيز («ابتاميل 1»
+         قصاد «2»): رقم عاري مختلف = منتج مختلف */
+      var toks = toksOf(name), out = [];
+      var UNIT = { 'مجم':1,'ملجم':1,'مج':1,'جم':1,'جرام':1,'مل':1,'وحده':1,'قرص':1,'اقراص':1,'ق':1,'كبسول':1,'كبسوله':1,'كيس':1,'اكياس':1,'امبول':1,'فيال':1,'لبوس':1,'شريط':1,'شرايط':1,'mg':1,'ml':1,'gm':1,'g':1,'iu':1,'%':1 };
+      toks.forEach(function (t, ti) {
+        if (!/^[0-9]+(?:\.[0-9]+)?$/.test(t)) return;
+        var prev = toks[ti - 1] || '', next = toks[ti + 1] || '';
+        if (UNIT[next] || prev === '/' || next === '/') return;
+        out.push(String(parseFloat(t)));
+      });
+      return out.sort();
+    }
+    function identicalNameOf(aName, bName) {
+      function k(n) {
+        return P.normalize(P.canonName(P.stripPriceMark ? P.stripPriceMark(n || '') : (n || '')));
+      }
+      return k(aName) === k(bName);
+    }
+    /* اختلاف صريح بين اسمين: تركيز، حجم جم/مل، رقم عاري، كلمة نسخة
+       (بلس/عادة/سكوت)، كلمات هوية، شكل، عرض، عبوة. جوه نفس المخزن
+       أي اختلاف صريح = منتجين مختلفين (قاعدة المالك بعد عيّنة
+       الأنماط) — الدمج بس للاسم المتطابق (تكرار حقيقي). */
+    function explicitDiffOf(aName, bName) {
+      if (identicalNameOf(aName, bName)) return false;
+      if (concConflictOf(aName, bName)) return true;
+      function arrEq(a, b) { return a.length === b.length && a.every(function (x, i) { return x === b[i]; }); }
+      if (!arrEq(sizeAmountsOf(aName), sizeAmountsOf(bName))) return true;
+      if (!arrEq(bareNumsOf(aName), bareNumsOf(bName))) return true;
+      if (!setKeysEq(versionSetStrict(aName), versionSetStrict(bName))) return true;
+      var ia = identityWords(aName).slice().sort(), ib = identityWords(bName).slice().sort();
+      if (!arrEq(ia, ib)) return true;
+      var fa = formFams(aName).sort(), fb = formFams(bName).sort();
+      if (!arrEq(fa, fb)) return true;
+      if (hasOffer(aName) !== hasOffer(bName)) return true;
+      var pa = packInfo(aName), pb = packInfo(bName);
+      if (pa.total !== pb.total || pa.strip !== pb.strip) return true;
+      return false;
     }
 
     var byBase = {};
@@ -4337,106 +4539,6 @@
        العلامة القصيرة (≤3 حروف) بره المرحلة أصلاً. الثقة بتتحسب
        بعد الدمج زي ما هي (V.361) — الدمج لوحده ما يخليش الصف واثق. */
     (function priceMergeStage() {
-      var VERSION = {
-        'فورت': 'forte', 'forte': 'forte', 'fort': 'forte',
-        'اكسترا': 'extra', 'extra': 'extra',
-        'بلس': 'plus', 'بلاس': 'plus', 'plus': 'plus',
-        'ادفانس': 'advance', 'advance': 'advance', 'advanced': 'advance',
-        'جونيور': 'junior', 'junior': 'junior',
-        'اطفال': 'kids', 'children': 'kids', 'child': 'kids', 'kids': 'kids',
-        'كومب': 'comb', 'comb': 'comb', 'كو': 'co', 'co': 'co',
-        'مت': 'met', 'met': 'met',
-        'نايت': 'night', 'night': 'night', 'سينس': 'sens'
-      };
-      var SKIPW = {};
-      ('اوبتيزورب اوبتیزورب عاده عادي مغلف فيلم كوتد coated fct جديد اصلي مستورد محلي ' +
-       'نوفارتس novartis سانوفي sanofi فايزر pfizer ايفا eva فاركو pharco امون amoun ' +
-       'الحكمه hikma جلاكسو gsk استرازينيكا astrazeneca ميرك merck باير bayer روش roche ' +
-       'ابوت abbott البوت ليلي lilly سيديكو cidico النيل ميديزن medizen فارم pharma ' +
-       'قرص اقراص ق تاب كبسول كب كبسوله كبسولة شراب شر معلق امبول امب امبوله فيال لبوس لب ' +
-       'نقط قطره قط كريم كر مرهم مر محلول فوار فواره بخاخ بخاخه جل جيل لوشن لوسيون شامبو ' +
-       'غسول مضمضه تحاميل ساشيت ساشيه بودره بودرة مسحوق حقن حقنه اكياس كيس سبراي اسبراي ' +
-       'صابون صابونه معجون سيرم سيروم بالم رول بلسم زيت اسبري قلم اقلام خرطوشه خراطيش برطمان ' +
-       'شريط شرايط استنشاق بخار فايبور ريليز علبه باكت كرتونه عبوه للبشره للشعر للوجه للجسم رقم نمره ' +
-       'مجم ملجم مج جم جرام غم غرام مل ملي مللي ميكروجرام وحده مليون ' +
-       'tab tabs tablet tablets cap caps capsule syr syrup supp amp ampoule vial drop drops ' +
-       'oint ointment cream gel eff spray sol solution lotion shampoo wash mouthwash powder ' +
-       'sachet serum balm roll oil pen mg mcg ml gm g iu and اند').split(' ')
-        .forEach(function (w) { SKIPW[w] = 1; });
-      var FAM = { tab: 'solid', cap: 'solid', eff: 'eff', syr: 'syr', susp: 'syr' };
-      function toksOf(name) {
-        return P.normalize(P.canonName(P.stripPriceMark ? P.stripPriceMark(name || '') : (name || '')))
-          .split(' ').filter(function (t) { return !!t; });
-      }
-      function versionSet(name) {
-        var toks = toksOf(name), set = {};
-        toks.forEach(function (t) {
-          var w = t.replace(/[0-9]/g, '');
-          if (VERSION[w]) set[VERSION[w]] = 1;
-        });
-        var hasCold = toks.indexOf('كولد') >= 0 || toks.indexOf('cold') >= 0;
-        var hasFlu = toks.indexOf('فلو') >= 0 || toks.indexOf('flu') >= 0;
-        if (hasCold && hasFlu) set.coldflu = 1;
-        else if (hasFlu) set.flu = 1;
-        else if (hasCold) set.cold = 1;
-        return set;
-      }
-      function identityWords(name) {
-        var brand = brandWordOf(name);
-        var seenBrand = false, outW = [], seen = {};
-        toksOf(name).forEach(function (t) {
-          var w = t.replace(/[0-9]/g, '');
-          if (!seenBrand && w === brand) { seenBrand = true; return; }
-          if (w.length < 2 || SKIPW[w] || VERSION[w]) return;
-          if (w === 'كولد' || w === 'فلو' || w === 'cold' || w === 'flu') return;
-          if (seen[w]) return;
-          seen[w] = 1; outW.push(w);
-        });
-        return outW;
-      }
-      function packInfo(name) {
-        var toks = toksOf(name);
-        var COUNT = { 'قرص':1,'اقراص':1,'ق':1,'تاب':1,'كبسول':1,'كبسوله':1,'كبسولة':1,'كيس':1,'اكياس':1,'امبول':1,'فيال':1,'لبوس':1,'ساشيت':1,'تحاميل':1,'قلم':1,'اقلام':1,'خرطوشه':1,'خراطيش':1 };
-        var total = '', strip = '';
-        toks.forEach(function (t, ti) {
-          var m = t.match(/^([0-9]+(?:\.[0-9]+)?)(.*)$/);
-          if (!m) return;
-          var v = String(parseFloat(m[1])), rest = m[2] || '', next = toks[ti + 1] || '';
-          if (COUNT[rest] || COUNT[next]) { if (!total) total = v; }
-          else if (rest === 'شريط' || rest === 'شرايط' || next === 'شريط' || next === 'شرايط') {
-            if (!strip) strip = v;
-          }
-        });
-        var a = P.attrsOf(name);
-        var size = String(a.conc || '').split('/').filter(function (x) { return /ml$/.test(x); }).join('+');
-        return { total: total, strip: strip, size: size };
-      }
-      function formFams(name) {
-        var set = {};
-        (P.attrsOf(name).forms || []).forEach(function (f) { set[FAM[f] || f] = 1; });
-        return Object.keys(set);
-      }
-      function setKeysEq(a, b) {
-        var ka = Object.keys(a), kb = Object.keys(b);
-        return ka.length === kb.length && ka.every(function (k) { return !!b[k]; });
-      }
-      function wordIn(w, arr) {
-        return arr.some(function (x) {
-          return x === w || (w.length >= 5 && x.length >= 5 && lev(w, x) <= 1);
-        });
-      }
-      /* التركيز المركّب بمكوّناته كلها — concConflictOf بره */
-      function concConflict(aName, bName) { return concConflictOf(aName, bName); }
-      /* كلمات العرض مفرّقة (المالك، عيّنة #20 «عرض خاص»): صف فيه
-         عرض/بونص/هدية/1+1/مجاني ما يندمجش بالسعر مع صف عادي —
-         العرض ممكن يكون عبوة أو كمية مختلفة بنفس السعر العام */
-      var OFFERW = { 'عرض':1, 'بونص':1, 'هديه':1, 'مجاني':1, 'مجانيه':1, 'خاص':1 };
-      function hasOffer(name) {
-        if (/1\s*\+\s*1/.test(String(name || ''))) return true;
-        return toksOf(name).some(function (t) {
-          return !!OFFERW[t.replace(/[0-9]/g, '')];
-        });
-      }
       function itemCompat(aName, bName) {
         var ba = brandWordOf(aName), bb = brandWordOf(bName);
         if (!ba || !bb || ba.length <= 3 || bb.length <= 3) return false;
@@ -4450,6 +4552,12 @@
         if (pa.total && pb.total && pa.total !== pb.total) return false;
         if (pa.strip && pb.strip && pa.strip !== pb.strip) return false;
         if (pa.size && pb.size && pa.size !== pb.size) return false;
+        /* حجم جم/مل مذكور في الطرفين ومختلف (30 جم ضد 40 جم) تعارض
+           صريح، ورقم عاري مختلف (1 ضد 2) تعارض كمان — المالك */
+        var sa = sizeAmountsOf(aName), sb = sizeAmountsOf(bName);
+        if (sa.length && sb.length && sa.join('+') !== sb.join('+')) return false;
+        var na = bareNumsOf(aName), nb = bareNumsOf(bName);
+        if (na.length && nb.length && na.join('+') !== nb.join('+')) return false;
         var ia = identityWords(aName), ib = identityWords(bName);
         var subAB = ia.every(function (w) { return wordIn(w, ib); });
         var subBA = ib.every(function (w) { return wordIn(w, ia); });
@@ -4469,17 +4577,18 @@
         for (var x = 0; x < a.items.length; x++)
           for (var y = 0; y < b.items.length; y++)
             if (!itemCompat(a.items[x].name, b.items[y].name)) return false;
-        /* مخزن واحد بصنفين: الدمج يتم بس لو أصناف المخزن المتداخل
-           نفس السعر العام ±1%، وإلا يفضل منفصل */
+        /* مخزن واحد بصنفين (قاعدة المالك بعد عيّنة الأنماط، بتلغي
+           بند 7 القديم اللي كان بيسمح بنفس السعر والشكل): الدمج
+           بالسعر ما يحطش صنفين من نفس المخزن في صف واحد إلا لو
+           الاسم متطابق (تكرار حقيقي). أي اختلاف — حجم، رقم، كلمة
+           نسخة، بلس/عادة — صفين منفصلين حتى لو نفس السعر والشكل. */
         var byWidB = {};
         b.items.forEach(function (it) { (byWidB[it.wid] = byWidB[it.wid] || []).push(it); });
         for (var i = 0; i < a.items.length; i++) {
           var over = byWidB[a.items[i].wid];
           if (!over) continue;
           for (var j = 0; j < over.length; j++) {
-            var p1 = a.items[i].price, p2 = over[j].price;
-            if (typeof p1 === 'number' && typeof p2 === 'number' && p1 > 0 && p2 > 0 &&
-                Math.max(p1, p2) / Math.min(p1, p2) > 1.01) return false;
+            if (!identicalNameOf(a.items[i].name, over[j].name)) return false;
           }
         }
         return true;
@@ -4494,7 +4603,7 @@
         for (var i = 0; i < items.length; i++)
           for (var j = i + 1; j < items.length; j++)
             if (items[i].wid === items[j].wid &&
-                concConflictOf(items[i].name, items[j].name)) return true;
+                explicitDiffOf(items[i].name, items[j].name)) return true;
         return false;
       }
       function mergeReasonOf(comp) {
@@ -4617,9 +4726,10 @@
             for (var wi = 0; wi < compItems.length && !whTwo; wi++)
               for (var wj = wi + 1; wj < compItems.length; wj++)
                 if (compItems[wi].wid === compItems[wj].wid &&
-                    typeof compItems[wi].price === 'number' && typeof compItems[wj].price === 'number' &&
-                    Math.abs(compItems[wi].price - compItems[wj].price) /
-                      Math.min(compItems[wi].price, compItems[wj].price) > 0.02) whTwo = true;
+                    (explicitDiffOf(compItems[wi].name, compItems[wj].name) ||
+                     (typeof compItems[wi].price === 'number' && typeof compItems[wj].price === 'number' &&
+                      Math.abs(compItems[wi].price - compItems[wj].price) /
+                        Math.min(compItems[wi].price, compItems[wj].price) > 0.02))) whTwo = true;
             if (spread <= 1.02 && !whTwo) stats.shadowConfidentGroups++;
             if (stats.shadowGroups.length < 50) {
               stats.shadowGroups.push({
@@ -4661,6 +4771,7 @@
       cl.confident = true;
       cl.confReason = '';
       cl.priceNote = '';
+      cl.dupNote = '';
       cl.items.forEach(function (it) {
         it.priceMark = P.priceMarkOf ? P.priceMarkOf(it.name) : '';
         it.priceOld = '';
@@ -4705,6 +4816,11 @@
             var a = arr[i], b = arr[j];
             if (Math.abs(a.price - b.price) / Math.min(a.price, b.price) > 0.02) sameWhTwo = true;
             if (concDiffers(a.name, b.name)) sameWhTwo = true;
+            /* قاعدة المالك: مخزن بمنتجين مختلفين بنفس السعر (حجم
+               جم، رقم عاري، بلس/عادة، كلمة هوية) الصف مش واثق —
+               الدمج بس للاسم المتطابق ويتعلم «مكرر في المخزن» */
+            if (explicitDiffOf(a.name, b.name)) sameWhTwo = true;
+            else if (identicalNameOf(a.name, b.name)) cl.dupNote = 'مكرر في المخزن';
           }
         }
       });
@@ -4890,12 +5006,15 @@
     var flipSheets = [];
     Object.keys(byWid).forEach(function (wid) {
       var st = flippedSheetStats(byWid[wid]);
-      if (st.flipped) flipSheets.push({
+      var nameSt = (typeof nameFlipStats === 'function') ? nameFlipStats(byWid[wid]) : null;
+      if (st.flipped || (nameSt && nameSt.flipped)) flipSheets.push({
         wid: wid, whName: whName[wid] || '', suspect: st.suspect,
         suspectPrice: st.suspectPrice, weakSuspect: st.weakSuspect, decDisc: st.decDisc,
         /* V.358: أي عمود مقلوب بالظبط */
         priceFlipped: st.priceFlipped, discFlipped: st.discFlipped,
         weakPrice: st.weakPrice, decPrice: st.decPrice,
+        nameFlipped: !!(nameSt && nameSt.flipped),
+        decNames: nameSt ? nameSt.decNames : 0,
         /* V.355: بيانات «اعرضهم عليّ» — الاسم والقيمة المخزنة والمصححة */
         preview: flipPreviewItems(byWid[wid])
       });
@@ -5775,7 +5894,8 @@
          بأسمائه في خانة المخزن، وسبب الثقة وملحوظة السعر الجديد معاه */
       var g = groups[gk] = { key: gk, name: cl.items[0].name, byWh: {}, byWhAll: {},
         confident: cl.confident !== false, confReason: cl.confReason || '',
-        priceNote: cl.priceNote || '', priceSpread: cl.priceSpread || 1 };
+        priceNote: cl.priceNote || '', dupNote: cl.dupNote || '',
+        priceSpread: cl.priceSpread || 1 };
       cl.items.forEach(function (it) {
         (g.byWhAll[it.wid] = g.byWhAll[it.wid] || []).push(it);
         var cur = g.byWh[it.wid];
@@ -6294,7 +6414,9 @@
           (g.confident === false && g.confReason
             ? '<div class="mx-flag mx-flag-conf">' + esc(g.confReason) + '</div>' : '') +
           (g.priceNote
-            ? '<div class="mx-flag mx-flag-note">' + esc(g.priceNote) + '</div>' : '');
+            ? '<div class="mx-flag mx-flag-note">' + esc(g.priceNote) + '</div>' : '') +
+          (g.dupNote
+            ? '<div class="mx-flag mx-flag-note">' + esc(g.dupNote) + '</div>' : '');
         html += '<tr><td class="mx-label">' + label + '</td>';
         mainCols.forEach(function (wid) { html += cellHtml(g, wid, rowMax, flagsByWid[wid]); });
         html += extraCellHtml(g, rowMax, flagsByWid);
