@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.20.152';
-  var APP_EDITS = 257;  /* V.371 */
+  var APP_VERSION = '2.20.153';
+  var APP_EDITS = 258;  /* V.372 */
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -429,6 +429,20 @@
     return '<div class="empty">لسه ما رفعتش مخازن.<br/>ارفع شيتات المخازن الأول عشان تقدر تبحث وتقارن.</div>' +
       '<button class="btn" type="button" data-go-warehouses>ارفع شيتات المخازن</button>';
   }
+  /* V.372: أول تشغيل للعميل الجديد — خطوات قصيرة وزرار رفع بارز.
+     اللي عنده شيتات محفوظة ما يشوفهاش خالص. */
+  function firstRunHtml(list) {
+    if (emptyStateKind(list) !== 'no-warehouses') return '';
+    return '<section class="first-run" aria-label="ابدأ من هنا">' +
+      '<h1>ابدأ في 3 خطوات</h1>' +
+      '<ol class="first-steps">' +
+      '<li><b>ارفع شيتات المخازن</b><span>شيت كل مخزن عندك، Excel أو PDF أو صورة.</span></li>' +
+      '<li><b>ابحث عن صنف وقارن الخصم</b><span>تشوف سعره بعد الخصم في كل مخزن.</span></li>' +
+      '<li><b>اعمل طلبيتك</b><span>اختار الأعلى خصم وانسخ الطلبية جاهزة.</span></li>' +
+      '</ol>' +
+      '<button class="btn first-run-cta" type="button" data-go-warehouses>ارفع شيتات المخازن</button>' +
+      '</section>';
+  }
   function paintSearchEmpty(body, summary) {
     return DB.listWarehouses().then(function (list) {
       state.warehouses = list;
@@ -508,6 +522,7 @@
   function renderHome() {
     setTopChip('');
     main.innerHTML = dbBanner() +
+      '<div id="home-first-run"></div>' +
       '<div class="home-actions">' +
       '<button class="card big" data-go="compare">' +
       '<span class="icon">' + ICON_SEARCH + '</span>' +
@@ -531,6 +546,8 @@
 
     DB.listWarehouses().then(function (list) {
       state.warehouses = list;
+      var fr = document.getElementById('home-first-run');
+      if (fr) fr.innerHTML = firstRunHtml(list);
       var saved = list.filter(function (w) { return w.status !== 'draft' && !w.__broken; });
       var items = saved.reduce(function (s, w) { return s + (typeof w.rowCount === 'number' ? w.rowCount : 0); }, 0);
       var el = document.getElementById('home-counts');
@@ -4025,7 +4042,13 @@
     /* جسر عربي ↔ إنجليزي: «باراسيتامول» = «paracetamol» */
     /* V.327: المفتاح الصوتي بيشيل الحروف المتحركة، فكلمات مختلفة تمامًا بتطلع نفس المفتاح
        («اموكسيل» و«ميوكوسول» = mksl). لازم الحرف الأول يتطابق قبل ما نعتبرهم نفس الاسم. */
-    if (qw.phon && w.phon && qw.soft && w.soft && qw.soft.charAt(0) === w.soft.charAt(0) && phonMatches(qw.phon, w.phon)) return true;
+    if (qw.phon && w.phon && qw.soft && w.soft && qw.soft.charAt(0) === w.soft.charAt(0) && phonMatches(qw.phon, w.phon)) {
+      /* V.372: علامتان عربيتان مختلفتان بنفس الهيكل الصوتي (ميلوكين/مالكون
+         = mlkn) ما يتطابقوش — التهجئة الحقيقية لنفس العلامة قريبة في
+         الحروف نفسها (مسافة ≤2)، والجسر العربي↔اللاتيني زي ما هو. */
+      var bothAr = /[\u0600-\u06FF]/.test(qw.raw || '') && /[\u0600-\u06FF]/.test(w.raw || '');
+      if (!bothAr || lev(qw.soft, w.soft, 3) <= 2) return true;
+    }
     if (!w.sk) return false;
     if (w.sk.indexOf(qw.sk) !== 0) return false;
     if (w.soft.charAt(0) !== qw.soft.charAt(0)) return false;
@@ -4090,7 +4113,7 @@
      'الحكمه hikma جلاكسو gsk استرازينيكا astrazeneca ميرك merck باير bayer روش roche ' +
      'ابوت abbott ليلي lilly سيديكو cidico النيل ميديزن medizen فارم pharma ' +
      'قرص اقراص تاب كبسول كبسوله كبسولة معلق شراب امبول فيال لبوس نقط قطره كريم مرهم محلول فوار بخاخ بخاخه ' +
-     'جل جيل لوشن لوسيون شامبو غسول مضمضه تحاميل ساشيت بودره مسحوق حقن اكياس كيس سبراي اسبراي صابون معجون استنشاق ' +
+     'جل جيل لوشن لوسيون شامبو غسول مضمضه تحاميل اقماع ساشيت بودره مسحوق حقن اكياس كيس سبراي اسبراي صابون معجون استنشاق ' +
      'سيرم سيروم بالم رول بلسم زيت اسبري اسبرى قلم اقلام خرطوشه خراطيش ' +
      'tab tabs tablet tablets cap caps capsule syr syrup supp amp ampoule vial drop drops ' +
      'oint ointment cream gel eff spray sol solution lotion shampoo wash mouthwash powder sachet ' +
@@ -4142,7 +4165,7 @@
     };
     var FORM_WORDS = {};
     ('قرص اقراص ق تاب كبسول كب شراب شر امبول امب امبوله فيال لبوس لب نقط قطره قط كريم كر مرهم مر ' +
-     'محلول فوار بخاخ بخاخه جل جيل لوشن لوسيون شامبو غسول مضمضه تحاميل ساشيت بودره مسحوق حقن اكياس كيس سبراي اسبراي صابون معجون معلق كبسوله شريط شرايط استنشاق ' +
+     'محلول فوار بخاخ بخاخه جل جيل لوشن لوسيون شامبو غسول مضمضه تحاميل اقماع ساشيت بودره مسحوق حقن اكياس كيس سبراي اسبراي صابون معجون معلق كبسوله شريط شرايط استنشاق ' +
      'سيرم سيروم بالم رول بلسم زيت اسبري قلم اقلام خرطوشه خراطيش برطمان ' +
      'tab tabs tablet tablets cap caps capsule syr syrup supp amp ampoule ' +
      'vial drop drops oint ointment cream gel eff spray sol solution lotion shampoo wash mouthwash powder sachet serum balm roll oil pen').split(' ')
@@ -4282,7 +4305,7 @@
           /* V.359: العبوة عدد قبل شكل معدود («12 قرص») — رقم قبل كريم/شراب
              تركيز («1% كريم»)، ورقم بعد الشكل بونص/سعر («12 ق - 18»،
              «12 قرص 180 ج») إلا لو مفيش عبوة تانية مذكورة */
-          var COUNTABLE = { 'قرص':1,'اقراص':1,'ق':1,'تاب':1,'كبسول':1,'كب':1,'كبسوله':1,'امبول':1,'امب':1,'فيال':1,'لبوس':1,'ساشيت':1,'اكياس':1,'كيس':1,'تحاميل':1,'قلم':1,'اقلام':1,'خرطوشه':1,'خراطيش':1,'ك':1 };  /* V.360: قلم/خرطوشة عدد عبوة صريح */
+          var COUNTABLE = { 'قرص':1,'اقراص':1,'ق':1,'تاب':1,'كبسول':1,'كب':1,'كبسوله':1,'امبول':1,'امب':1,'فيال':1,'لبوس':1,'ساشيت':1,'اكياس':1,'كيس':1,'تحاميل':1,'اقماع':1,'قلم':1,'اقلام':1,'خرطوشه':1,'خراطيش':1,'ك':1 };  /* V.360: قلم/خرطوشة عدد عبوة صريح */
           if (COUNTABLE[next]) pack[v] = 1;
           else if (COUNTABLE[prev] && !Object.keys(pack).length && parseFloat(v) <= 60) pack[v] = 1;
         }
@@ -4676,7 +4699,7 @@
      'ابوت abbott البوت ليلي lilly سيديكو cidico النيل ميديزن medizen فارم pharma ' +
      'قرص اقراص ق تاب كبسول كب كبسوله كبسولة شراب شر معلق امبول امب امبوله فيال لبوس لب ' +
      'نقط قطره قط كريم كر مرهم مر محلول فوار فواره بخاخ بخاخه جل جيل لوشن لوسيون شامبو ' +
-     'غسول مضمضه تحاميل ساشيت ساشيه بودره بودرة مسحوق حقن حقنه اكياس كيس سبراي اسبراي ' +
+     'غسول مضمضه تحاميل اقماع ساشيت ساشيه بودره بودرة مسحوق حقن حقنه اكياس كيس سبراي اسبراي ' +
      'صابون صابونه معجون سيرم سيروم بالم رول بلسم زيت اسبري قلم اقلام خرطوشه خراطيش برطمان ' +
      'شريط شرايط استنشاق بخار فايبور ريليز علبه باكت كرتونه عبوه للبشره للشعر للوجه للجسم رقم نمره ' +
      'مجم ملجم مج جم جرام غم غرام مل ملي مللي ميكروجرام وحده مليون ' +
@@ -4724,7 +4747,7 @@
     }
     function packInfo(name) {
       var toks = toksOf(name);
-      var COUNT = { 'قرص':1,'اقراص':1,'ق':1,'تاب':1,'كبسول':1,'كبسوله':1,'كبسولة':1,'كيس':1,'اكياس':1,'امبول':1,'فيال':1,'لبوس':1,'ساشيت':1,'تحاميل':1,'قلم':1,'اقلام':1,'خرطوشه':1,'خراطيش':1 };
+      var COUNT = { 'قرص':1,'اقراص':1,'ق':1,'تاب':1,'كبسول':1,'كبسوله':1,'كبسولة':1,'كيس':1,'اكياس':1,'امبول':1,'فيال':1,'لبوس':1,'ساشيت':1,'تحاميل':1,'اقماع':1,'قلم':1,'اقلام':1,'خرطوشه':1,'خراطيش':1 };
       var total = '', strip = '';
       toks.forEach(function (t, ti) {
         var m = t.match(/^([0-9]+(?:\.[0-9]+)?)(.*)$/);
@@ -4974,6 +4997,13 @@
                               P.aliasForms(bb).indexOf(ba) >= 0));
           if (!exactBrand) return false;
         }
+        /* V.372: العلامة نفسها لازم تتطابق — هيكل صوتي واحد لعلامتين
+           عربيتين مختلفتين (ميلوكين/مالكون) مش دليل نفس الصنف */
+        function mkBrand(w) {
+          return { raw: w, sk: P.translitSkeleton(w), soft: P.translitSoft(w), phon: P.translitPhon(w) };
+        }
+        if (ba !== bb && !wordMatches(mkBrand(ba), mkBrand(bb)) &&
+            !wordMatches(mkBrand(bb), mkBrand(ba))) return false;
         var va = versionSet(aName), vb = versionSet(bName);
         if (Object.keys(va).length && Object.keys(vb).length && !setKeysEq(va, vb)) return false;
         if (hasOffer(aName) !== hasOffer(bName)) return false;
@@ -6014,7 +6044,7 @@
     'كبسول': 'cap', 'كبسولة': 'cap', 'كبسولات': 'cap', 'cap': 'cap', 'caps': 'cap',
     'امبول': 'amp', 'أمبول': 'amp', 'امبولة': 'amp', 'امبولات': 'amp', 'amp': 'amp', 'ampoule': 'amp',
     'فيال': 'vial', 'فيالة': 'vial', 'vial': 'vial',
-    'لبوس': 'supp', 'لبوسة': 'supp', 'لبوسه': 'supp', 'تحاميل': 'supp', 'supp': 'supp',
+    'لبوس': 'supp', 'لبوسة': 'supp', 'لبوسه': 'supp', 'تحاميل': 'supp', 'اقماع': 'supp', 'أقماع': 'supp', 'اقماعة': 'supp', 'supp': 'supp',
     'نقط': 'drop', 'قطرة': 'drop', 'قطرات': 'drop', 'drop': 'drop', 'drops': 'drop',
     'فوار': 'eff', 'اكياس': 'eff', 'أكياس': 'eff', 'كيس': 'eff', 'eff': 'eff',
     'كريم': 'cream', 'cream': 'cream',
@@ -8624,7 +8654,7 @@
     'ق':'tab','قرص':'tab','اقراص':'tab','أقراص':'tab','ك':'cap','كبسوله':'cap','كبسولة':'cap','كبسول':'cap','كبسولات':'cap','كبس':'cap',
     'ش':'syr','شراب':'syr','شرب':'syr','سيرب':'syr','سيروب':'syr','كريم':'cream','مرهم':'oint','دهان':'oint',
     'قطره':'drops','قطرة':'drops','قطرات':'drops','نقط':'drops','امبول':'amp','امبولات':'amp','فيال':'vial',
-    'كيس':'sachet','اكياس':'sachet','لبوس':'supp','تحاميل':'supp','معلق':'susp','سبراي':'spray','بخاخ':'spray',
+    'كيس':'sachet','اكياس':'sachet','لبوس':'supp','تحاميل':'supp','اقماع':'supp','أقماع':'supp','معلق':'susp','سبراي':'spray','بخاخ':'spray',
     'اسبراي':'spray','جل':'gel','محلول':'sol','لوشن':'lotion','لوسيون':'lotion','شامبو':'shampoo','بودر':'powder','مسحوق':'powder','فيلم':'film',
     'حقن':'amp','حقنة':'amp','امبوله':'amp','امبولة':'amp','لاصق':'patch','موس':'foam','بخاخه':'spray','بخاخة':'spray','ايفوهالر':'spray','ديسكس':'spray',
     'سيرم':'serum','زيت':'oil','زجاجه':'bottle','زجاجة':'bottle','عبوه':'bottle','عبوة':'bottle','ثلاجة':'fridge','ثلاجه':'fridge','ماسك':'mask','غسول':'wash','صابون':'soap','تونر':'toner','مقشر':'scrub','مرطب':'cream',

@@ -19,8 +19,9 @@ c('معالج تمام للكل: done ok وreview تتشال وconfirmed',
   /scan-rev-ok-all[\s\S]{0,400}r\.review && !r\.done\) \{ r\.done = 'ok'; r\.review = false; r\.confirmed = true;/.test(app));
 c('معالج حذف الكل: done del لأصناف المراجعة الحية بس',
   /scan-rev-del-all[\s\S]{0,300}r\.review && !r\.done\) \{ r\.done = 'del';/.test(app));
-c('شريط العنوان كلاس في CSS ثابت',
-  /\.scan-bar \{\s*position: sticky; top: 0; z-index: 6; background: #f3f5f3;/.test(css));
+/* V.372: الشريط بيقف تحت الهيدر الثابت مش فوقه (كان top: 0 فراكب) */
+c('شريط العنوان كلاس في CSS ثابت تحت الهيدر',
+  /\.scan-bar \{\s*position: sticky; top: calc\(64px \+ env\(safe-area-inset-top, 0px\)\); z-index: 6; background: #f3f5f3;/.test(css));
 c('شريط العنوان ليلي غامق',
   /html\.dark \.scan-bar \{ background: #101614; \}/.test(css));
 c('مفيش خلفية شريط inline فاتحة في app.js',

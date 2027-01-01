@@ -353,6 +353,16 @@ table.ord .ord-nm { font-weight: 700; }
 
 /* ---------- الرئيسية الجديدة + شريط الرجوع ---------- */
 .home-actions { display: flex; flex-direction: column; gap: 12px; margin-top: 4px; }
+/* V.372: أول تشغيل — خطوات البداية للعميل الجديد */
+.first-run { background: #fff; border: 1px solid #e2e7e2; border-radius: 22px; padding: 18px; display: flex; flex-direction: column; gap: 12px; }
+.first-run h1 { font-size: 23px; }
+.first-steps { margin: 0; padding-inline-start: 22px; display: flex; flex-direction: column; gap: 10px; }
+.first-steps li { line-height: 1.5; }
+.first-steps b { display: block; font-size: 16px; }
+.first-steps span { color: #66716a; font-size: 14px; }
+.first-run-cta { width: 100%; }
+html.dark .first-run { background: #17201d; border-color: #26332f; color: #e7efec; }
+html.dark .first-steps span { color: #9fb3ac; }
 .home-extra { margin-top: 2px; }
 .screen-top { display: flex; align-items: center; min-height: 34px; }
 .back-btn {
@@ -383,7 +393,7 @@ table.ord .ord-nm { font-weight: 700; }
 .chip-q.on { background: #0f6b5a; color: #fff; border-color: #0f6b5a; }
 
 /* شريط الرجوع (سلوت ثابت فوق المحتوى) */
-.bar-slot { padding: 6px 15px 0; }
+.bar-slot { padding: 6px 0 0; }
 .bar-slot .back-btn { display: inline-flex; }
 
 /* خانة أعلى خصم في كل عمود = أخضر فاتح جداً، والباقي أحمر فاتح */
@@ -481,7 +491,7 @@ table.ord .ord-nm { font-weight: 700; }
 .scan-head-rev { color: #b23a2f; }
 /* V.368: شريط عنوان ثابت لأقسام الطلبية — خلفية بلون الصفحة في الوضعين */
 .scan-bar {
-  position: sticky; top: 0; z-index: 6; background: #f3f5f3;
+  position: sticky; top: calc(64px + env(safe-area-inset-top, 0px)); z-index: 6; background: #f3f5f3;
   display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap;
   gap: 10px; padding: 8px 0; margin-top: 6px;
 }
@@ -732,7 +742,8 @@ html.dark .sheet { background: rgba(0,0,0,.6); }
 html.dark .diff-chip { background: #2a2113; color: #e8c98a; }
 html.dark .toast { background: #0f6b5a; color: #fff; }
 html.dark .cmp-query, html.dark .recent { color: #9fb3ac; }
-html.dark .back-bar, html.dark .top { background: transparent; }
+/* V.372: الهيدر الثابت لازم يغطي المحتوى اللي بيعدي تحته — خلفية صلبة ليلي */
+html.dark .top { background: #101614; }
 
 /* ===== V.307: واجهة الموبايل ===== */
 /* زرار نسخ واحد + قايمة */
@@ -803,8 +814,13 @@ html.dark .form-chip.on { background: #e7efec; color: #101614; border-color: #e7
 html, body { transform: none; }
 
 /* V.361: الصف المعلّم مكدّس بأسمائه في خانة المخزن، والسعر القديم باهت */
-.mx-stack-cell { vertical-align: top; }
-.mx-stack-item { padding: 3px 2px; border-bottom: 1px dashed #e3e8e4; }
+.mx-stack-cell { vertical-align: top; min-width: 0; }
+.mx-stack-item { display: flex; flex-direction: column; gap: 2px; min-width: 0;
+  padding: 6px 4px; margin-bottom: 6px; border: 1px solid #e3e8e4; border-radius: 8px; }
+.mx-stack-item .mx-item-name { font-size: 10px; line-height: 1.45; }
+.mx-stack-item .mx-disc { font-size: 15px; line-height: 1.3; }
+.mx-stack-item .mx-psm { white-space: normal; overflow-wrap: anywhere; line-height: 1.4; font-size: 9px; }
+.mx-stack-item.mx-old { font-size: inherit; }
 .mx-stack-item:last-child { border-bottom: 0; }
 .mx-stack-top { background: #e8f7ee; border-radius: 8px; box-shadow: inset 0 0 0 2px #b7e4c7; }
 .mx-item-name { font-size: 9px; font-weight: 800; color: #3c4a43; line-height: 1.35; overflow-wrap: anywhere; }
@@ -824,7 +840,7 @@ html.dark .mx-split-btn { background: #1d2a26; color: #7fd9c1; border-color: #2e
 .mx-extra-stack { margin-bottom: 4px; }
 .mx-extra-wh { display: block; font-size: 9px; font-weight: 900; color: #4c7a6f; }
 html.dark .mx-item-name { color: #c9d6d0; }
-html.dark .mx-stack-item { border-bottom-color: #26332f; }
+html.dark .mx-stack-item { border-color: #26332f; background: #141d1a; }
 html.dark .mx-stack-top { background: #123528; box-shadow: inset 0 0 0 2px #1d5c43; }
 
 /* V.361: قصاصة المراجعة مكبّرة بعرض الشاشة، وسطور «اعرضهم» المتجاهلة */
