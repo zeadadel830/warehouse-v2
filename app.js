@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.20.148';
-  var APP_EDITS = 253;  /* V.367 */
+  var APP_VERSION = '2.20.149';
+  var APP_EDITS = 254;  /* V.368 */
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -8143,14 +8143,20 @@
         '</div>';
     }
     if (ok.length) {
-      html += '<div class="scan-bar" style="position:sticky;top:0;z-index:6;background:#f3f5f3;' +
-        'display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 0;margin-top:6px">' +
-        '<h3 class="scan-head" style="margin:0">اتطابقت (' + fmtInt(ok.length) + ')</h3>' +
+      html += '<div class="scan-bar">' +
+        '<h3 class="scan-head">اتطابقت (' + fmtInt(ok.length) + ')</h3>' +
         '<button class="btn small" id="scan-ok-all" type="button">تمام للكل (' + fmtInt(ok.length) + ')</button>' +
         '</div>' + ok.map(cellHtml).join('');
     }
     if (rev.length) {
-      html += '<h3 class="scan-head scan-head-rev">محتاج مراجعة (' + fmtInt(rev.length) + ')</h3>' +
+      /* V.368: زرارين جماعيين جنب «محتاج مراجعة» بطلب المالك —
+         «تمام للكل» نفس سلوك «تمام» الفردي على الكل، و«حذف الكل» يشيلهم كلهم. */
+      html += '<div class="scan-bar">' +
+        '<h3 class="scan-head scan-head-rev">محتاج مراجعة (' + fmtInt(rev.length) + ')</h3>' +
+        '<div class="scan-bar-actions">' +
+        '<button class="btn small" id="scan-rev-ok-all" type="button">تمام للكل (' + fmtInt(rev.length) + ')</button>' +
+        '<button class="btn danger small" id="scan-rev-del-all" type="button">حذف الكل (' + fmtInt(rev.length) + ')</button>' +
+        '</div></div>' +
         '<p class="muted small">الأسماء دي مطابقتها ضعيفة أو مفيش. راجعها بنفسك قبل ما تطلب.</p>' +
         rev.map(cellHtml).join('');
     }
@@ -8164,6 +8170,27 @@
         if (!n) { toast('مفيش أصناف مطابقة عشان تتضاف'); return; }
         var left = rows.filter(function (r) { return r.review && !r.done; }).length;
         toast('اتضاف ' + arNum(n) + (left ? '، و' + arNum(left) + ' محتاجين تأكيد الجرعة' : ''));
+      });
+    }
+    var revOkAllBtn = document.getElementById('scan-rev-ok-all');
+    if (revOkAllBtn) {
+      revOkAllBtn.addEventListener('click', function () {
+        var n = 0;
+        rows.forEach(function (r) {
+          if (r.review && !r.done) { r.done = 'ok'; r.review = false; r.confirmed = true; n++; }
+        });
+        go('order-scan');
+        toast(n ? 'اتضاف ' + arNum(n) : 'مفيش أصناف محتاجة مراجعة عشان تتضاف');
+      });
+    }
+    var revDelAllBtn = document.getElementById('scan-rev-del-all');
+    if (revDelAllBtn) {
+      revDelAllBtn.addEventListener('click', function () {
+        var n = 0;
+        rows.forEach(function (r) { if (r.review && !r.done) { r.done = 'del'; n++; } });
+        var left = rows.filter(function (r) { return !r.done; }).length;
+        go('order-scan');
+        toast('اتشال ' + arNum(n) + ' من الطلبية · فاضل ' + fmtInt(left));
       });
     }
     main.querySelectorAll('[data-ok]').forEach(function (b) {
