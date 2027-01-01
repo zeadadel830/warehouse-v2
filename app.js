@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.20.149';
-  var APP_EDITS = 254;  /* V.368 */
+  var APP_VERSION = '2.20.150';
+  var APP_EDITS = 255;  /* V.369 */
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -1328,11 +1328,33 @@
 
   function flipNameDecimals(items) {
     var changed = 0;
+    function numOf(s) {
+      return parseInt(String(s)
+        .replace(/[\u0660-\u0669]/g, function (d) {
+          return String('\u0660\u0661\u0662\u0663\u0664\u0665\u0666\u0667\u0668\u0669'.indexOf(d));
+        })
+        .replace(/[\u06F0-\u06F9]/g, function (d) {
+          return String('\u06F0\u06F1\u06F2\u06F3\u06F4\u06F5\u06F6\u06F7\u06F8\u06F9'.indexOf(d));
+        }), 10);
+    }
     (items || []).forEach(function (it) {
       if (!it || !it.name) return;
       var before = String(it.name);
       var after = before.replace(/([0-9\u0660-\u0669\u06F0-\u06F9]+)\s*[.\u066B]\s*([0-9\u0660-\u0669\u06F0-\u06F9]+)/g,
-        function (m, a, b) { return b + '.' + a; });
+        function (m, a, b, offset, whole) {
+          /* حارس المالك (ابتاميل): «٢.٤٠٠ جم» مش 400.2 — الـ2 رقم
+             المرحلة (في منه 1 و2) والـ400 حجم العبوة بالجرام.
+             رقم مرحلة صغير (1-4) + مئات مدوّرة (≥100) ومش وراها
+             وحدة تركيز (مجم) = مرحلة وحجم، النقطة تبقى مسافة
+             والمرحلتين يفضلوا مفرّقين. القلوبات الحقيقية زي
+             «5.312» ← 312.5 و«5.228 مجم» ← 228.5 شغالة زي ما هي. */
+          var av = numOf(a), bv = numOf(b);
+          var rest = whole.slice(offset + m.length).replace(/^\s+/, '');
+          var concUnit = /^(مجم|ملجم|مج|mg|mcg)(?![A-Za-z\u0600-\u06FF])/i.test(rest);
+          if (av >= 1 && av <= 4 && bv >= 100 && bv % 100 === 0 && !concUnit)
+            return a + ' ' + b;
+          return b + '.' + a;
+        });
       if (after !== before) { it.name = after; changed++; }
     });
     return changed;
@@ -2704,9 +2726,12 @@
   }
 
   /* عدّاد فصل الصفوف المدموجة بالسعر — محلي على الجهاز بس، بيظهر في
-     «فحص الشيتات». زر/لمسة الفصل نفسها مرحلة جاية (بعد العنوان
-     والشارة)؛ هنا التخزين والعرض بس، ومفيش فصل متاح للمستخدم لسه. */
+     «فحص الشيتات». V.369: الدمج شغال فعلياً بقرار المالك بعد مراجعة
+     عيّنة الـ30، وزرار الفصل على الصف المدموج بيسجل هنا وبيحفظ
+     مفتاح المجموعة المفصولة محلياً عشان ما ترجعش تندمج في البحث
+     الجاي على نفس الجهاز. */
   var PRICE_SPLIT_KEY = 'wh_price_split_count:v1';
+  var PRICE_SPLIT_KEYS_KEY = 'wh_price_split_keys:v1';
   function priceSplitCount() {
     try { return parseInt(localStorage.getItem(PRICE_SPLIT_KEY) || '0', 10) || 0; }
     catch (e) { return 0; }
@@ -2716,7 +2741,22 @@
     try { localStorage.setItem(PRICE_SPLIT_KEY, String(n)); } catch (e) { void 0; }
     return n;
   }
-  window.WHPriceSplit = { record: recordPriceSplit, count: priceSplitCount };
+  function priceSplitKeys() {
+    try {
+      var v = JSON.parse(localStorage.getItem(PRICE_SPLIT_KEYS_KEY) || '[]');
+      return Array.isArray(v) ? v : [];
+    } catch (e) { return []; }
+  }
+  function addPriceSplitKey(key) {
+    if (!key) return;
+    var keys = priceSplitKeys();
+    if (keys.indexOf(key) >= 0) return;
+    keys.push(key);
+    try { localStorage.setItem(PRICE_SPLIT_KEYS_KEY, JSON.stringify(keys)); }
+    catch (e) { void 0; }
+  }
+  window.WHPriceSplit = { record: recordPriceSplit, count: priceSplitCount,
+    keys: priceSplitKeys, addKey: addPriceSplitKey };
 
   function renderAudit() {
     setTopChip('');
@@ -2748,10 +2788,10 @@
         var ms = res.mergeStats;
         html += '<div class="card"><h2 style="margin:0 0 6px">قياس الدمج بالسعر (للمالك)</h2>' +
           '<p class="sub small">' +
-          'وضع الظل: الدمج بالسعر محسوب ومتسجل هنا بس، والعرض والطلب و«الأعلى خصم» قبل الدمج زي ما هم. ' +
-          'صفوف كانت هتندمج بالسعر: ' + fmtInt(ms.mergedRows) + ' صف في ' + fmtInt(ms.mergedGroups) + ' مجموعة' +
-          (ms.shadow ? ' (منها ' + fmtInt(ms.shadowConfidentGroups) + ' مجموعة كانت هتبقى واثقة)' : '') + '. ' +
-          'الثقة في العرض الحالي (قبل الدمج): ' + fmtInt(ms.confidentRows) + ' من ' + fmtInt(ms.rows) + ' صف (' +
+          'الدمج بالسعر شغال فعلياً في العرض والطلب و«الأعلى خصم» (قرار المالك بعد مراجعة عيّنة الـ30). ' +
+          'صفوف اندمجت بالسعر: ' + fmtInt(ms.mergedRows) + ' صف في ' + fmtInt(ms.mergedGroups) + ' مجموعة' +
+          ' (منها ' + fmtInt(ms.confidentGroups || 0) + ' مجموعة واثقة). ' +
+          'الثقة بعد الدمج: ' + fmtInt(ms.confidentRows) + ' من ' + fmtInt(ms.rows) + ' صف (' +
             fmtInt(Math.round(ms.confidentRate * 100)) + '٪)، وفي الصفوف متعددة المخازن ' +
             fmtInt(ms.confidentMultiRows) + ' من ' + fmtInt(ms.multiRows) + ' (' +
             fmtInt(Math.round(ms.confidentMultiRate * 100)) + '٪). ' +
@@ -2767,10 +2807,10 @@
           'مرات فصل صف مدموج على الجهاز ده: ' + fmtInt(priceSplitCount()) + '.' +
           '</p>' +
           /* ٣٠ مرشح دمج عشوائي من شيتات الجهاز — للمالك بس */
-          ((ms.shadowGroups && ms.shadowGroups.length)
-            ? '<p class="sub small"><b>عيّنة عشوائية ' + fmtInt(ms.shadowGroups.length) +
-              ' مرشح دمج من بياناتك:</b></p><div class="rows">' +
-              ms.shadowGroups.map(function (g, gi) {
+          ((ms.sampleGroups && ms.sampleGroups.length)
+            ? '<p class="sub small"><b>عيّنة عشوائية ' + fmtInt(ms.sampleGroups.length) +
+              ' مجموعة مدموجة بالسعر من بياناتك:</b></p><div class="rows">' +
+              ms.sampleGroups.map(function (g, gi) {
                 var whNames = {};
                 (res.warehouses || []).forEach(function (w) { whNames[w.id] = w.name || ''; });
                 return '<div class="row"><div class="row-main">' +
@@ -4209,11 +4249,12 @@
      الوحيد (مفيش تركيزين مختلفين يتنازعوا عليه) وأسعار القائمة قريبة
      (نسبة ≤1.3) — الغامض يفضل صف لوحده وفحص الشيتات يعلمه. */
   function clusterItems(items, opts) {
-    /* وضع الظل: الدمج بالسعر يتحسب ويتسجل للمالك في «فحص الشيتات»
-       بس، والعرض والطلب و«الأعلى خصم» يفضلوا قبل الدمج زي ما هم.
-       الافتراضي (من غير opts) الدمج مطبّق — الاختبارات الثابتة
-       والقياس بيستخدموه؛ شاشة المقارنة والفحص بيمرروا shadow. */
-    var priceMergeShadow = !!(opts && opts.priceMerge === 'shadow');
+    /* V.369: الدمج بالسعر شغال فعلياً بقرار المالك (راجع عيّنة الـ30
+       وقال «شغّله») — العرض والطلب و«الأعلى خصم» على الصفوف المدمجة.
+       opts.splitKeys: مفاتيح مجموعات فصلها المستخدم بدوسة واحدة،
+       ما ترجعش تندمج على جهازه. */
+    var splitKeys = {};
+    ((opts && opts.splitKeys) || []).forEach(function (k) { splitKeys[k] = 1; });
     /* تركيز مركّب بمكوّنات مفصولة بشرطة مائلة («5 / 10 / 1000 مجم»،
        «١٠٠٠/٥/١٠» من غير وحدة): attrsOf بياخد آخر مكوّنين بس
        («10/1000mg») وstatedConcOf كان بيوقع المكوّن اللي من غير وحدة
@@ -4568,7 +4609,7 @@
        «فوار/استنشاق/بخار» مش مترادفات لكل الأدوية، بتتعامل كوصف شكل
        مش هوية جوه المرحلة دي بس، ولما العلامة وكلمات الهوية والسعر
        العام ±1% وعدد الأكياس المذكور يتطابقوا كلهم. الشارة «اتجمّع
-       بالسعر» وزرار الفصل هيتطبقوا عليها زي باقي الصفوف في مرحلتهم.
+       بالسعر» وزرار الفصل بيطبقوا عليها زي باقي الصفوف (V.369).
        العلامة القصيرة (≤3 حروف) بره المرحلة أصلاً. الثقة بتتحسب
        بعد الدمج زي ما هي (V.361) — الدمج لوحده ما يخليش الصف واثق. */
     (function priceMergeStage() {
@@ -4635,7 +4676,7 @@
         return true;
       }
       var stats = { mergedGroups: 0, mergedRows: 0, unresolvedComponents: 0, unresolvedRows: 0,
-        shadow: priceMergeShadow, shadowConfidentGroups: 0, shadowGroups: [],
+        confidentGroups: 0, sampleGroups: [],
         silentVersionGroups: 0 };
       /* مخزن واحد بتركيزين مختلفين جوه صف واحد ممنوع حتى لو نفس
          السعر والشكل (المالك، #5): صف صارم فيه التعارض ده أصلاً
@@ -4757,6 +4798,16 @@
             return;
           }
           comp.sort(function (x, y) { return x - y; });
+          /* مفتاح المجموعة للفصل بدوسة واحدة: العلامة + أسماء
+             الأصناف المطبّعة — ثابت عبر البحث على نفس الشيتات */
+          var mergeKey = base + '|' + compItems.map(function (it) {
+            return P.normalize(P.canonName(it.name || ''));
+          }).filter(function (v, i, arr) { return arr.indexOf(v) === i; })
+            .sort().join('|');
+          if (splitKeys[mergeKey]) {
+            comp.forEach(function (i) { out[i].priceMergeSplit = true; });
+            return;
+          }
           stats.mergedGroups++;
           stats.mergedRows += comp.length - 1;
           /* مجموعة فيها كلمة نسخة مذكورة في طرف وساكتة في التاني
@@ -4766,40 +4817,37 @@
           var verSilentAny = compItems.some(function (it) {
             return !Object.keys(versionSet(it.name)).length; });
           if (verStatedAny && verSilentAny) stats.silentVersionGroups++;
-          if (priceMergeShadow) {
-            /* وضع الظل: يتسجل بس — الصفوف تفضل منفصلة في العرض */
-            var ps = compItems.map(function (it) { return it.price; })
-              .filter(function (v) { return typeof v === 'number' && v > 0; });
-            var spread = ps.length > 1 ? Math.max.apply(null, ps) / Math.min.apply(null, ps) : 1;
-            var whTwo = false;
-            for (var wi = 0; wi < compItems.length && !whTwo; wi++)
-              for (var wj = wi + 1; wj < compItems.length; wj++)
-                if (compItems[wi].wid === compItems[wj].wid &&
-                    (explicitDiffOf(compItems[wi].name, compItems[wj].name) ||
-                     (typeof compItems[wi].price === 'number' && typeof compItems[wj].price === 'number' &&
-                      Math.abs(compItems[wi].price - compItems[wj].price) /
-                        Math.min(compItems[wi].price, compItems[wj].price) > 0.02))) whTwo = true;
-            if (spread <= 1.02 && !whTwo) stats.shadowConfidentGroups++;
-            /* عيّنة عشوائية ٣٠ مرشح دمج من بيانات الجهاز نفسه
-               (reservoir) — المالك يراجعها في «فحص الشيتات» */
-            var sampleEntry = {
-              from: comp.length, reason: mergeReasonOf(comp),
-              items: compItems.map(function (it) {
-                return { wid: it.wid, name: it.name, price: it.price, discount: it.discount };
-              })
-            };
-            if (stats.shadowGroups.length < 30) stats.shadowGroups.push(sampleEntry);
-            else {
-              var slot = Math.floor(Math.random() * stats.mergedGroups);
-              if (slot < 30) stats.shadowGroups[slot] = sampleEntry;
-            }
-            comp.forEach(function (i) { out[i].priceMergeShadow = true; });
-            return;
+          /* قياس المالك في «فحص الشيتات» على الدمج الشغال نفسه:
+             مجموعات واثقة + عيّنة عشوائية ٣٠ مجموعة مدموجة
+             (reservoir) من بيانات الجهاز */
+          var ps = compItems.map(function (it) { return it.price; })
+            .filter(function (v) { return typeof v === 'number' && v > 0; });
+          var spread = ps.length > 1 ? Math.max.apply(null, ps) / Math.min.apply(null, ps) : 1;
+          var whTwo = false;
+          for (var wi = 0; wi < compItems.length && !whTwo; wi++)
+            for (var wj = wi + 1; wj < compItems.length; wj++)
+              if (compItems[wi].wid === compItems[wj].wid &&
+                  (explicitDiffOf(compItems[wi].name, compItems[wj].name) ||
+                   (typeof compItems[wi].price === 'number' && typeof compItems[wj].price === 'number' &&
+                    Math.abs(compItems[wi].price - compItems[wj].price) /
+                      Math.min(compItems[wi].price, compItems[wj].price) > 0.02))) whTwo = true;
+          if (spread <= 1.02 && !whTwo) stats.confidentGroups++;
+          var sampleEntry = {
+            from: comp.length, reason: mergeReasonOf(comp),
+            items: compItems.map(function (it) {
+              return { wid: it.wid, name: it.name, price: it.price, discount: it.discount };
+            })
+          };
+          if (stats.sampleGroups.length < 30) stats.sampleGroups.push(sampleEntry);
+          else {
+            var slot = Math.floor(Math.random() * stats.mergedGroups);
+            if (slot < 30) stats.sampleGroups[slot] = sampleEntry;
           }
           var head = out[comp[0]];
           head.priceMerged = true;
           head.priceMergeFrom = comp.length;
           head.priceMergeReason = mergeReasonOf(comp);
+          head.priceMergeKey = mergeKey;
           for (var k = 1; k < comp.length; k++) {
             head.items = head.items.concat(out[comp[k]].items);
             absorbed[comp[k]] = 1;
@@ -4933,7 +4981,9 @@
       if (it.needsReview)
         add('review', it, 'محتاج مراجعة' + (it.flag ? ': ' + it.flag : ''));
     });
-    var clusters = clusterItems(list, { priceMerge: 'shadow' });
+    var clusters = clusterItems(list, {
+      splitKeys: (typeof priceSplitKeys === 'function') ? priceSplitKeys() : []
+    });
     clusters.forEach(function (cl) {
       /* أحسن صنف من كل مخزن في الصف (زي جدول المقارنة) */
       var byWh = {};
@@ -5106,9 +5156,8 @@
       fragPrices += Object.keys(famPrices[base]).length;
     });
     var mergeStats = {
-      shadow: !!pmStats.shadow,
-      shadowConfidentGroups: pmStats.shadowConfidentGroups || 0,
-      shadowGroups: pmStats.shadowGroups || [],
+      confidentGroups: pmStats.confidentGroups || 0,
+      sampleGroups: pmStats.sampleGroups || [],
       silentVersionGroups: pmStats.silentVersionGroups || 0,
       mergedGroups: pmStats.mergedGroups, mergedRows: pmStats.mergedRows,
       unresolvedComponents: pmStats.unresolvedComponents,
@@ -5920,6 +5969,9 @@
     var summary = document.getElementById('cmp-summary');
     var body = document.getElementById('cmp-body');
     if (!body) return;
+    /* V.369: آخر رسم محفوظ عشان زرار فصل الصف المدموج يعيد التجميع
+       من غير المجموعة المفصولة على نفس النتايج */
+    state.compare.lastPaint = { items: items, tokens: tokens, totalIds: totalIds };
 
     var whById = {};
     // المسودات والسجلات المكسورة مش بتدخل المقارنة
@@ -5941,15 +5993,20 @@
       compareItems.push(it);
     });
 
-    /* V.351: التجميع كله في clusterItems (صارم + دمج تركيز ناقص غير غامض) */
+    /* V.351: التجميع كله في clusterItems (صارم + دمج تركيز ناقص غير غامض)
+       V.369: الدمج بالسعر شغال، ومفاتيح الفصل المحلية بتستثني
+       المجموعات اللي فصلها المستخدم */
     var groups = {};
-    clusterItems(compareItems, { priceMerge: 'shadow' }).forEach(function (cl, ci) {
+    clusterItems(compareItems, { splitKeys: priceSplitKeys() }).forEach(function (cl, ci) {
       var gk = cl.base + '#' + ci;
       /* V.361: الصف شايل كل أصنافه (byWhAll) عشان المعلّم يتعرض مكدّس
          بأسمائه في خانة المخزن، وسبب الثقة وملحوظة السعر الجديد معاه */
       var g = groups[gk] = { key: gk, name: cl.items[0].name, byWh: {}, byWhAll: {},
         confident: cl.confident !== false, confReason: cl.confReason || '',
         priceNote: cl.priceNote || '', dupNote: cl.dupNote || '',
+        priceMerged: !!cl.priceMerged, priceMergeFrom: cl.priceMergeFrom || 0,
+        priceMergeReason: cl.priceMergeReason || '',
+        priceMergeKey: cl.priceMergeKey || '',
         priceSpread: cl.priceSpread || 1 };
       cl.items.forEach(function (it) {
         (g.byWhAll[it.wid] = g.byWhAll[it.wid] || []).push(it);
@@ -6283,6 +6340,17 @@
     body.addEventListener('click', function (ev) {
       var t = ev.target;
       if (!t || !t.closest) return;
+      /* V.369: فصل صف مدموج بالسعر بدوسة واحدة — يتسجل في العدّاد
+         المحلي والمفتاح يتحفظ فما يرجعش يندمج على الجهاز ده */
+      var sb = t.closest('[data-price-split]');
+      if (sb) {
+        addPriceSplitKey(sb.getAttribute('data-price-split'));
+        recordPriceSplit();
+        var lp = state.compare.lastPaint;
+        if (lp) paintCompare(lp.items, lp.tokens, lp.totalIds);
+        toast('اتفصل الصف — رجع صفوف منفصلة');
+        return;
+      }
       var vb = t.closest('[data-variant]');
       if (vb) {
         var ck = vb.getAttribute('data-card');
@@ -6466,6 +6534,14 @@
         /* V.361: سبب من كلمتين للمعلّم، وملحوظة السعر الجديد لقاعدة د —
            من غير رسالة معطلة */
         var label = compareRowLabelHtml(card.name, g.variantLabel, rowNo) +
+          /* V.369: شارة الدمج بالسعر + سببه الحقيقي + فصل بدوسة واحدة */
+          (g.priceMerged
+            ? '<div class="mx-flag mx-flag-merge">اتجمّع بالسعر</div>' +
+              (g.priceMergeReason
+                ? '<div class="mx-merge-reason">' + esc(g.priceMergeReason) + '</div>' : '') +
+              '<button type="button" class="mx-split-btn" data-price-split="' +
+                esc(g.priceMergeKey) + '">فصل</button>'
+            : '') +
           (g.confident === false && g.confReason
             ? '<div class="mx-flag mx-flag-conf">' + esc(g.confReason) + '</div>' : '') +
           (g.priceNote
