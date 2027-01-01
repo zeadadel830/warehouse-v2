@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.20.151';
-  var APP_EDITS = 256;  /* V.370 */
+  var APP_VERSION = '2.20.152';
+  var APP_EDITS = 257;  /* V.371 */
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -2975,6 +2975,269 @@
     }).catch(function (e) { reportFailure('فحص الشيتات', e); });
   }
 
+  /* ================= النسخ الاحتياطي (V.371) =================
+     تصدير الشيتات المحفوظة بس في ملف JSON — من غير أي بيانات ترخيص أو أكواد.
+     الاستيراد دمج مش استبدال: الأحدث رفعًا لنفس اسم المخزن يكسب،
+     والملف الفاسد أو الكبير زيادة بيترفض قبل ما يلمس الموجود.
+     أسماء الأصناف بيانات نصية بس، وبتتعرض بـesc() في كل الشاشات. */
+  var BK_VER = 1;
+  var BK_MAX_BYTES = 64 * 1024 * 1024;
+  var BK_MAX_SHEETS = 200;
+  var BK_MAX_ITEMS_SHEET = 50000;
+  var BK_MAX_ITEMS_TOTAL = 300000;
+  var BK_LAST_EXPORT_KEY = 'wh_backup_last_export';
+  var BK_LAST_REMIND_KEY = 'wh_backup_last_remind';
+
+  function bkNumOrNull(v, max) {
+    if (v === null || v === undefined || v === '') return null;
+    var n = Number(v);
+    if (!isFinite(n) || n < 0 || n > max) return undefined;
+    return n;
+  }
+  function bkStr(v, max) {
+    return String(v === null || v === undefined ? '' : v).slice(0, max || 300);
+  }
+  function bkSheetTime(s) {
+    var t = Number((s && (s.savedAt || s.createdAt)) || 0);
+    return isFinite(t) && t > 0 ? t : 0;
+  }
+  function bkNameKey(name) {
+    return P.normalize(String(name || '')).replace(/\s+/g, ' ').trim();
+  }
+
+  /* sheets: [{wh, items}] من التخزين المحلي — الناتج ملف نظيف من غير تراخيص */
+  function bkExportOf(sheets, appEdits, nowIso) {
+    return {
+      kind: 'warehouse-backup', ver: BK_VER,
+      exportedAt: nowIso || new Date().toISOString(),
+      appEdits: appEdits || null,
+      sheets: (sheets || []).map(function (s) {
+        var w = s.wh || {};
+        return {
+          name: bkStr(w.name, 120),
+          fileName: bkStr(w.fileName, 200),
+          format: bkStr(w.format, 40),
+          hash: bkStr(w.hash, 200),
+          offerFrom: w.offerFrom || null,
+          offerTo: w.offerTo || null,
+          offerState: bkStr(w.offerState || 'auto', 20),
+          createdAt: Number(w.createdAt) || null,
+          savedAt: Number(w.savedAt) || Number(w.createdAt) || null,
+          readerVer: Number(w.readerVer) || 1,
+          items: (s.items || []).map(function (it) {
+            return {
+              name: bkStr(it.name, 300),
+              price: (it.price === undefined ? null : it.price),
+              discount: (it.discount === undefined ? null : it.discount),
+              oldPrice: (it.oldPrice === undefined ? null : it.oldPrice),
+              oldDiscount: (it.oldDiscount === undefined ? null : it.oldDiscount),
+              needsReview: it.needsReview ? 1 : 0,
+              flag: bkStr(it.flag, 300),
+              code: bkStr(it.code, 80)
+            };
+          })
+        };
+      })
+    };
+  }
+
+  /* فحص ملف مستورد: بيرجع {sheets:[...منظفة]} أو {error:'سبب عربي'}.
+     ملف قديم (appEdits/readerVer أقدم) بيعدي وختم قارئه بيتحفظ زي ما هو. */
+  function bkParse(obj, byteSize) {
+    if (typeof byteSize === 'number' && byteSize > BK_MAX_BYTES) {
+      return { error: 'الملف كبير زيادة عن اللازم، مش دي نسخة احتياطية سليمة.' };
+    }
+    if (!obj || typeof obj !== 'object' || Array.isArray(obj) || obj.kind !== 'warehouse-backup') {
+      return { error: 'الملف ده مش نسخة احتياطية من التطبيق.' };
+    }
+    if (typeof obj.ver === 'number' && obj.ver > BK_VER) {
+      return { error: 'النسخة دي من تطبيق أحدث. حدّث التطبيق الأول وبعدين استرجعها.' };
+    }
+    if (!Array.isArray(obj.sheets) || !obj.sheets.length || obj.sheets.length > BK_MAX_SHEETS) {
+      return { error: 'النسخة فاضية أو عدد شيتاتها مش منطقي.' };
+    }
+    var total = 0;
+    var byName = {};
+    for (var i = 0; i < obj.sheets.length; i++) {
+      var s = obj.sheets[i];
+      if (!s || typeof s !== 'object' || !bkStr(s.name, 120).trim() || !Array.isArray(s.items)) {
+        return { error: 'في شيت في النسخة بياناته ناقصة، فمش هنلمس شيتاتك الحالية.' };
+      }
+      if (s.items.length > BK_MAX_ITEMS_SHEET) {
+        return { error: 'في شيت عدد أصنافه أكبر من المعقول، فمش هنلمس شيتاتك الحالية.' };
+      }
+      total += s.items.length;
+      if (total > BK_MAX_ITEMS_TOTAL) {
+        return { error: 'النسخة أكبر من المعقول، فمش هنلمس شيتاتك الحالية.' };
+      }
+      var items = [];
+      for (var j = 0; j < s.items.length; j++) {
+        var it = s.items[j];
+        if (!it || typeof it !== 'object' || !bkStr(it.name, 300).trim()) {
+          return { error: 'في صنف في النسخة اسمه ناقص، فمش هنلمس شيتاتك الحالية.' };
+        }
+        var price = bkNumOrNull(it.price, 10000000);
+        var disc = bkNumOrNull(it.discount, 100);
+        var oldPrice = bkNumOrNull(it.oldPrice, 10000000);
+        var oldDisc = bkNumOrNull(it.oldDiscount, 100);
+        if (price === undefined || disc === undefined || oldPrice === undefined || oldDisc === undefined) {
+          return { error: 'في رقم سعر أو خصم مش سليم في النسخة، فمش هنلمس شيتاتك الحالية.' };
+        }
+        items.push({
+          name: bkStr(it.name, 300), price: price, discount: disc,
+          oldPrice: oldPrice, oldDiscount: oldDisc,
+          needsReview: it.needsReview ? 1 : 0,
+          flag: bkStr(it.flag, 300), code: bkStr(it.code, 80)
+        });
+      }
+      var clean = {
+        name: bkStr(s.name, 120).trim(),
+        fileName: bkStr(s.fileName, 200), format: bkStr(s.format, 40),
+        hash: bkStr(s.hash, 200),
+        offerFrom: s.offerFrom || null, offerTo: s.offerTo || null,
+        offerState: bkStr(s.offerState || 'auto', 20),
+        createdAt: Number(s.createdAt) || null,
+        savedAt: Number(s.savedAt) || Number(s.createdAt) || null,
+        readerVer: Number(s.readerVer) || 1,
+        items: items
+      };
+      var k = bkNameKey(clean.name);
+      if (!byName[k] || bkSheetTime(clean) > bkSheetTime(byName[k])) byName[k] = clean;
+    }
+    var sheets = Object.keys(byName).map(function (k) { return byName[k]; });
+    if (!sheets.length) return { error: 'النسخة فاضية.' };
+    return { sheets: sheets, exportedAt: obj.exportedAt || null, appEdits: obj.appEdits || null };
+  }
+
+  /* خطة الدمج: جديد يضاف، ونفس الاسم الأحدث رفعًا يكسب، والأقدم يتساب */
+  function bkMergePlan(existing, incoming) {
+    var byName = {};
+    (existing || []).forEach(function (w) {
+      if (!w || w.status === 'draft' || w.__broken) return;
+      var k = bkNameKey(w.name);
+      if (!byName[k] || bkSheetTime(w) > bkSheetTime(byName[k])) byName[k] = w;
+    });
+    return (incoming || []).map(function (s) {
+      var cur = byName[bkNameKey(s.name)] || null;
+      if (!cur) return { action: 'add', sheet: s, current: null };
+      if (bkSheetTime(s) > bkSheetTime(cur)) return { action: 'replace', sheet: s, current: cur };
+      return { action: 'skip', sheet: s, current: cur };
+    });
+  }
+
+  /* تذكير خفيف: لو مفيش نسخة من ١٤ يوم، ويتقال مرة كل ٧ أيام بالكتير */
+  function bkShouldRemind(lastExportTs, lastRemindTs, nowTs, hasSheets) {
+    if (!hasSheets) return false;
+    var DAY = 86400000;
+    if (lastExportTs && nowTs - lastExportTs < 14 * DAY) return false;
+    if (lastRemindTs && nowTs - lastRemindTs < 7 * DAY) return false;
+    return true;
+  }
+  function bkLastTs(key) {
+    try { return Number(localStorage.getItem(key)) || 0; } catch (e) { return 0; }
+  }
+  function bkPersistLabel(supported, granted) {
+    if (!supported) return 'المتصفح ده ما بيدعمش حماية التخزين، فالنسخة الاحتياطية مهمة جدًا.';
+    if (granted) return 'التخزين محمي على الجهاز ده، والمتصفح مش هيمسحه من نفسه.';
+    return 'المتصفح رفض حماية التخزين، فممكن البيانات تتمسح لو الجهاز احتاج مساحة — احفظ نسخة احتياطية بره التطبيق.';
+  }
+
+  function bkDownloadBackup() {
+    showBusy('بيجهّز النسخة الاحتياطية…');
+    return DB.listWarehouses().then(function (list) {
+      var saved = list.filter(function (w) { return w.status !== 'draft' && !w.__broken; });
+      if (!saved.length) { hideBusy(); toast('مفيش شيتات محفوظة عشان تتحفظ نسخة منها', true); return; }
+      return Promise.all(saved.map(function (w) {
+        return allItemsOf(w.id).then(function (items) { return { wh: w, items: items }; });
+      })).then(function (sheets) {
+        var payload = bkExportOf(sheets, APP_EDITS);
+        var blob = new Blob([JSON.stringify(payload)], { type: 'application/json' });
+        var a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = 'warehouse-backup-' + new Date().toISOString().slice(0, 10) + '.json';
+        document.body.appendChild(a);
+        a.click();
+        setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 500);
+        try { localStorage.setItem(BK_LAST_EXPORT_KEY, String(Date.now())); } catch (e) { void e; }
+        hideBusy();
+        var n = sheets.reduce(function (s, x) { return s + x.items.length; }, 0);
+        toast('اتحفظت نسخة احتياطية: ' + fmtInt(sheets.length) + ' شيت، ' + fmtInt(n) + ' صنف');
+        renderSettings();
+      });
+    }).catch(function (e) { hideBusy(); reportFailure('حفظ النسخة الاحتياطية', e); });
+  }
+
+  function bkApplyPlan(plan) {
+    var counts = { add: 0, replace: 0, skip: 0 };
+    var chain = Promise.resolve();
+    plan.forEach(function (step) {
+      chain = chain.then(function () {
+        if (step.action === 'skip') { counts.skip++; return null; }
+        var s = step.sheet;
+        var wh = {
+          id: uid(), name: s.name, rejectedRows: 0,
+          fileName: s.fileName || 'نسخة احتياطية', format: s.format || 'backup',
+          hash: s.hash || '', offerFrom: s.offerFrom || null, offerTo: s.offerTo || null,
+          offerState: s.offerState || 'auto',
+          createdAt: s.createdAt || Date.now(), savedAt: s.savedAt || Date.now(),
+          status: 'saved', rowCount: s.items.length, mergedRows: 0,
+          reviewCount: s.items.filter(function (x) { return x.needsReview; }).length,
+          footerIgnored: 0, footerNames: [], ignoredRows: [], ignoredCats: {},
+          flipBackup: null, flipFixed: 0, flipFixedDisc: 0, flipFixedPrice: 0,
+          flipFixedNames: 0, flipAuto: 0, flipLeft: 0,
+          readerVer: s.readerVer || 1, readMs: 0, headerFound: true
+        };
+        /* بنكتب النسخة الجديدة الأول كاملة، وبعدها بس نمسح القديمة —
+           لو حصل فشل في النص، القديمة سليمة ومفيش حاجة ضاعت */
+        return DB.putWarehouse(wh).then(function () {
+          return DB.importItems(wh.id, s.items);
+        }).then(function () {
+          counts[step.action]++;
+          if (step.action === 'replace' && step.current) return DB.deleteWarehouse(step.current.id);
+          return null;
+        });
+      });
+    });
+    return chain.then(function () { return counts; });
+  }
+
+  function bkImportFile(file) {
+    if (!file) return;
+    if (file.size > BK_MAX_BYTES) { toast('الملف كبير زيادة عن اللازم، مش دي نسخة احتياطية سليمة', true); return; }
+    showBusy('بيقرا النسخة الاحتياطية…');
+    file.text().then(function (txt) {
+      var obj = null;
+      try { obj = JSON.parse(txt); } catch (e) { obj = null; }
+      var parsed = obj ? bkParse(obj, file.size) : { error: 'الملف ده مش نسخة احتياطية من التطبيق.' };
+      if (parsed.error) { hideBusy(); toast(parsed.error, true); return null; }
+      return DB.listWarehouses().then(function (list) {
+        var plan = bkMergePlan(list, parsed.sheets);
+        var add = plan.filter(function (x) { return x.action === 'add'; });
+        var rep = plan.filter(function (x) { return x.action === 'replace'; });
+        var skip = plan.filter(function (x) { return x.action === 'skip'; });
+        var items = parsed.sheets.reduce(function (s, x) { return s + x.items.length; }, 0);
+        hideBusy();
+        var lines = 'النسخة فيها ' + fmtInt(parsed.sheets.length) + ' شيت و' + fmtInt(items) + ' صنف. ' +
+          'هيتضاف ' + fmtInt(add.length) + ' شيت جديد، وهيتحدث ' + fmtInt(rep.length) +
+          ' شيت بنسخة أحدث، و' + fmtInt(skip.length) + ' شيت عندك أحدث من النسخة فهيتساب زي ما هو. ' +
+          'شيتاتك الحالية مش هتتمسح.';
+        return confirmDialog('استرجاع النسخة الاحتياطية؟', lines, 'استرجع وادمج', 'إلغاء')
+          .then(function (yes) {
+            if (!yes) return null;
+            showBusy('بيسترجع الشيتات…');
+            return bkApplyPlan(plan).then(function (counts) {
+              state.searchCorpus = null;
+              state.bridgeIndex = null;
+              state.bridgeIndexLen = 0;
+              hideBusy();
+              toast('اتسترجعت النسخة: اتضاف ' + fmtInt(counts.add) + '، اتحدث ' + fmtInt(counts.replace) + '، اتساب ' + fmtInt(counts.skip));
+              renderSettings();
+            });
+          });
+      });
+    }).catch(function (e) { hideBusy(); reportFailure('استرجاع النسخة الاحتياطية', e); });
+  }
+
   /* ================= الإعدادات ================= */
   function renderSettings() {
     setTopChip('');
@@ -3000,6 +3263,18 @@
       '<p class="sub small">التطبيق يراجع الشيتات المحفوظة ويقولك على أي خصم مشكوك أو صفين شبه بعض.</p>' +
       '<div class="scan-actions" style="display:flex;gap:10px;flex-wrap:wrap;margin-top:12px">' +
       '<button class="btn" id="go-audit">افحص الشيتات</button>' +
+      '</div></div>' +
+      '<div class="card">' +
+      '<h2 style="margin:0 0 6px">النسخ الاحتياطي</h2>' +
+      '<p class="sub small">احفظ شيتاتك في ملف بره التطبيق، واسترجعها على نفس الجهاز أو جهاز تاني. الاسترجاع بيدمج ومش بيمسح اللي عندك، والأحدث رفعًا لنفس المخزن هو اللي بيكسب.</p>' +
+      '<p class="sub small" id="bk-last">' + (bkLastTs(BK_LAST_EXPORT_KEY)
+        ? 'آخر نسخة احتياطية: ' + esc(fmtDate(bkLastTs(BK_LAST_EXPORT_KEY)))
+        : 'لسه ما حفظتش أي نسخة احتياطية.') + '</p>' +
+      '<p class="sub small" id="bk-persist">بنطلب من المتصفح يحمي التخزين…</p>' +
+      '<div class="scan-actions" style="display:flex;gap:10px;flex-wrap:wrap;margin-top:12px">' +
+      '<button class="btn" id="bk-export">احفظ نسخة احتياطية</button>' +
+      '<label class="btn soft" for="bk-import-file">استرجع نسخة احتياطية</label>' +
+      '<input type="file" id="bk-import-file" accept=".json,application/json" style="display:none" />' +
       '</div></div>' +
       '<div class="card">' +
       '<h2 style="margin:0 0 6px">ذاكرة التأكيدات</h2>' +
@@ -3070,6 +3345,23 @@
         renderSettings();
       }).catch(function () { toast('مش قادر أقرا الملف', true); });
     });
+    var bkExp = document.getElementById('bk-export');
+    if (bkExp) bkExp.addEventListener('click', bkDownloadBackup);
+    var bkImp = document.getElementById('bk-import-file');
+    if (bkImp) bkImp.addEventListener('change', function () {
+      bkImportFile(bkImp.files && bkImp.files[0]);
+      bkImp.value = '';
+    });
+    var bkPer = document.getElementById('bk-persist');
+    if (bkPer) {
+      if (navigator.storage && navigator.storage.persist) {
+        navigator.storage.persist().then(function (granted) {
+          bkPer.textContent = bkPersistLabel(true, !!granted);
+        }).catch(function () { bkPer.textContent = bkPersistLabel(true, false); });
+      } else {
+        bkPer.textContent = bkPersistLabel(false, false);
+      }
+    }
     mountAppInfo();
   }
 
@@ -3102,7 +3394,13 @@
       '<div class="facts"><div class="fact hi"><span class="k">مخازن محفوظة</span><span class="v">' + fmtInt(saved.length) + '</span></div>' +
       '<div class="fact"><span class="k">أصناف</span><span class="v">' + fmtInt(items) + '</span></div></div>' +
       (saved.length ? '<button class="btn soft" id="wh-audit" style="margin:10px 0">افحص الشيتات</button>' : '') +
+      (bkShouldRemind(bkLastTs(BK_LAST_EXPORT_KEY), bkLastTs(BK_LAST_REMIND_KEY), Date.now(), saved.length > 0)
+        ? '<div class="note">عدى وقت على آخر نسخة احتياطية. من الإعدادات دوس «احفظ نسخة احتياطية» عشان شيتاتك تبقى في أمان لو حصل حاجة للجهاز.</div>'
+        : '') +
       '';
+      if (bkShouldRemind(bkLastTs(BK_LAST_EXPORT_KEY), bkLastTs(BK_LAST_REMIND_KEY), Date.now(), saved.length > 0)) {
+        try { localStorage.setItem(BK_LAST_REMIND_KEY, String(Date.now())); } catch (e) { void e; }
+      }
 
       if (!list.length) {
         html += '<div class="empty">لسه مفيش شيتات محفوظة.<br/>ارفع أول شيت وابدأ.</div>';

@@ -1171,6 +1171,43 @@
     for (var j = 0; j < 8; j++) out += abc[buf[j] % abc.length];
     return out;
   }
+  /* V.371: كود الاسترجاع — المالك بيولّد كود جديد ويفك ربط الجهاز القديم
+     في نفس التحديث، فالكود الجديد يتربط بأول جهاز يفعّل بيه ومفيش جهازين
+     شغالين مع بعض. القواعد الحالية بتسمح للمالك بأي تحديث على مستند
+     الترخيص، فمفيش تغيير قواعد مطلوب. العدد والتواريخ بيتسجلوا في المستند. */
+  function licRecoveryPatch(rec, code, now) {
+    rec = rec || {};
+    var log = Array.isArray(rec.recoveryLog) ? rec.recoveryLog.slice(-19) : [];
+    log.push(now);
+    return {
+      deviceId: '', uid: '', bindProof: '', code: code, updatedAt: now,
+      recoveryCount: (Number(rec.recoveryCount) || 0) + 1,
+      lastRecoveryAt: now, recoveryLog: log
+    };
+  }
+  /* V.371: آيفون من غير إضافة للشاشة الرئيسية — سفاري بيمسح تخزين الموقع
+     بعد ٧ أيام من غير تفاعل، فالشيتات والتفعيل يضيعوا من الجهاز.
+     التنبيه بيظهر قبل التفعيل لآيفون بس، ومش بيقفل على اللي أضافها
+     خلاص (standalone) ولا على أندرويد. */
+  function licIosHomeHint(ua, standalone) {
+    if (standalone) return false;
+    return /(iPhone|iPad|iPod)/i.test(String(ua || ''));
+  }
+  function licIosHomeHtml() {
+    var standalone = false;
+    try {
+      standalone = window.navigator.standalone === true ||
+        (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches);
+    } catch (e) { standalone = false; }
+    if (!licIosHomeHint(window.navigator.userAgent || '', standalone)) return '';
+    return '<div class="lic-home-hint" style="text-align:right;background:#fdf3dc;color:#5c4300;' +
+      'border:1px solid #ecd9a8;border-radius:14px;padding:12px 14px;margin:0 0 14px;line-height:1.9">' +
+      '<b>قبل ما تفعّل: ضيف التطبيق للشاشة الرئيسية</b><br>' +
+      '١) دوس زرار المشاركة <b>⬆️</b> تحت في سفاري<br>' +
+      '٢) اختار <b>«إضافة إلى الشاشة الرئيسية» ➕</b><br>' +
+      '٣) افتح التطبيق من الأيقونة الجديدة 🏠 وفعّل من هناك<br>' +
+      '<span>من غير الخطوة دي سفاري ممكن يمسح شيتاتك وتفعيلك بعد ٧ أيام من غير ما تفتح التطبيق.</span></div>';
+  }
   /* المالك بقى من مستند admins/{uid} في السيرفر. القواعد هي اللي بتحمي فعليًا،
      والفحص ده للواجهة بس. لو المستند لسه مااتعملش، بنعتمد على حساب جوجل الموثق (bootstrap مؤقت). */
   /* المالك الحقيقي بس (بالإيميل) — زرار التشخيص بيظهر له هو بس */
@@ -1339,6 +1376,7 @@
       if (msg) setTimeout(function () { var r0 = document.getElementById('lic-res'); if (r0) r0.textContent = msg; }, 0);
       licCard('<div class="lic-ico">📱</div>' +
         '<h2>تفعيل التطبيق</h2>' +
+        licIosHomeHtml() +
         '<p>اكتب رقم موبايلك وكود التفعيل اللي وصلك من صاحب التطبيق.</p>' +
         '<input class="input plain" id="lic-phone" inputmode="tel" placeholder="01xxxxxxxxx" autocomplete="off" value="' + esc(ph) + '" />' +
         '<input class="input plain" id="lic-code" placeholder="كود التفعيل" autocomplete="off" style="margin-top:8px;text-transform:uppercase" />' +
@@ -1540,10 +1578,11 @@
                 '<div class="muted">آخر ظهور: ' + esc(seenLabel(r.seen)) + '</div>' +
                 '<div class="muted">' + (r.active ? 'مفعّل' : 'موقوف') + ' · جهاز: ' + esc(r.dev ? r.dev.slice(-6) : 'مش مربوط') + '</div>' +
                 '<div class="muted">كود التفعيل: ' + esc(r.code || 'مفيش — ولّد كود') + '</div>' +
+                (r.recoveryCount ? '<div class="muted">استرجاع: ' + esc(r.recoveryCount) + ' مرة · آخر مرة ' + esc(seenLabel(r.lastRecoveryAt)) + '</div>' : '') +
               '</div>' +
               '<div style="display:flex;flex-direction:column;gap:6px">' +
                 '<button class="btn soft small" data-act="toggle" data-p="' + esc(r.phone) + '" data-a="' + (r.active ? '0' : '1') + '" type="button">' + (r.active ? 'إيقاف' : 'تفعيل') + '</button>' +
-                '<button class="btn soft small" data-act="unbind" data-p="' + esc(r.phone) + '" type="button">فك ربط الجهاز</button>' +
+                '<button class="btn soft small" data-act="recover" data-p="' + esc(r.phone) + '" type="button">كود استرجاع</button>' +
                 '<button class="btn soft small" data-act="code" data-p="' + esc(r.phone) + '" type="button">كود تفعيل جديد</button>' +
                 '<button class="btn soft small" data-act="del" data-p="' + esc(r.phone) + '" type="button">حذف</button>' +
               '</div>' +
@@ -1554,17 +1593,23 @@
             var p = b.getAttribute('data-p');
             var act = b.getAttribute('data-act');
             if (act === 'del' && !window.confirm('تحذف ' + p + ' من التراخيص؟')) return;
+            var rec0 = ALL.filter(function (x) { return x.phone === p; })[0] || {};
+            if (act === 'recover' && !window.confirm('كود استرجاع لـ' + p + '؟ الجهاز الحالي هيتفك ربطه، وكود جديد هيتولد يتربط بأول جهاز يفعّل بيه.')) return;
             res.textContent = 'بننفذ…';
             var job;
-            /* V.348: فك الربط بيمسح الجهاز والحساب المربوط وبيولّد كود جديد،
-               عشان العميل يفعّل على جهازه الجديد بالكود الجديد بس */
-            if (act === 'unbind') job = S.fs.collection('licenses').doc(p).update({ deviceId: '', uid: '', bindProof: '', code: licGenCode(), updatedAt: Date.now() });
+            var newCode = '';
+            /* V.371: كود الاسترجاع = فك ربط + كود جديد + تسجيل العدد والتاريخ
+               في تحديث واحد، فمفيش لحظة فيها جهازين شغالين مع بعض */
+            if (act === 'recover') {
+              newCode = licGenCode();
+              job = S.fs.collection('licenses').doc(p).update(licRecoveryPatch(rec0, newCode, Date.now()));
+            }
             else if (act === 'code') job = S.fs.collection('licenses').doc(p).update({ code: licGenCode(), updatedAt: Date.now() });
             else if (act === 'toggle') job = S.fs.collection('licenses').doc(p).update({ active: b.getAttribute('data-a') === '1', updatedAt: Date.now() });
             else job = S.fs.collection('licenses').doc(p).delete();
             job.then(function () {
-              adminLog(act === 'del' ? 'lic-delete' : (act === 'unbind' ? 'lic-unbind' : 'lic-toggle'), p);
-              res.textContent = act === 'del' ? 'اتحذف: ' + p : (act === 'unbind' ? 'اتفك الربط واتولّد كود جديد: ' + p : (act === 'code' ? 'اتولّد كود جديد: ' + p : 'اتغيّرت الحالة: ' + p));
+              adminLog(act === 'del' ? 'lic-delete' : (act === 'recover' ? 'lic-recovery' : 'lic-toggle'), p);
+              res.textContent = act === 'del' ? 'اتحذف: ' + p : (act === 'recover' ? 'كود الاسترجاع لـ' + p + ': ' + newCode + ' — ابعته للعميل من رقمه المسجل' : (act === 'code' ? 'اتولّد كود جديد: ' + p : 'اتغيّرت الحالة: ' + p));
               paintList();
             }).catch(function (e) { res.textContent = 'مش قادر: ' + msgOf(e); });
           });
@@ -1578,7 +1623,7 @@
         var rows = [];
         qs.forEach(function (doc) {
           var d = doc.data() || {};
-          rows.push({ phone: doc.id, name: d.name || '', active: d.active !== false, dev: d.deviceId || '', seen: d.lastSeen || 0, code: d.code || '', uid: d.uid || '' });
+          rows.push({ phone: doc.id, name: d.name || '', active: d.active !== false, dev: d.deviceId || '', seen: d.lastSeen || 0, code: d.code || '', uid: d.uid || '', recoveryCount: Number(d.recoveryCount) || 0, lastRecoveryAt: d.lastRecoveryAt || 0, recoveryLog: Array.isArray(d.recoveryLog) ? d.recoveryLog : [] });
         });
         rows.sort(function (a, b) { return b.seen - a.seen; });
         ALL = rows;
