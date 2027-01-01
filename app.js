@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.20.150';
-  var APP_EDITS = 255;  /* V.369 */
+  var APP_VERSION = '2.20.151';
+  var APP_EDITS = 256;  /* V.370 */
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -7919,6 +7919,62 @@
     return n;
   }
 
+  /* ===== V.370: اختيار يدوي لصنف مفيش مطابقة أو اقتراحه ضعيف =====
+     المستخدم يبحث بنفسه في أصناف الشيتات ويختار الصح — التطبيق ما
+     يخمنش مكانه أبدًا. الاختيار يتأكد ويتحفظ في ذاكرة التأكيدات زي
+     أي تأكيد، ويرجع بتراجع بدوسة واحدة. */
+  function manualPickSearch(corpus, query, limit) {
+    var q = P.normalize(P.canonName(String(query || ''))).replace(/\s+/g, ' ').trim();
+    if (q.replace(/ /g, '').length < 2) return [];
+    var toks = q.split(' ').filter(Boolean);
+    if (toks.length > 1 && toks.every(function (t) { return t.length === 1; })) toks = [toks.join('')];
+    var qCompact = q.replace(/ /g, '');
+    var scored = [];
+    (corpus || []).forEach(function (it) {
+      if (!it || !it.n) return;
+      var sc = 0;
+      if (it.n === q) sc = 1000;
+      else if (it.compact && it.compact.indexOf(qCompact) === 0) sc = 900;
+      else if (it.compact && it.compact.indexOf(qCompact) >= 0) sc = 800;
+      else {
+        var all = toks.every(function (t) {
+          return it.n.indexOf(t) >= 0 || (it.al || []).some(function (a) { return a.indexOf(t) >= 0; });
+        });
+        if (all) sc = 700;
+      }
+      if (sc) scored.push({ it: it, sc: sc });
+    });
+    scored.sort(function (x, y) {
+      return (y.sc - x.sc) || (String(x.it.raw || '').length - String(y.it.raw || '').length);
+    });
+    return scored.slice(0, limit || 30).map(function (x) { return x.it; });
+  }
+  function manualPickApply(row, item, cells) {
+    if (!row || !item || !item.name) return null;
+    var rec = memConfirm(row.raw, item);
+    if (!rec) return null;
+    row.item = item;
+    row.cells = cells || [];
+    row.review = false;
+    row.confirmed = true;
+    row.manualPick = true;
+    row.fromMemory = false;
+    row.memoryAsk = false;
+    row.why = '';
+    return rec;
+  }
+  function manualPickUndo(row) {
+    if (!row) return false;
+    var had = memUndo(row.raw);
+    row.manualPick = false;
+    row.fromMemory = false;
+    row.memoryAsk = false;
+    row.confirmed = false;
+    row.review = true;
+    row.why = '';
+    return had;
+  }
+
   /* مطابقة كل اسم مقروء مع أقرب صنف في الشيتات + أسعاره في كل مخزن */
   function matchScannedNames(names) {
     return loadSearchCorpus().then(function (corpus) {
@@ -8503,18 +8559,34 @@
       var btns = '<div class="scan-actions">' +
         '<button class="scan-ok" data-ok="' + key + '">تمام</button>' +
         '<button class="scan-del" data-del-scan="' + key + '">حذف</button></div>';
-      if (!r.item) return '<div class="scan-row" data-row="' + key + '"><div class="scan-raw">' + esc(r.raw) + '</div><div class="scan-none">مفيش مطابقة</div>' + btns + '</div>';
+      /* V.370: مفيش مطابقة أو اقتراح ضعيف → ابحث واختار الصح بنفسك */
+      var pickBtn = r.review
+        ? '<button class="mx-copy" data-pick-scan="' + key + '">ابحث واختار</button>' : '';
+      if (!r.item) return '<div class="scan-row" data-row="' + key + '"><div class="scan-raw">' + esc(r.raw) + '</div><div class="scan-none">مفيش مطابقة</div>' + pickBtn + btns + '</div>';
       var prices = r.cells.map(function (c) {
         return '<span class="scan-price">' + esc(c.wh) + ': خصم ' + esc(fmtPct(c.disc)) + ' · ' + esc(c.final === null ? fmtPrice(c.price) : fmtPrice(c.final)) + '</span>';
       }).join('');
       return '<div class="scan-row" data-row="' + key + '">' +
         '<div class="scan-raw">' + esc(r.raw) + '</div>' +
-        '<div class="scan-match">' + (r.fromMemory ? '<span class="mem-badge">طابق من ذاكرتك</span> ' :
+        '<div class="scan-match">' + (r.manualPick ? '<span class="mem-badge">اخترته بنفسك</span> ' :
+          (r.fromMemory ? '<span class="mem-badge">طابق من ذاكرتك</span> ' :
           (r.memoryAsk ? 'اتغيّر عن تأكيدك اللي فات — راجعه: ' :
-          (r.review ? (r.why === 'dose' ? 'محتاج تأكيد الجرعة: ' : (r.why === 'form' ? 'محتاج تأكيد الشكل: ' : 'اقتراح (مش مؤكد): ')) : ''))) + esc(P.canonName(r.item.name)) + '</div>' +
-        ((r.fromMemory || r.memoryAsk) ? '<button class="mx-copy" data-mem-undo="' + key + '">تراجع عن التأكيد</button>' : '') +
+          (r.review ? (r.why === 'dose' ? 'محتاج تأكيد الجرعة: ' : (r.why === 'form' ? 'محتاج تأكيد الشكل: ' : 'اقتراح (مش مؤكد): ')) : '')))) + esc(P.canonName(r.item.name)) + '</div>' +
+        ((r.fromMemory || r.memoryAsk || r.manualPick) ? '<button class="mx-copy" data-mem-undo="' + key + '">تراجع عن التأكيد</button>' : '') +
         '<div class="scan-prices">' + prices + '</div>' +
-        '<button class="mx-copy" data-copy-scan="' + r.item.id + '">نسخ الصنف</button>' + btns +
+        '<button class="mx-copy" data-copy-scan="' + r.item.id + '">نسخ الصنف</button>' + pickBtn + btns +
+        '</div>';
+    }
+    /* V.370: لوحة الاختيار اليدوي — بحث في الشيتات واختيار الصح بنفسك */
+    var pickRow = state.pickFor
+      ? live.filter(function (r) { return String(r.key || r.raw) === state.pickFor; })[0] : null;
+    if (pickRow) {
+      html += '<div class="scan-row" id="pick-panel">' +
+        '<div class="scan-raw">' + esc(pickRow.raw) + '</div>' +
+        '<p class="muted small">ابحث باسم الصنف زي ما هو مكتوب في الشيتات، ودوس على الصح. اختيارك هيتحفظ في ذاكرتك للمرة الجاية.</p>' +
+        '<div class="searchbox"><input id="pick-q" type="search" placeholder="اسم الصنف بالعربي" autocomplete="off" /></div>' +
+        '<div id="pick-results"></div>' +
+        '<div class="scan-actions"><button class="scan-del" id="pick-cancel" type="button">إلغاء</button></div>' +
         '</div>';
     }
     if (ok.length) {
@@ -8647,15 +8719,88 @@
         var row = rows.filter(function (x) { return String(x.key || x.raw) === k; })[0];
         if (!row) return;
         /* تراجع بلمسة: التأكيد يتمسح والصف يرجع اقتراح محتاج مراجعة */
-        memUndo(row.raw);
-        row.fromMemory = false;
-        row.memoryAsk = false;
-        row.review = true;
-        row.why = '';
+        if (row.manualPick) manualPickUndo(row);
+        else {
+          memUndo(row.raw);
+          row.fromMemory = false;
+          row.memoryAsk = false;
+          row.review = true;
+          row.why = '';
+        }
         go('order-scan');
         toast('اتلغى التأكيد من ذاكرتك');
       });
     });
+    main.querySelectorAll('[data-pick-scan]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        state.pickFor = b.getAttribute('data-pick-scan');
+        go('order-scan');
+        var q = document.getElementById('pick-q');
+        if (q) q.focus();
+      });
+    });
+    var pickCancel = document.getElementById('pick-cancel');
+    if (pickCancel) pickCancel.addEventListener('click', function () {
+      state.pickFor = null;
+      go('order-scan');
+    });
+    var pickQ = document.getElementById('pick-q');
+    if (pickQ && pickRow) {
+      var paintPick = debounce(function () {
+        var box = document.getElementById('pick-results');
+        if (!box) return;
+        if (pickQ.value.replace(/\s+/g, '').length < 2) { box.innerHTML = ''; return; }
+        loadSearchCorpus().then(function (corpus) {
+          var whName = {};
+          (state.warehouses || []).forEach(function (w) { whName[w.id] = w.name; });
+          var hits = manualPickSearch(corpus, pickQ.value, 30);
+          box.innerHTML = hits.length ? hits.map(function (it) {
+            return '<div class="scan-actions"><button class="scan-ok" data-pick-item="' + esc(String(it.id)) + '" type="button">' +
+              esc(P.canonName(it.raw)) + (whName[it.wid] ? ' — ' + esc(whName[it.wid]) : '') + '</button></div>';
+          }).join('') : '<p class="muted small">مفيش صنف بالاسم ده في الشيتات المحفوظة.</p>';
+          box.querySelectorAll('[data-pick-item]').forEach(function (b) {
+            b.addEventListener('click', function () {
+              var id = b.getAttribute('data-pick-item');
+              var entry = corpus.filter(function (x) { return String(x.id) === id; })[0];
+              if (!entry) return;
+              var gk = groupKeyOf({ name: entry.raw });
+              var ids = corpus.filter(function (x) {
+                return groupKeyOf({ name: x.raw }) === gk ||
+                  P.normalize(P.canonName(x.raw)) === P.normalize(P.canonName(entry.raw));
+              }).map(function (x) { return x.id; });
+              DB.getItems(ids).then(function (items) {
+                var whById = {};
+                (state.warehouses || []).forEach(function (w) { whById[w.id] = w; });
+                var pickedItem = items.filter(function (x) { return String(x.id) === id; })[0] || items[0];
+                if (!pickedItem) { toast('الصنف مش موجود في الشيتات', true); return; }
+                var cells = [], seen = {};
+                items.forEach(function (it) {
+                  if (!whById[it.wid]) return;
+                  var f = finalPriceOf(it);
+                  if (!seen[it.wid]) {
+                    seen[it.wid] = cells.length + 1;
+                    cells.push({ wid: it.wid, wh: whById[it.wid].name, name: it.name, final: f, price: it.price, disc: it.discount });
+                  } else {
+                    var cur = cells[seen[it.wid] - 1];
+                    if (f !== null && (cur.final === null || f < cur.final)) { cur.final = f; cur.price = it.price; cur.disc = it.discount; cur.name = it.name; }
+                  }
+                });
+                cells.sort(function (x, y) {
+                  if (x.final === null) return 1;
+                  if (y.final === null) return -1;
+                  return x.final - y.final;
+                });
+                if (!manualPickApply(pickRow, pickedItem, cells)) { toast('مقدرتش أحفظ الاختيار', true); return; }
+                state.pickFor = null;
+                go('order-scan');
+                toast('اتحفظ في ذاكرتك: ' + P.canonName(pickedItem.name));
+              }).catch(function () { toast('مقدرتش أجيب الصنف — جرّب تاني', true); });
+            });
+          });
+        }).catch(function () { box.innerHTML = '<p class="muted small">مقدرتش أبحث — جرّب تاني.</p>'; });
+      }, 200);
+      pickQ.addEventListener('input', paintPick);
+    }
     main.querySelectorAll('[data-copy-scan]').forEach(function (b) {
       b.addEventListener('click', function () {
         var id = parseInt(b.getAttribute('data-copy-scan'), 10);
