@@ -5,8 +5,8 @@
   var P = window.WHParse;
   var DB = window.WHDB;
 
-  var APP_VERSION = '2.20.153';
-  var APP_EDITS = 258;  /* V.372 */
+  var APP_VERSION = '2.20.154';
+  var APP_EDITS = 259;  /* V.373 */
   /* تعديلات الأداة القديمة (خط v1) لحد آخر نسخة اتنشرت منه، + تعديلات خط v2 */
   var V1_EDITS = 114;
   function totalEdits() { return V1_EDITS + APP_EDITS; }
@@ -7823,8 +7823,15 @@
   function readApiError(body, httpStatus) {
     var msg = (body && typeof body === 'object' && body.error) ? String(body.error) : '';
     var e = new Error('');
-    if (/daily limit/i.test(msg)) {
-      e.message = 'خلص الحد اليومي للقراءة (٣٠٠ صورة في اليوم). جرّب تاني بكرة.';
+    if (/license_limit/i.test(msg)) {
+      e.message = 'وصلت حد قراءة الصور لترخيصك النهاردة (٢٠ صورة). جرّب تاني بكرة.';
+      e.fatal = true;
+    } else if (/unauthorized/i.test(msg)) {
+      e.message = 'قراءة الصور محتاجة ترخيص مفعّل — فعّل التطبيق برقمك وكود التفعيل، ولو مفعّل كلّم صاحب التطبيق.';
+      e.fatal = true;
+    } else if (/daily limit/i.test(msg)) {
+      e.message = 'خلص الحد اليومي لقراءة الصور النهاردة. جرّب تاني بكرة.';
+      e.fatal = true;
     } else if (/server key missing/i.test(msg)) {
       e.message = 'القراءة مش متظبطة على السيرفر دلوقتي — بلّغني وأنا أظبطها.';
     } else if (/base64 data URL|image must/i.test(msg)) {
@@ -7848,6 +7855,15 @@
     return e;
   }
 
+  /* V.373: توثيق طلبات القراءة برقم الترخيص والتوكن المشتق (من sync.js) —
+     من غير ترخيص الطلب بيطلع legacy زي ما هو في مرحلة الانتقال. */
+  function readAuthFields() {
+    try {
+      var a = (window.WHSync && window.WHSync.readAuth) ? window.WHSync.readAuth() : null;
+      return (a && a.lic && a.tok) ? { lic: a.lic, tok: a.tok } : {};
+    } catch (e) { return {}; }
+  }
+
   /* طلب واحد للسيرفر — بيرجّع الجسم، أو بيرمي خطأ فيه .message عربي و .transient */
   function postReadApi(dataUrl, model, timeoutMs) {
     var wait = timeoutMs || READ_TIMEOUT_MS;
@@ -7859,7 +7875,7 @@
       method: 'POST',
       /* text/plain مقصود: Apps Script مش بيعمل preflight للطلبات البسيطة */
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: JSON.stringify({ image: dataUrl, kind: 'order', model: model || '' })
+      body: JSON.stringify(Object.assign({ image: dataUrl, kind: 'order', model: model || '' }, readAuthFields()))
     };
     if (ctl) opts.signal = ctl.signal;
     return fetch(READ_API, opts).then(function (r) {
@@ -9494,7 +9510,7 @@
   function blkPostPage(dataUrl, model) {
     var ctl = (typeof AbortController === 'function') ? new AbortController() : null;
     var timer = ctl ? setTimeout(function () { try { ctl.abort(); } catch (e) {} }, 240000) : null;
-    var payload = { image: dataUrl, kind: 'blocks' };
+    var payload = Object.assign({ image: dataUrl, kind: 'blocks' }, readAuthFields());
     /* نثبّت نفس الموديل لكل صفحات التشغيل — كل موديل بيقرا الصورة بنص مختلف */
     if (model) payload.model = model;
     var opts = {
@@ -9509,8 +9525,9 @@
         var body = null;
         try { body = JSON.parse(txt); } catch (e) { body = null; }
         if (!r.ok || !body || body.error) {
-          var e2 = new Error((body && body.error) ? ('السيرفر: ' + body.error) : 'رد غير مفهوم من السيرفر');
-          e2.transient = true;
+          var e2 = body && body.error ? readApiError(body, r.status)
+            : new Error('رد غير مفهوم من السيرفر');
+          if (!e2.fatal) e2.transient = true;
           throw e2;
         }
         return body;
@@ -9534,6 +9551,7 @@
       if (i >= order.length) return Promise.reject(lastErr || new Error('السيرفر مشغول دلوقتي — جرّب بعد دقيقة.'));
       return blkPostPage(dataUrl, order[i]).catch(function (e) {
         lastErr = e;
+        if (e && e.fatal) throw e;
         if (i + 1 >= order.length) throw lastErr;
         return new Promise(function (r) { setTimeout(r, 3000); }).then(function () { return attempt(i + 1); });
       });

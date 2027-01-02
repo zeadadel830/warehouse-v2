@@ -1131,8 +1131,75 @@
       return o && o.phone ? o : null;
     } catch (e) { return null; }
   }
-  function licCacheSet(phone) {
-    try { localStorage.setItem(LIC_KEY, JSON.stringify({ phone: phone, ts: Date.now() })); } catch (e) { void e; }
+  function licCacheSet(phone, tok) {
+    try {
+      var prev = licCacheGet() || {};
+      var keep = tok || (prev.phone === phone ? (prev.tok || '') : '');
+      localStorage.setItem(LIC_KEY, JSON.stringify({ phone: phone, ts: Date.now(), tok: keep }));
+    } catch (e) { void e; }
+  }
+  /* V.373: توكن قراءة الصور = SHA-256 hex لصيغة phone|code — نفس licToken_
+     في السكربت بالحرف. كود التفعيل نفسه ما يتخزنش على الجهاز؛ المشتق بس.
+     SHA-256 مكتوبة هنا عشان تشتغل في أي سياق ومن غير اعتماد على subtle. */
+  function licTokenOf(phone, code) {
+    var K = [0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,
+      0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,
+      0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,
+      0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,
+      0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,
+      0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,
+      0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,
+      0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2];
+    var H = [0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19];
+    var msg = unescape(encodeURIComponent(String(phone || '') + '|' + String(code || '')));
+    var bytes = [];
+    for (var i = 0; i < msg.length; i++) bytes.push(msg.charCodeAt(i) & 0xff);
+    var bitLen = bytes.length * 8;
+    bytes.push(0x80);
+    while (bytes.length % 64 !== 56) bytes.push(0);
+    for (var b = 7; b >= 0; b--) bytes.push(Math.floor(bitLen / Math.pow(2, b * 8)) & 0xff);
+    function rr(x, n) { return ((x >>> n) | (x << (32 - n))) >>> 0; }
+    for (var off = 0; off < bytes.length; off += 64) {
+      var w = new Array(64);
+      for (var t = 0; t < 16; t++) {
+        w[t] = ((bytes[off + t * 4] << 24) | (bytes[off + t * 4 + 1] << 16) |
+          (bytes[off + t * 4 + 2] << 8) | bytes[off + t * 4 + 3]) >>> 0;
+      }
+      for (var t2 = 16; t2 < 64; t2++) {
+        var s0 = (rr(w[t2 - 15], 7) ^ rr(w[t2 - 15], 18) ^ (w[t2 - 15] >>> 3)) >>> 0;
+        var s1 = (rr(w[t2 - 2], 17) ^ rr(w[t2 - 2], 19) ^ (w[t2 - 2] >>> 10)) >>> 0;
+        w[t2] = (w[t2 - 16] + s0 + w[t2 - 7] + s1) >>> 0;
+      }
+      var a = H[0], bb = H[1], c = H[2], d = H[3], e = H[4], f = H[5], g = H[6], h = H[7];
+      for (var t3 = 0; t3 < 64; t3++) {
+        var S1 = (rr(e, 6) ^ rr(e, 11) ^ rr(e, 25)) >>> 0;
+        var ch = ((e & f) ^ (~e & g)) >>> 0;
+        var tmp1 = (h + S1 + ch + K[t3] + w[t3]) >>> 0;
+        var S0 = (rr(a, 2) ^ rr(a, 13) ^ rr(a, 22)) >>> 0;
+        var maj = ((a & bb) ^ (a & c) ^ (bb & c)) >>> 0;
+        var tmp2 = (S0 + maj) >>> 0;
+        h = g; g = f; f = e; e = (d + tmp1) >>> 0;
+        d = c; c = bb; bb = a; a = (tmp1 + tmp2) >>> 0;
+      }
+      H = [(H[0] + a) >>> 0, (H[1] + bb) >>> 0, (H[2] + c) >>> 0, (H[3] + d) >>> 0,
+        (H[4] + e) >>> 0, (H[5] + f) >>> 0, (H[6] + g) >>> 0, (H[7] + h) >>> 0];
+    }
+    return H.map(function (x) { return ('0000000' + x.toString(16)).slice(-8); }).join('');
+  }
+  /* بيانات توثيق طلبات القراءة: رقم + توكن مشتق، أو فاضي (legacy) */
+  function licReadAuth() {
+    var c = licCacheGet();
+    if (c && c.phone && c.tok) return { lic: c.phone, tok: c.tok };
+    return {};
+  }
+  /* V.373: نص تصدير أكواد السكربت — خريطة رقم→كود JSON بالظبط زي ما
+     السكربت بيقراها في LIC_CODES، للمفعّلين بس (الموقوف ما يقراش صور). */
+  function licExportCodesText(rows) {
+    var map = {};
+    (rows || []).forEach(function (r) {
+      if (r && r.active !== false && r.phone && r.code) map[String(r.phone)] = String(r.code);
+    });
+    return JSON.stringify(map);
   }
   function licCacheClear() {
     try { localStorage.removeItem(LIC_KEY); } catch (e) { void e; }
@@ -1429,10 +1496,24 @@
      مصممة: الكود الصحيح يربط uid+deviceId مرة واحدة، وبعدها القراءة تشتغل.
      الكاش المحلي مهلة أوفلاين ٧ أيام من آخر تحقق ناجح أونلاين، مش دخول أبدي. */
   var LIC_BUSY = false;
+  /* V.373: المالك — لو فيه ترخيص برقمه في Firestore نشتق التوكن منه،
+     وإلا الطلبات تطلع legacy من غير توكن ومفيش حاجة تتكسر. */
+  var LIC_OWNER_TOK_TRIED = false;
+  function licOwnerToken() {
+    if (LIC_OWNER_TOK_TRIED || !S.fs || !isOwnerUser()) return;
+    var c = licCacheGet();
+    if (c && c.tok) return;
+    LIC_OWNER_TOK_TRIED = true;
+    var p = normPhone(SUPPORT_WA);
+    S.fs.collection('licenses').doc(p).get().then(function (snap) {
+      var d = snap && snap.exists ? (snap.data() || {}) : null;
+      if (d && d.active !== false && d.code) licCacheSet(p, licTokenOf(p, String(d.code)));
+    }).catch(function () { void 0; });
+  }
   function licCheck(phone, code) {
     var p = normPhone(phone);
     LAST_PHONE = p || '';
-    if (isOwnerUser()) { licPaint('ok'); paint(); return Promise.resolve(true); }
+    if (isOwnerUser()) { licPaint('ok'); paint(); licOwnerToken(); return Promise.resolve(true); }
     if (!p) {
       if (licCacheFresh(licPhone())) { licPaint('ok'); return Promise.resolve(true); }
       licPaint('ask'); return Promise.resolve(false);
@@ -1464,7 +1545,7 @@
             ? 'الرقم ده موقوف — كلم صاحب التطبيق.' : 'الرقم ده مش مفعّل — كلم صاحب التطبيق.'); }
           return false;
         }
-        licCacheSet(p); licPaint('ok'); paint();
+        licCacheSet(p, d && d.code ? licTokenOf(p, String(d.code)) : ''); licPaint('ok'); paint();
         var upd = { lastSeen: Date.now() };
         if (dec.bind) upd.deviceId = dev;
         ref.update(upd).catch(function () { void 0; });
@@ -1537,6 +1618,12 @@
       '<div id="lic-count" class="small muted" style="margin-bottom:8px">…</div>' +
       '<input class="input plain" id="lic-q" placeholder="دوّر بالاسم أو الرقم" autocomplete="off" style="margin-bottom:8px" />' +
       '<button class="btn small" id="lic-add" type="button" style="width:100%">إضافة صيدلية جديدة</button>' +
+      '<button class="btn soft small" id="lic-export" type="button" style="width:100%;margin-top:8px">تصدير أكواد السكربت</button>' +
+      '<div id="lic-export-box" style="display:none;margin-top:8px">' +
+        '<div class="small muted" id="lic-export-count"></div>' +
+        '<textarea class="input plain" id="lic-export-text" readonly rows="4" dir="ltr" style="width:100%;font-size:12px"></textarea>' +
+        '<div class="small muted">انسخ النص ده والزقه في خاصية LIC_CODES في خصائص السكربت زي ما هو.</div>' +
+      '</div>' +
       '<div id="lic-form" style="display:none;margin-top:10px">' +
         '<input class="input plain" id="lic-name" placeholder="اسم الصيدلية" autocomplete="off" />' +
         '<input class="input plain" id="lic-phone2" inputmode="tel" placeholder="رقم الصيدلية — 01xxxxxxxxx" autocomplete="off" />' +
@@ -1630,6 +1717,26 @@
         renderList();
       }).catch(function (e) { box.textContent = 'مش قادر أقرا الأرقام: ' + msgOf(e); });
     }
+
+    /* V.373: تصدير خريطة الأكواد للسكربت — للمالك بس (الشاشة كلها للمالك) */
+    wrap.querySelector('#lic-export').addEventListener('click', function () {
+      var text = licExportCodesText(ALL);
+      var n = Object.keys(JSON.parse(text)).length;
+      var box = wrap.querySelector('#lic-export-box');
+      var ta = wrap.querySelector('#lic-export-text');
+      box.style.display = 'block';
+      wrap.querySelector('#lic-export-count').textContent =
+        'عدد الأكواد المصدّرة: ' + n + ' — قارنه بـcodes_known في رد السكربت بعد اللزق.';
+      ta.value = text;
+      try { ta.focus(); ta.select(); } catch (e) { void e; }
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(function () {
+          res.textContent = 'اتنسخ نص أكواد السكربت (' + n + ' كود) — الزقه في LIC_CODES.';
+        }).catch(function () { res.textContent = 'انسخ النص اللي ظهر يدوياً والزقه في LIC_CODES.'; });
+      } else {
+        res.textContent = 'انسخ النص اللي ظهر يدوياً والزقه في LIC_CODES.';
+      }
+    });
 
     var qEl = wrap.querySelector('#lic-q');
     if (qEl) qEl.addEventListener('input', function () { Q = qEl.value; renderList(); });
@@ -1862,6 +1969,7 @@
   }
 
   window.WHSync = {
+    readAuth: licReadAuth,
     openAdmin: openLicAdmin,
     purgeCloudSheets: purgeCloudSheets,
     start: start,
